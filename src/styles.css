@@ -1083,34 +1083,6 @@ label.ghost {
 .wx-none b { font-size: 22cqh; line-height: 1; }
 .wx-none em { font-style: normal; font-size: 8cqh; }
 
-/* Layout: panel picture and page buttons always in reach */
-.top {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  background: var(--color-bg);
-  padding: 0.5rem 0 0.6rem;
-}
-.top .wordmark {
-  align-items: center;
-  margin-bottom: 0.5rem;
-}
-.top .menu {
-  margin-top: 0.6rem;
-}
-.top .menu-tab {
-  min-height: 3.4rem;
-  font-size: 0.95rem;
-}
-.ghost.small {
-  min-height: 2.2rem;
-  padding: 0 0.8rem;
-  font-size: 0.85rem;
-}
-.cab {
-  padding-top: 0;
-}
-
 /* Settings groups: one tap opens one */
 .group {
   border: 1px solid var(--color-line);
@@ -1152,64 +1124,6 @@ label.ghost {
   padding-left: 0;
 }
 
-/* Landscape phone in the cab: panel and page buttons on the left, the page's controls on the right */
-@media (orientation: landscape) and (max-height: 600px) {
-  .cab {
-    padding: 0 0.75rem;
-  }
-  .cab-wrap {
-    max-width: none;
-    height: 100dvh;
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    gap: 0.9rem;
-    align-items: start;
-  }
-  .top {
-    position: static;
-    height: 100dvh;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    padding: 0.4rem 0;
-  }
-  .top .wordmark {
-    margin-bottom: 0.3rem;
-  }
-  .top .wordmark h1 {
-    font-size: 1.2rem;
-  }
-  .top .menu {
-    margin-top: 0.7rem;
-  }
-  .top .menu-tab {
-    min-height: 4.2rem;
-    font-size: 1.05rem;
-  }
-  .cab-wrap > .panel {
-    height: calc(100dvh - 1rem);
-    margin-top: 0.5rem;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-}
-.top-send {
-  display: none;
-}
-@media (orientation: landscape) and (max-height: 600px) {
-  .top-send {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.7rem;
-    margin-top: 0.6rem;
-    font-size: 0.9rem;
-  }
-  .top-send .solid {
-    min-height: 3.4rem;
-    min-width: 7rem;
-    font-size: 1.1rem;
-  }
-}
 .help > summary {
   list-style: none;
   display: inline-flex;
@@ -1225,4 +1139,55 @@ label.ghost {
 }
 .help > summary::-webkit-details-marker {
   display: none;
+}
+
+/* ---- Layout: big panel picture and page buttons; the page menu opens only on "Set" ---- */
+.cab { padding: 0.4rem 0.8rem 1.5rem; }
+.top .wordmark { align-items: center; margin-bottom: 0.5rem; }
+.top-tools { display: flex; gap: 0.4rem; }
+.ghost.small { min-height: 2.4rem; padding: 0 0.85rem; font-size: 0.85rem; }
+.ghost.small.on { background: var(--color-fg); color: var(--color-bg); }
+.pages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.7rem; }
+.page-col { display: grid; gap: 0.35rem; }
+.pages .menu-tab { min-height: 4rem; font-size: 1.05rem; }
+.edit-btn {
+  min-height: 2.3rem; border-radius: 0.7rem; border: 1px dashed var(--color-line);
+  background: transparent; color: var(--color-muted); font-family: var(--font-display);
+  letter-spacing: 0.1em; text-transform: uppercase; font-size: 0.8rem;
+}
+.edit-btn.on { border-style: solid; color: var(--color-fg); }
+.top-send { display: flex; align-items: center; justify-content: space-between; gap: 0.7rem; margin-top: 0.7rem; font-size: 0.9rem; }
+.top-send .solid { min-height: 3.6rem; min-width: 7.5rem; font-size: 1.15rem; }
+.panel { position: relative; }
+.menu-close {
+  position: absolute; top: 0.5rem; right: 0.5rem; z-index: 2; width: 2.6rem; height: 2.6rem;
+  border-radius: 50%; border: 1px solid var(--color-line); background: var(--color-surface-2); color: var(--color-fg); font-size: 1.1rem;
+}
+.sheet { margin-top: 0.2rem; }
+.sheet h2 { padding-right: 3rem; }
+
+/* Compact height chips: feet in one row, inches in one row */
+.height-chips .chips { flex-wrap: nowrap; gap: 0.25rem; margin: 0.35rem 0; }
+.height-chips .chip { flex: 1 1 0; min-width: 0; padding: 0; min-height: 2.6rem; font-size: 0.9rem; }
+.height-chips .field { margin-bottom: 0.3rem; }
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .cab { padding: 0 0.8rem; }
+  .cab-wrap { max-width: none; height: 100dvh; display: grid; grid-template-columns: 1fr; gap: 0.9rem; }
+  .top {
+    height: 100dvh; display: flex; flex-direction: column; justify-content: center; padding: 0.3rem 0;
+    width: 100%; max-width: calc((100dvh - 14.5rem) * 2.91 + 3.4rem); margin: 0 auto;
+  }
+  .top .wordmark h1 { font-size: 1.1rem; }
+  .pages .menu-tab { min-height: 3.2rem; }
+  .pages { margin-top: 0.5rem; gap: 0.4rem; }
+  .page-col { gap: 0.25rem; }
+  .edit-btn { min-height: 1.9rem; }
+  .top-send { margin-top: 0.45rem; }
+  .top-send .solid { min-height: 3rem; }
+  .top .wordmark { margin-bottom: 0.3rem; }
+  .ghost.small { min-height: 2rem; }
+  .cab-wrap.open { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cab-wrap.open .top { max-width: none; }
+  .cab-wrap.open > .panel { height: calc(100dvh - 1rem); margin-top: 0.5rem; overflow-y: auto; overscroll-behavior: contain; }
 }

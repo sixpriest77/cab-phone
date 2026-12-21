@@ -295,6 +295,8 @@ export function CabApp() {
   const [saved, setSaved] = useState<Saved>(DEFAULTS);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<"height" | "roads" | "weather" | "settings">("height");
+  /** The page's menu is shut by default: only the panel picture and the big page buttons show. */
+  const [menuOpen, setMenuOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [events, setEvents] = useState<RoadEvent[]>([]);
   const [feed, setFeed] = useState<Feed | null>(null);
@@ -1241,7 +1243,7 @@ export function CabApp() {
         void reconnectFromTap(true);
       }}
     >
-      <div className="cab-wrap">
+      <div className={menuOpen ? "cab-wrap open" : "cab-wrap"}>
         <section className="top">
           <div className="wordmark">
             <div>
@@ -1249,30 +1251,59 @@ export function CabApp() {
                 Cab <span>Card</span>
               </h1>
             </div>
-            <button type="button" className="ghost small" disabled={busy} onClick={() => void refreshScreens()}>
-              {busy ? "\u2026" : "Refresh"}
-            </button>
+            <div className="top-tools">
+              <button type="button" className="ghost small" disabled={busy} onClick={() => void refreshScreens()}>
+                {busy ? "\u2026" : "Refresh"}
+              </button>
+              <button
+                type="button"
+                className={tab === "settings" && menuOpen ? "ghost small on" : "ghost small"}
+                aria-label="Settings"
+                onClick={() => {
+                  if (tab === "settings" && menuOpen) setMenuOpen(false);
+                  else {
+                    openTab("settings");
+                    setMenuOpen(true);
+                  }
+                }}
+              >
+                {"\u2699"} Settings
+              </button>
+            </div>
           </div>
           <PanelDeck
             payload={payload}
             onPage={(page) => openTab(page === 0 ? "height" : page === 1 ? "roads" : "weather")}
             weather={{ wx, place: wx ? wx.place : (saved.loc?.name ?? ""), hasLoc: !!saved.loc || !!wx }}
           />
-          <div className="menu" role="tablist">
-            <button type="button" role="tab" aria-selected={tab === "height"} className={tab === "height" ? "menu-tab height on" : "menu-tab height"} onClick={() => openTab("height")}>
-              Height
-            </button>
-            <button type="button" role="tab" aria-selected={tab === "roads"} className={tab === "roads" ? "menu-tab roads on" : "menu-tab roads"} onClick={() => openTab("roads")}>
-              Roads
-            </button>
-            <button type="button" role="tab" aria-selected={tab === "weather"} className={tab === "weather" ? "menu-tab weather on" : "menu-tab weather"} onClick={() => openTab("weather")}>
-              Weather
-            </button>
-            <button type="button" role="tab" aria-selected={tab === "settings"} className={tab === "settings" ? "menu-tab settings on" : "menu-tab settings"} onClick={() => openTab("settings")}>
-              Settings
-            </button>
+          <div className="pages" role="tablist">
+            {(
+              [
+                ["height", "Height"],
+                ["roads", "Roads"],
+                ["weather", "Weather"],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key} className="page-col">
+                <button type="button" role="tab" aria-selected={tab === key} className={tab === key ? `menu-tab ${key} on` : `menu-tab ${key}`} onClick={() => openTab(key)}>
+                  {label}
+                </button>
+                <button
+                  type="button"
+                  className={tab === key && menuOpen ? "edit-btn on" : "edit-btn"}
+                  onClick={() => {
+                    if (tab === key && menuOpen) setMenuOpen(false);
+                    else {
+                      openTab(key);
+                      setMenuOpen(true);
+                    }
+                  }}
+                >
+                  {tab === key && menuOpen ? "Close" : "Set"}
+                </button>
+              </div>
+            ))}
           </div>
-          {/* Landscape only: Send next to the panel, so the height goes out without scrolling. */}
           <div className="top-send">
             <span>{draftLine}</span>
             <button type="button" className="solid" onClick={() => void sendNow()}>
@@ -1281,7 +1312,11 @@ export function CabApp() {
           </div>
         </section>
 
+        {menuOpen ? (
         <section className="panel">
+          <button type="button" className="menu-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
+            {"\u2715"}
+          </button>
 
           {tab === "height" && (
             <div className="sheet height">
@@ -1940,6 +1975,7 @@ export function CabApp() {
 
           {linkMsg ? <p className="link-msg">{linkMsg}</p> : null}
         </section>
+        ) : null}
       </div>
     </main>
   );
