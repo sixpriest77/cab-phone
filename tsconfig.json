@@ -13,5 +13,5 @@
     "baseUrl": ".",
     "paths": { "@/*": ["src/*"] }
   },
-  "include": ["src", "netlify", "functions", "vite.config.ts"]
+  "include": ["src", "netlify", "functions", "worker", "vite.config.ts"]
 }

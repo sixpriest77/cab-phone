@@ -1,0 +1,16 @@
+{
+  // Cloudflare Workers: app from ./dist, /api/* handled by worker/index.ts.
+  "name": "cab-phone",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // Shared trailer list. No id: wrangler creates the namespace on first deploy.
+  "kv_namespaces": [{ "binding": "TRAILERS" }],
+  // TEAM_CODE is set in the dashboard (Settings > Variables and Secrets); keep it on deploy.
+  "keep_vars": true
+}
