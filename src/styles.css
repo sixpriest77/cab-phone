@@ -1147,7 +1147,8 @@ label.ghost {
 .top-tools { display: flex; gap: 0.4rem; }
 .ghost.small { min-height: 2.4rem; padding: 0 0.85rem; font-size: 0.85rem; }
 .ghost.small.on { background: var(--color-fg); color: var(--color-bg); }
-.pages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.7rem; }
+.pages { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 0.5rem; margin-top: 0.7rem; }
+.page-col.tools .ghost.small { min-height: 0; height: 100%; }
 .page-col { display: grid; gap: 0.35rem; }
 .pages .menu-tab { min-height: 4rem; font-size: 1.05rem; }
 .edit-btn {
@@ -1176,7 +1177,7 @@ label.ghost {
   .cab-wrap { max-width: none; height: 100dvh; display: grid; grid-template-columns: 1fr; gap: 0.9rem; }
   .top {
     height: 100dvh; display: flex; flex-direction: column; justify-content: center; padding: 0.3rem 0;
-    width: 100%; max-width: calc((100dvh - 14.5rem) * 2.91 + 3.4rem); margin: 0 auto;
+    width: 100%; max-width: calc((100dvh - 7.5rem) * 2.91 + 3.4rem); margin: 0 auto;
   }
   .top .wordmark h1 { font-size: 1.1rem; }
   .pages .menu-tab { min-height: 3.2rem; }
@@ -1185,9 +1186,9 @@ label.ghost {
   .edit-btn { min-height: 1.9rem; }
   .top-send { margin-top: 0.45rem; }
   .top-send .solid { min-height: 3rem; }
-  .top .wordmark { margin-bottom: 0.3rem; }
+  .top .wordmark { display: none; }
   .ghost.small { min-height: 2rem; }
   .cab-wrap.open { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .cab-wrap.open .top { max-width: none; }
+  .cab-wrap.open .top { max-width: none; justify-content: center; }
   .cab-wrap.open > .panel { height: calc(100dvh - 1rem); margin-top: 0.5rem; overflow-y: auto; overscroll-behavior: contain; }
 }

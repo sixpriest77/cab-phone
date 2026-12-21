@@ -1251,25 +1251,6 @@ export function CabApp() {
                 Cab <span>Card</span>
               </h1>
             </div>
-            <div className="top-tools">
-              <button type="button" className="ghost small" disabled={busy} onClick={() => void refreshScreens()}>
-                {busy ? "\u2026" : "Refresh"}
-              </button>
-              <button
-                type="button"
-                className={tab === "settings" && menuOpen ? "ghost small on" : "ghost small"}
-                aria-label="Settings"
-                onClick={() => {
-                  if (tab === "settings" && menuOpen) setMenuOpen(false);
-                  else {
-                    openTab("settings");
-                    setMenuOpen(true);
-                  }
-                }}
-              >
-                {"\u2699"} Settings
-              </button>
-            </div>
           </div>
           <PanelDeck
             payload={payload}
@@ -1303,12 +1284,25 @@ export function CabApp() {
                 </button>
               </div>
             ))}
-          </div>
-          <div className="top-send">
-            <span>{draftLine}</span>
-            <button type="button" className="solid" onClick={() => void sendNow()}>
-              Send
-            </button>
+              <div className="page-col tools">
+                <button type="button" className="ghost small" disabled={busy} onClick={() => void refreshScreens()}>
+                  {busy ? "\u2026" : "Refresh"}
+                </button>
+                <button
+                  type="button"
+                  className={tab === "settings" && menuOpen ? "ghost small on" : "ghost small"}
+                  aria-label="Settings"
+                  onClick={() => {
+                    if (tab === "settings" && menuOpen) setMenuOpen(false);
+                    else {
+                      openTab("settings");
+                      setMenuOpen(true);
+                    }
+                  }}
+                >
+                  {"\u2699"} Settings
+                </button>
+              </div>
           </div>
         </section>
 
