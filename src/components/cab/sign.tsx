@@ -71,13 +71,14 @@ export function PanelDeck({
   onPage,
 }: {
   payload: PanelPayload;
-  onPage: (page: 0 | 1) => void;
+  onPage: (page: 0 | 1 | 2) => void;
 }) {
-  const flip = () => onPage(payload.page === 0 ? 1 : 0);
+  // Same order as the panel: height, road issues, weather, height.
+  const flip = () => onPage(payload.page === 0 ? 1 : payload.page === 1 ? 2 : 0);
   const shown = payload.lines.slice(0, 6);
   return (
     <div className="chassis">
-      <div className={payload.page === 0 ? "face height" : "face roads"} aria-label="Panel">
+      <div className={payload.page === 0 ? "face height" : payload.page === 2 ? "face roads weather" : "face roads"} aria-label="Panel">
         {payload.page === 0 ? (
           <>
             <div className="face-num">{payload.heightSet ? payload.imperial : "--"}</div>
@@ -96,6 +97,16 @@ export function PanelDeck({
               </div>
             </div>
           </>
+        ) : payload.page === 2 ? (
+          <div className="road-col">
+            <div className="road-head">
+              <span>WEATHER</span>
+            </div>
+            <div className="road-empty">
+              <b>ON PANEL</b>
+              <em>FORECAST IS SHOWN ON THE PANEL</em>
+            </div>
+          </div>
         ) : (
           <div className="road-col" data-n={shown.length}>
             <div className="road-head">

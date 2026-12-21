@@ -502,7 +502,7 @@
 
 .menu {
   display: grid;
-  grid-template-columns: 1.1fr 1.1fr 0.9fr;
+  grid-template-columns: 1fr 1fr 1fr 1fr;
   gap: 0.4rem;
 }
 
@@ -515,7 +515,8 @@
   font-family: var(--font-display);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  font-size: 0.95rem;
+  font-size: 0.85rem;
+  padding: 0 0.2rem;
 }
 
 .menu-tab.height.on {
@@ -528,6 +529,12 @@
   background: #d5e4ea;
   border-color: #d5e4ea;
   color: #132028;
+}
+
+.menu-tab.weather.on {
+  background: #cfe3c8;
+  border-color: #cfe3c8;
+  color: #16240f;
 }
 
 .menu-tab.settings.on {

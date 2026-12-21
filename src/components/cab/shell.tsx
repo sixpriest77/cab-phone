@@ -78,7 +78,8 @@ type Saved = {
   loc: Loc | null;
   shiftStart: string;
   reducedRest: boolean;
-  page: 0 | 1;
+  /** 0 height, 1 road issues, 2 weather (panel 3.5+). */
+  page: 0 | 1 | 2;
   pair: Pair | null;
   journeys: Journey[];
   journeyId: string;
@@ -263,7 +264,7 @@ function loadSaved(): Saved {
       loc: cleanLoc(parsed.loc),
       shiftStart: typeof parsed.shiftStart === "string" ? parsed.shiftStart : DEFAULTS.shiftStart,
       reducedRest: parsed.reducedRest !== false,
-      page: parsed.page === 1 ? 1 : 0,
+      page: parsed.page === 1 ? 1 : parsed.page === 2 ? 2 : 0,
       pair: pair && pair.id ? { id: String(pair.id), name: String(pair.name || "Cab panel") } : null,
       journeys,
       journeyId:
@@ -284,7 +285,7 @@ function loadSaved(): Saved {
 export function CabApp() {
   const [saved, setSaved] = useState<Saved>(DEFAULTS);
   const [ready, setReady] = useState(false);
-  const [tab, setTab] = useState<"height" | "roads" | "settings">("height");
+  const [tab, setTab] = useState<"height" | "roads" | "weather" | "settings">("height");
   const [now, setNow] = useState(() => new Date());
   const [events, setEvents] = useState<RoadEvent[]>([]);
   const [feed, setFeed] = useState<Feed | null>(null);
@@ -914,6 +915,23 @@ export function CabApp() {
   const panelLocRef = useRef<string | null>(null);
   panelLocRef.current = panelLoc;
 
+  const weatherBox = (
+    <div className="field">
+      <label>Weather location</label>
+      <p className="fine">
+        {saved.loc
+          ? `Weather location: ${saved.loc.name || `${saved.loc.lat}, ${saved.loc.lon}`}, set ${new Date(saved.loc.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`
+          : "No weather location yet."}
+      </p>
+      <div className="status-line">
+        <button type="button" className="solid" disabled={locBusy} onClick={() => void updateLocation()}>
+          {locBusy ? "Finding\u2026" : "Update location"}
+        </button>
+      </div>
+      {locMsg ? <p className="link-msg">{locMsg}</p> : null}
+    </div>
+  );
+
   async function updateLocation() {
     setLocBusy(true);
     setLocMsg("Finding where you are\u2026");
@@ -956,11 +974,16 @@ export function CabApp() {
     return () => window.clearInterval(timer);
   }, [linkStatus]);
 
-  function openTab(next: "height" | "roads" | "settings") {
+  function openTab(next: "height" | "roads" | "weather" | "settings") {
     void reconnectFromTap(true);
     setTab(next);
     if (next === "height") setSaved((s) => ({ ...s, page: 0 }));
     if (next === "roads") setSaved((s) => ({ ...s, page: 1 }));
+    if (next === "weather") {
+      setSaved((s) => ({ ...s, page: 2 }));
+      // Opening the weather page also refreshes where the weather is for.
+      if (!locBusy) void updateLocation();
+    }
   }
 
   function onShift(raw: string) {
@@ -1115,7 +1138,7 @@ export function CabApp() {
           </div>
           <PanelDeck
             payload={payload}
-            onPage={(page) => openTab(page === 0 ? "height" : "roads")}
+            onPage={(page) => openTab(page === 0 ? "height" : page === 1 ? "roads" : "weather")}
           />
           <div className="screen-row">
             <p className="fine under">Top and bottom buttons change page. The height changes only with Send on the Height page.</p>
@@ -1132,6 +1155,9 @@ export function CabApp() {
             </button>
             <button type="button" role="tab" aria-selected={tab === "roads"} className={tab === "roads" ? "menu-tab roads on" : "menu-tab roads"} onClick={() => openTab("roads")}>
               Roads
+            </button>
+            <button type="button" role="tab" aria-selected={tab === "weather"} className={tab === "weather" ? "menu-tab weather on" : "menu-tab weather"} onClick={() => openTab("weather")}>
+              Weather
             </button>
             <button type="button" role="tab" aria-selected={tab === "settings"} className={tab === "settings" ? "menu-tab settings on" : "menu-tab settings"} onClick={() => openTab("settings")}>
               Settings
@@ -1231,6 +1257,14 @@ export function CabApp() {
                   <b>{shift.shiftOver ? "OVER" : shift.endLabel}</b>
                 </div>
               </div>
+            </div>
+          )}
+
+          {tab === "weather" && (
+            <div className="sheet weather">
+              <h2>Weather page</h2>
+              <p className="fine">The panel shows the weather for the place below. It goes back to the height page by itself after 5 minutes at most.</p>
+              {weatherBox}
             </div>
           )}
 
@@ -1583,20 +1617,7 @@ export function CabApp() {
                 </div>
               </div>
               <p className="fine">Sent to the panel when it is linked. The panel keeps it after a power cut.</p>
-              <div className="field">
-                <label>Weather location</label>
-                <p className="fine">
-                  {saved.loc
-                    ? `Weather location: ${saved.loc.name || `${saved.loc.lat}, ${saved.loc.lon}`}, set ${new Date(saved.loc.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`
-                    : "No weather location yet."}
-                </p>
-                <div className="status-line">
-                  <button type="button" className="solid" disabled={locBusy} onClick={() => void updateLocation()}>
-                    {locBusy ? "Finding\u2026" : "Update location"}
-                  </button>
-                </div>
-                {locMsg ? <p className="link-msg">{locMsg}</p> : null}
-              </div>
+              {weatherBox}
               <div className="field">
                 <label>Panel checks roads every (minutes)</label>
                 <div className="chips">

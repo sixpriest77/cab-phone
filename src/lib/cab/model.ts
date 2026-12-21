@@ -242,7 +242,7 @@ function clipDetail(raw: string) {
 export type PanelLine = { road: string; text: string; where: string };
 
 export type PanelPayload = {
-  page: 0 | 1;
+  page: 0 | 1 | 2;
   feet: number;
   inches: number;
   imperial: string;
