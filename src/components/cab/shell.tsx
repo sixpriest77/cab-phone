@@ -309,6 +309,13 @@ export function CabApp() {
   const [checkedAt, setCheckedAt] = useState("");
   const [updated, setUpdated] = useState("--");
   const [linkMsg, setLinkMsg] = useState("");
+  // Bluetooth diagnostics, shown in Settings > Panel: why the app could not reconnect by itself.
+  const [bleDiag, setBleDiag] = useState<string[]>([]);
+  const diag = (line: string) => {
+    const t = new Date();
+    const hhmmss = [t.getHours(), t.getMinutes(), t.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+    setBleDiag((d) => [`${hhmmss} ${line}`, ...d].slice(0, 6));
+  };
   const [linkStatus, setLinkStatus] = useState<"off" | "connecting" | "on">("off");
   const [sendMsg, setSendMsg] = useState("");
   const [newId, setNewId] = useState("");
@@ -620,6 +627,7 @@ export function CabApp() {
       /* the panel can still take pages if it has no notify characteristic */
     }
     const pair = { id: device.id, name: device.name || "Cab panel" };
+    diag(`Connected to ${pair.name}.`);
     wantLink.current = true;
     deviceRef.current = device;
     setSaved((s) => ({ ...s, pair }));
@@ -629,6 +637,7 @@ export function CabApp() {
       listened.current.add(device);
       device.addEventListener?.("gattserverdisconnected", () => {
         if (deviceRef.current !== device) return;
+        diag("Panel dropped the link.");
         rxRef.current = null;
         setLinkStatus("off");
         setLinkMsg(wantLink.current ? `${pair.name} dropped. Tap any button to reconnect.` : `${pair.name} dropped.`);
@@ -685,6 +694,11 @@ export function CabApp() {
       if ((!device || !device.gatt) && api.getDevices && saved.pair?.id) {
         const devices = await api.getDevices();
         device = devices.find((item) => item.id === saved.pair!.id);
+        diag(`Chrome remembers ${devices.length} device(s); saved panel ${device ? "found" : "NOT found"}.`);
+      } else if (!device && !api.getDevices) {
+        diag("This Chrome cannot remember devices (no getDevices).");
+      } else if (!device && !saved.pair?.id) {
+        diag("No saved panel on this phone.");
       }
       if (device) {
         await withTimeout(attach(device), 8000);
@@ -701,6 +715,7 @@ export function CabApp() {
         setLinkMsg("Choose Cab Card in the list.");
         return;
       }
+      diag(`Connect failed: ${message || String(err)}`);
       forceChooser.current = true;
       setLinkStatus("off");
       setLinkMsg("Not connected. Tap any button again and choose Cab Card.");
@@ -1472,6 +1487,16 @@ export function CabApp() {
                 {saved.pair ? `Saved panel: ${saved.pair.name}.` : "No panel saved yet."}{" "}
                 {linkStatus === "on" ? "Connected." : linkStatus === "connecting" ? "Connecting…" : "Not connected."}
               </p>
+              {bleDiag.length ? (
+                <p className="fine ble-diag">
+                  {typeof window !== "undefined" && window.matchMedia?.("(display-mode: standalone)").matches ? "App icon. " : "Browser tab. "}
+                  {bleDiag.map((line, i) => (
+                    <span key={i} style={{ display: "block" }}>
+                      {line}
+                    </span>
+                  ))}
+                </p>
+              ) : null}
               <div className="status-line">
                 <button type="button" className="solid" onClick={() => void (saved.pair && linkStatus !== "on" ? reconnectFromTap(true) : pairNew())}>
                   {linkStatus === "connecting" ? "Connecting…" : saved.pair && linkStatus !== "on" ? "Connect saved" : saved.pair ? "Choose another" : "Pair panel"}
