@@ -108,6 +108,12 @@ export function PanelDeck({
         ) : payload.page === 2 ? (
           <WeatherFace payload={payload} weather={weather} />
         ) : (
+          <div className="wx">
+          {/* Height on every page (project rule), also when there are no road issues. */}
+          <div className="wx-height">
+            <b>{payload.heightSet ? payload.imperial : "--"}</b>
+          </div>
+          <div className="road-wrap">
           <div className="road-col" data-n={shown.length}>
             <div className="road-head">
               <span>ROAD ISSUES</span>
@@ -130,6 +136,8 @@ export function PanelDeck({
                 ))}
               </div>
             )}
+          </div>
+          </div>
           </div>
         )}
       </div>
