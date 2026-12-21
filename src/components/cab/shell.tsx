@@ -676,8 +676,10 @@ export function CabApp() {
       setLinkStatus("on");
       return;
     }
-    if (!gesture && connecting.current) return;
+    // A connect already running: let it finish. A tap opens the list only when the panel is not remembered.
+    if (connecting.current && !(gesture && forceChooser.current)) return;
     const gen = ++linkGen.current;
+    let remembered = false;
     connecting.current = true;
     wantLink.current = true;
     setLinkStatus("connecting");
@@ -701,6 +703,7 @@ export function CabApp() {
         diag("No saved panel on this phone.");
       }
       if (device) {
+        remembered = true;
         await withTimeout(attach(device), 8000);
         return;
       }
@@ -716,8 +719,13 @@ export function CabApp() {
         return;
       }
       diag(`Connect failed: ${message || String(err)}`);
-      forceChooser.current = true;
       setLinkStatus("off");
+      if (remembered) {
+        // Chrome knows the panel; it is just slow or out of range. Keep trying quietly, no list.
+        setLinkMsg("Panel not answering yet. Trying again\u2026");
+        return;
+      }
+      forceChooser.current = true;
       setLinkMsg("Not connected. Tap any button again and choose Cab Card.");
     } finally {
       if (gen === linkGen.current) connecting.current = false;
