@@ -14,6 +14,8 @@ import {
   mergeRoadEvents,
   resolveShift,
   wireBody,
+  fwAtLeast,
+  FW_APP_FEED,
   type PanelLine,
   type PanelPayload,
   type RoadEvent,
@@ -970,6 +972,28 @@ export function CabApp() {
   useEffect(() => {
     if (tab === "weather" && (!wx || Date.now() - wx.at > 60_000)) void wxLoad.current();
   }, [tab]);
+
+  // Firmware 3.7+: the panel no longer downloads on Wi-Fi; the app sends what it has.
+  // {"feed"} has the same shape as the /api/panel answer, {"wx"} the same as the Open-Meteo answer,
+  // so the panel reads them with the parsers it already has. Older panels never get these messages.
+  const appFeed = linkStatus === "on" && fwAtLeast(fw, FW_APP_FEED);
+  const feedBody = useMemo(() => {
+    if (updated === "--") return "";
+    const ok = feed ? (feed.live || feed.closures || feed.tfl ? 1 : 0) : 0;
+    const serious = [...new Set(report.variants.flatMap((v) => v.serious.map((h) => h.event.id)))].slice(0, 20);
+    return JSON.stringify({ feed: { ok, lines: lines.slice(0, 6), updated, serious } });
+  }, [lines, updated, feed, report]);
+  const wxBody = wx?.raw ? JSON.stringify({ wx: { ...wx.raw, name: wx.place || "", upd: wx.upd } }) : "";
+  useEffect(() => {
+    if (!appFeed || !feedBody) return;
+    const timer = window.setTimeout(() => void writePanel(feedBody).catch(() => undefined), 1500);
+    return () => window.clearTimeout(timer);
+  }, [appFeed, feedBody]);
+  useEffect(() => {
+    if (!appFeed || !wxBody) return;
+    const timer = window.setTimeout(() => void writePanel(wxBody).catch(() => undefined), 2000);
+    return () => window.clearTimeout(timer);
+  }, [appFeed, wxBody]);
 
   // Panel Wi-Fi (firmware 3.6+). The panel's parser does not unescape, so " and \ and non-ASCII are refused here.
   const wifiBad = (v: string) => /["\\]/.test(v) || /[^\x20-\x7e]/.test(v);

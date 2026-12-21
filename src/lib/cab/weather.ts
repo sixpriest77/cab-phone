@@ -14,6 +14,9 @@ export type Wx = {
   /** When the phone got it, HH:MM London time. */
   upd: string;
   at: number;
+  /** The Open-Meteo answer, trimmed: the panel (firmware 3.7+) gets it over Bluetooth and reads it
+   *  with the same parser it used for its own Wi-Fi download. */
+  raw?: { current: Record<string, number | string>; hourly: Record<string, unknown[]> };
 };
 
 export function wxIcon(code: number, isDay = true): WxIcon {
@@ -37,7 +40,7 @@ export async function fetchWx(lat: number, lon: number): Promise<Wx> {
   if (!res.ok) throw new Error(String(res.status));
   const b = (await res.json()) as {
     current: { temperature_2m: number; precipitation: number; weather_code: number; wind_speed_10m: number; wind_gusts_10m: number; is_day: number };
-    hourly: { time: string[]; weather_code: number[]; wind_gusts_10m: number[]; precipitation_probability: (number | null)[] };
+    hourly: { time: string[]; weather_code: number[]; wind_gusts_10m: number[]; precipitation: number[]; precipitation_probability: (number | null)[] };
   };
   const c = b.current;
   const hours: WxHour[] = [1, 2, 3]
@@ -58,5 +61,15 @@ export async function fetchWx(lat: number, lon: number): Promise<Wx> {
     hours,
     upd: new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(now),
     at: now.getTime(),
+    raw: {
+      current: c,
+      hourly: {
+        time: b.hourly.time,
+        weather_code: b.hourly.weather_code,
+        wind_gusts_10m: b.hourly.wind_gusts_10m,
+        precipitation: b.hourly.precipitation,
+        precipitation_probability: b.hourly.precipitation_probability,
+      },
+    },
   };
 }

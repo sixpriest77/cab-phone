@@ -301,3 +301,19 @@ export const NORDIC_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
 
 
+
+/** True when the panel firmware version (e.g. "3.6.2") is at least the given one. Empty or odd text = false. */
+export function fwAtLeast(fw: string, min: string): boolean {
+  const a = fw.split(".").map((n) => parseInt(n, 10));
+  const b = min.split(".").map((n) => parseInt(n, 10));
+  if (!fw || a.some((n) => Number.isNaN(n))) return false;
+  for (let i = 0; i < b.length; i++) {
+    const x = a[i] ?? 0;
+    if (x !== b[i]) return x > b[i];
+  }
+  return true;
+}
+
+/** From this firmware on, the panel takes road info and weather from the app ({"feed"} and {"wx"})
+ *  instead of downloading them on Wi-Fi. Older panels never get these messages. */
+export const FW_APP_FEED = "3.7.0";
