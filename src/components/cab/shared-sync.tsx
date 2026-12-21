@@ -273,8 +273,7 @@ export function SharedPanel({ sync }: { sync: SharedSync }) {
   return (
     <div className="shared-box">
       <p className="fine">
-        Shared list: drivers with the same team code see each other's trailers. A new trailer you Send goes up by itself, and a trailer
-        someone else saved fills in its height on your phone.
+        Shared list: same team code, same trailers.
       </p>
       <div className="field">
         <label htmlFor="team-code">Team code</label>

@@ -79,6 +79,8 @@ type Saved = {
   loc: Loc | null;
   /** The hotspot name last saved to the panel. The password is never stored by the app. */
   wifiName: string;
+  /** Keep the phone screen on while the app is open. */
+  awake: boolean;
   shiftStart: string;
   reducedRest: boolean;
   /** 0 height, 1 road issues, 2 weather (panel 3.5+). */
@@ -116,6 +118,7 @@ const DEFAULTS: Saved = {
   rotWeather: 3,
   loc: null,
   wifiName: "",
+  awake: true,
   shiftStart: "06:00",
   reducedRest: true,
   page: 0,
@@ -267,6 +270,7 @@ function loadSaved(): Saved {
       rotWeather: ROT_WEATHER.includes(Number(parsed.rotWeather)) ? Number(parsed.rotWeather) : 3,
       loc: cleanLoc(parsed.loc),
       wifiName: typeof parsed.wifiName === "string" ? parsed.wifiName.slice(0, 32) : "",
+      awake: parsed.awake !== false,
       shiftStart: typeof parsed.shiftStart === "string" ? parsed.shiftStart : DEFAULTS.shiftStart,
       reducedRest: parsed.reducedRest !== false,
       page: parsed.page === 1 ? 1 : parsed.page === 2 ? 2 : 0,
@@ -998,6 +1002,34 @@ export function CabApp() {
         ? `Panel uses: built-in hotspot${panelWifi === null ? "" : panelWifi ? " \u2014 connected" : " \u2014 not connected yet"}.`
         : `Panel uses: ${panelSsid} \u2014 ${panelWifi ? "connected" : "not connected yet"}.`;
 
+  // Screen stays on while the app is in front (Settings > Screen). Chrome drops the lock when the app is hidden,
+  // so it is asked for again each time the app comes back.
+  useEffect(() => {
+    if (!ready || !saved.awake) return;
+    type Lock = { release: () => Promise<void> };
+    const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<Lock> } };
+    if (!nav.wakeLock) return;
+    let lock: Lock | null = null;
+    let stopped = false;
+    const take = async () => {
+      if (document.visibilityState !== "visible" || stopped) return;
+      try {
+        lock = await nav.wakeLock!.request("screen");
+        if (stopped) void lock.release();
+      } catch {
+        /* battery saver or not allowed: the screen just sleeps as usual */
+      }
+    };
+    void take();
+    const onVis = () => void take();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", onVis);
+      if (lock) void lock.release().catch(() => undefined);
+    };
+  }, [ready, saved.awake]);
+
   const weatherBox = (
     <div className="field">
       <label>Weather location</label>
@@ -1210,29 +1242,22 @@ export function CabApp() {
       }}
     >
       <div className="cab-wrap">
-        <section>
+        <section className="top">
           <div className="wordmark">
             <div>
               <h1>
                 Cab <span>Card</span>
               </h1>
-              <p>The panel shows the big figures. The phone keeps the internet and pushes the page.</p>
             </div>
+            <button type="button" className="ghost small" disabled={busy} onClick={() => void refreshScreens()}>
+              {busy ? "\u2026" : "Refresh"}
+            </button>
           </div>
           <PanelDeck
             payload={payload}
             onPage={(page) => openTab(page === 0 ? "height" : page === 1 ? "roads" : "weather")}
             weather={{ wx, place: wx ? wx.place : (saved.loc?.name ?? ""), hasLoc: !!saved.loc || !!wx }}
           />
-          <div className="screen-row">
-            <p className="fine under">Top and bottom buttons change page. The height changes only with Send on the Height page.</p>
-            <button type="button" className="solid" disabled={busy} onClick={() => void refreshScreens()}>
-              Refresh
-            </button>
-          </div>
-        </section>
-
-        <section className="panel">
           <div className="menu" role="tablist">
             <button type="button" role="tab" aria-selected={tab === "height"} className={tab === "height" ? "menu-tab height on" : "menu-tab height"} onClick={() => openTab("height")}>
               Height
@@ -1247,6 +1272,16 @@ export function CabApp() {
               Settings
             </button>
           </div>
+          {/* Landscape only: Send next to the panel, so the height goes out without scrolling. */}
+          <div className="top-send">
+            <span>{draftLine}</span>
+            <button type="button" className="solid" onClick={() => void sendNow()}>
+              Send
+            </button>
+          </div>
+        </section>
+
+        <section className="panel">
 
           {tab === "height" && (
             <div className="sheet height">
@@ -1285,8 +1320,8 @@ export function CabApp() {
                 onFeet={(feet) => setSaved((s) => ({ ...s, ...clampHeight(feet, s.inches) }))}
                 onInches={(inches) => setSaved((s) => ({ ...s, ...clampHeight(s.feet, inches) }))}
               />
-              {known ? <p className="fine">This trailer is on the list, so its height is locked. Change it in Settings, Trailer list.</p> : null}
-              {noTrailer ? <p className="fine">No trailer: the truck's own height. Change it in Settings, Trailer list.</p> : null}
+              {known ? <p className="fine">Locked: from the trailer list.</p> : null}
+              {noTrailer ? <p className="fine">Truck only. Change it in Settings.</p> : null}
               <div className="field">
                 <p className="send-preview">{draftLine}</p>
                 <p className="fine">
@@ -1347,7 +1382,6 @@ export function CabApp() {
           {tab === "weather" && (
             <div className="sheet weather">
               <h2>Weather page</h2>
-              <p className="fine">The panel shows the weather for the place below. It goes back to the height page by itself after 5 minutes at most.</p>
               {weatherBox}
             </div>
           )}
@@ -1368,7 +1402,7 @@ export function CabApp() {
 
               {quickOn ? (
                 <div className="variant">
-                  <p className="fine">Tap the roads of this trip in order. Add a direction to the last road, or type a stretch like M25 J21-J27 CW.</p>
+                  <p className="fine">Tap roads in order, or type e.g. M25 J21-J27 CW.</p>
                   <div className="chips">
                     {COMMON_ROADS.map((road) => (
                       <button key={road} type="button" className="chip" onClick={() => setSaved((s) => ({ ...s, quick: addQuickRoad(s.quick, road) }))}>
@@ -1435,7 +1469,7 @@ export function CabApp() {
               </div>
 
               {!quickOn && journey.reverse ? (
-                <p className="fine">This route is checked the other way round (set in Settings, Direction).</p>
+                <p className="fine">Checked the other way round.</p>
               ) : null}
 
               <div className={`verdict ${verdict.tone}`}>
@@ -1466,8 +1500,8 @@ export function CabApp() {
                   ))}
                   <p className="fine">
                     {shown === picked
-                      ? `Listing the problems on ${shown.variant.name}. Tap another route to see its problems.`
-                      : `Listing the problems on ${shown.variant.name}. The panel follows ${picked.variant.name}.`}
+                      ? `${shown.variant.name}.`
+                      : `${shown.variant.name}. Panel follows ${picked.variant.name}.`}
                   </p>
                 </div>
               ) : null}
@@ -1480,7 +1514,7 @@ export function CabApp() {
               ) : null}
 
               {feed && shown && !noRoads && shown.hits.length === 0 ? (
-                <p className="fine">Nothing listed on {shown.variant.name}. That is not an all-clear.</p>
+                <p className="fine">Nothing on {shown.variant.name}. Not an all-clear.</p>
               ) : null}
               {shown?.hits.map((h) => (
                 <article key={h.event.id} className={h.serious ? "event serious" : "event"}>
@@ -1495,7 +1529,7 @@ export function CabApp() {
                   </button>
                 </article>
               ))}
-              {saved.onlySerious && feed ? <p className="fine">Showing only events that are a reason to change route. Switch to All events to see works and delays.</p> : null}
+              {saved.onlySerious && feed ? <p className="fine">Only reasons to change route.</p> : null}
 
               {hiddenEvents.length ? (
                 <details className="off">
@@ -1511,7 +1545,6 @@ export function CabApp() {
                       </button>
                     </article>
                   ))}
-                  <p className="fine">Hidden events come back by themselves after about eight hours.</p>
                 </details>
               ) : null}
 
@@ -1534,7 +1567,9 @@ export function CabApp() {
 
           {tab === "settings" && (
             <div className="sheet settings">
-              <h2>Journeys</h2>
+              <details className="group">
+                <summary>Journeys</summary>
+                <div className="group-body">
               <div className="chips">
                 {saved.journeys.map((j) => (
                   <button key={j.id} type="button" className={!quickOn && j.id === journey.id ? "chip on" : "chip"} onClick={() => pickJourney(j.id)}>
@@ -1544,7 +1579,7 @@ export function CabApp() {
               </div>
               {quickOn ? (
                 <p className="fine">
-                  The quick trip is active. It is edited on the Roads page. Tap a saved journey above to edit it here.
+                  Quick trip active (edit on Roads).
                 </p>
               ) : (
               <>
@@ -1567,7 +1602,6 @@ export function CabApp() {
                     Other way round
                   </button>
                 </div>
-                <p className="fine">Other way round swaps N and S, E and W, CW and ACW on every line of this journey.</p>
               </div>
               {journey.variants.map((variant, index) => {
                 const parsed = parseLegs(variant.text);
@@ -1620,18 +1654,17 @@ export function CabApp() {
               </div>
               </>
               )}
-              <p className="fine">
+              <details className="help"><summary>?</summary><p className="fine">
                 One line per stretch. <b>M25 J21-J27 CW</b> is the M25 from junction 21 to 27, clockwise only. <b>M1 J18-J6A S</b> is the M1
                 southbound. Directions: N S E W CW ACW. Leave the direction out to watch both ways. A road without junction numbers uses
                 place words or the road numbers around it: <b>A5 @ Hinckley, Rugby, A426</b>. A direction goes before the @, like <b>A1 S @ A421</b>. A line with only a road, like <b>A13</b>, watches the whole road. The first route is
                 the one you want to use. If it has a closure or accident on your stretches, the panel says to use the next one that is clear.
                 Each route of your shift is its own journey. Pick the one you are driving on the Roads page.
-              </p>
+              </p></details>
 
               <div className="toggle">
                 <div>
                   <strong>Check every 5 minutes</strong>
-                  <p className="fine">While this page is open. The panel only repaints when something changes.</p>
                 </div>
                 <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, auto: !s.auto }))}>
                   {saved.auto ? "On" : "Off"}
@@ -1641,7 +1674,7 @@ export function CabApp() {
                 <div>
                   <strong>Delays change the route</strong>
                   <p className="fine">
-                    Off: a closure, an accident that shuts half the lanes or more, or a serious or severe London delay. On: any delay too. A London roadworks lane closure never does.
+                    On: any delay counts too.
                   </p>
                 </div>
                 <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, delaysSerious: !s.delaysSerious }))}>
@@ -1651,19 +1684,21 @@ export function CabApp() {
               <div className="toggle">
                 <div>
                   <strong>Show events with an unclear place</strong>
-                  <p className="fine">Marked with a ? on the panel. They never change the route by themselves.</p>
                 </div>
                 <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, showUnplaced: !s.showUnplaced }))}>
                   {saved.showUnplaced ? "On" : "Off"}
                 </button>
               </div>
-
-              <h2>Page rotation</h2>
+                </div>
+              </details>
+              <details className="group">
+                <summary>Page rotation</summary>
+                <div className="group-body">
               <div className="toggle">
                 <div>
                   <strong>Switch pages by itself</strong>
                   <p className="fine">
-                    The height page stays, then road issues, then the weather, then back to the height page. Road issues never stay longer than 5 minutes, even when this is off.
+                    Height \u2192 roads \u2192 weather \u2192 height.
                   </p>
                 </div>
                 <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, rotOn: !s.rotOn }))}>
@@ -1700,7 +1735,6 @@ export function CabApp() {
                   ))}
                 </div>
               </div>
-              <p className="fine">Sent to the panel when it is linked. The panel keeps it after a power cut.</p>
               {weatherBox}
               <div className="field">
                 <label>Panel checks roads every (minutes)</label>
@@ -1712,9 +1746,12 @@ export function CabApp() {
                   ))}
                 </div>
               </div>
-              <p className="fine">On the hotspot the panel fetches road issues for the journey chosen here, also when the phone app is closed.</p>
-
-              <h2>Panel Wi-Fi</h2>
+              <p className="fine">Also when the phone app is closed.</p>
+                </div>
+              </details>
+              <details className="group">
+                <summary>Panel Wi-Fi</summary>
+                <div className="group-body">
               <p className="fine">{wifiStatus}</p>
               <div className="field">
                 <label htmlFor="wifi-name">Hotspot name</label>
@@ -1751,8 +1788,11 @@ export function CabApp() {
               </div>
               {wifiMsg ? <p className="link-msg">{wifiMsg}</p> : null}
               <p className="fine">The password goes to the panel over Bluetooth and is stored only on the panel.</p>
-
-              <h2>Panel</h2>
+                </div>
+              </details>
+              <details className="group">
+                <summary>Panel</summary>
+                <div className="group-body">
               <p className="fine">
                 {saved.pair ? `Saved panel: ${saved.pair.name}.` : "No panel saved yet."}{" "}
                 {linkStatus === "on" ? "Connected." : linkStatus === "connecting" ? "Connecting…" : "Not connected."}
@@ -1785,15 +1825,17 @@ export function CabApp() {
                 </div>
               ) : null}
               <p className="fine">
-                The phone remembers this panel and connects when you open the app. It stays online for the roads. The panel only receives the finished page.
+                
                 {fw ? ` Panel software ${fw}.` : ""}
               </p>
-              <p className="fine">Panel software is updated from the computer over USB.</p>
-
-              <h2>Trailer list</h2>
+                </div>
+              </details>
+              <details className="group">
+                <summary>Trailer list</summary>
+                <div className="group-body">
               <SharedPanel sync={shared} />
               <p className="fine">
-                A trailer on this list sets its height by itself on the Height page, and the height there is locked. Change or delete it only here.
+                Heights here are locked on the Height page.
               </p>
               <div className="field">
                 <label>Truck without a trailer</label>
@@ -1830,7 +1872,7 @@ export function CabApp() {
                   Add {trailerId(newId) || "trailer"} {"\u2192"} {heightText(newSpec)}
                 </button>
               </div>
-              {Object.keys(saved.trailers).length === 0 ? <p className="fine">No trailers yet. A new trailer is also saved when you press Send.</p> : null}
+              {Object.keys(saved.trailers).length === 0 ? <p className="fine">No trailers yet.</p> : null}
               {Object.entries(saved.trailers)
                 .sort(([a], [b]) => a.localeCompare(b))
                 .map(([id, spec]) => (
@@ -1877,8 +1919,22 @@ export function CabApp() {
                   />
                 </label>
               </div>
-              <p className="fine">Export saves the list as a file on the phone. Import adds a saved list back, for example on a new phone.</p>
               {listMsg ? <p className="link-msg">{listMsg}</p> : null}
+                </div>
+              </details>
+              <details className="group">
+                <summary>Screen</summary>
+                <div className="group-body">
+                  <div className="toggle">
+                    <div>
+                      <strong>Keep the screen on</strong>
+                    </div>
+                    <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, awake: !s.awake }))}>
+                      {saved.awake ? "On" : "Off"}
+                    </button>
+                  </div>
+                </div>
+              </details>
             </div>
           )}
 

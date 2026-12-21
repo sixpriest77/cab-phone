@@ -1082,3 +1082,147 @@ label.ghost {
 .wx-none { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2cqh; }
 .wx-none b { font-size: 22cqh; line-height: 1; }
 .wx-none em { font-style: normal; font-size: 8cqh; }
+
+/* Layout: panel picture and page buttons always in reach */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--color-bg);
+  padding: 0.5rem 0 0.6rem;
+}
+.top .wordmark {
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+.top .menu {
+  margin-top: 0.6rem;
+}
+.top .menu-tab {
+  min-height: 3.4rem;
+  font-size: 0.95rem;
+}
+.ghost.small {
+  min-height: 2.2rem;
+  padding: 0 0.8rem;
+  font-size: 0.85rem;
+}
+.cab {
+  padding-top: 0;
+}
+
+/* Settings groups: one tap opens one */
+.group {
+  border: 1px solid var(--color-line);
+  border-radius: 0.9rem;
+  margin-bottom: 0.5rem;
+  overflow: hidden;
+}
+.group > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 0.95rem 1rem;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.group > summary::-webkit-details-marker {
+  display: none;
+}
+.group > summary::after {
+  content: "+";
+  font-size: 1.3rem;
+  color: var(--color-amber);
+}
+.group[open] > summary::after {
+  content: "\2212";
+}
+.group[open] > summary {
+  border-bottom: 1px solid var(--color-line);
+}
+.group-body {
+  padding: 0.8rem 0.9rem 0.6rem;
+}
+.sheet.settings {
+  box-shadow: none;
+  padding-left: 0;
+}
+
+/* Landscape phone in the cab: panel and page buttons on the left, the page's controls on the right */
+@media (orientation: landscape) and (max-height: 600px) {
+  .cab {
+    padding: 0 0.75rem;
+  }
+  .cab-wrap {
+    max-width: none;
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 0.9rem;
+    align-items: start;
+  }
+  .top {
+    position: static;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 0.4rem 0;
+  }
+  .top .wordmark {
+    margin-bottom: 0.3rem;
+  }
+  .top .wordmark h1 {
+    font-size: 1.2rem;
+  }
+  .top .menu {
+    margin-top: 0.7rem;
+  }
+  .top .menu-tab {
+    min-height: 4.2rem;
+    font-size: 1.05rem;
+  }
+  .cab-wrap > .panel {
+    height: calc(100dvh - 1rem);
+    margin-top: 0.5rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+.top-send {
+  display: none;
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  .top-send {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.7rem;
+    margin-top: 0.6rem;
+    font-size: 0.9rem;
+  }
+  .top-send .solid {
+    min-height: 3.4rem;
+    min-width: 7rem;
+    font-size: 1.1rem;
+  }
+}
+.help > summary {
+  list-style: none;
+  display: inline-flex;
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 50%;
+  border: 1px solid var(--color-line);
+  align-items: center;
+  justify-content: center;
+  color: var(--color-muted);
+  cursor: pointer;
+  margin: 0.2rem 0;
+}
+.help > summary::-webkit-details-marker {
+  display: none;
+}
