@@ -8,7 +8,7 @@ import { panelAnswer } from "../../src/lib/cab/panel-feed.ts";
 const TFL = "https://api.tfl.gov.uk/Road/all/Disruption";
 
 async function tfl(): Promise<unknown> {
-  const res = await fetch(TFL, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(12000) });
+  const res = await fetch(TFL, { headers: { Accept: "application/json", "User-Agent": "CabCard/1.0" }, signal: AbortSignal.timeout(12000) });
   if (!res.ok) throw new Error(String(res.status));
   return res.json();
 }
