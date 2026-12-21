@@ -133,7 +133,8 @@ type BleDevice = {
       }>;
     }>;
   };
-  addEventListener?: (type: string, cb: () => void) => void;
+  addEventListener?: (type: string, cb: () => void, opts?: { once?: boolean }) => void;
+  watchAdvertisements?: (opts?: { signal?: AbortSignal }) => Promise<void>;
 };
 
 type BluetoothApi = {
@@ -666,6 +667,32 @@ export function CabApp() {
     });
   }
 
+  /** Chrome only connects to a remembered device after it has heard it advertise in this session;
+   *  otherwise gatt.connect() fails with "no longer in range". So listen first, then connect. */
+  function waitForAdvert(device: BleDevice, ms: number) {
+    if (!device.watchAdvertisements || !device.addEventListener) return Promise.resolve();
+    const stop = new AbortController();
+    return new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        stop.abort();
+        reject(new Error("panel not heard (is it on and near?)"));
+      }, ms);
+      device.addEventListener!(
+        "advertisementreceived",
+        () => {
+          window.clearTimeout(timer);
+          stop.abort();
+          resolve();
+        },
+        { once: true },
+      );
+      device.watchAdvertisements!({ signal: stop.signal }).catch((err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
+
   async function reconnectFromTap(gesture: boolean) {
     const api = bluetooth();
     if (!api) {
@@ -704,6 +731,11 @@ export function CabApp() {
       }
       if (device) {
         remembered = true;
+        if (!device.gatt?.connected) {
+          setLinkMsg("Looking for the panel\u2026");
+          await waitForAdvert(device, 15000);
+          diag("Panel heard, connecting.");
+        }
         await withTimeout(attach(device), 8000);
         return;
       }
