@@ -1003,7 +1003,7 @@ export function CabApp() {
   return (
     <main
       className="cab"
-      onPointerDown={(ev) => {
+      onClick={(ev) => {
         const el = ev.target as HTMLElement;
         if (el.closest("button, a, input, textarea, select, summary")) return;
         if (deviceRef.current?.gatt?.connected && rxRef.current) return;
