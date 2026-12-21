@@ -1196,3 +1196,11 @@ label.ghost {
 .rocker button:disabled { opacity: 0.5; }
 .rocker button.on { background: linear-gradient(#e2a21a, #a8760f); color: #1a1208; }
 .sheet.settings { margin-top: 2.9rem; }
+/* Landscape: one screen, no page scroll; only an open menu scrolls inside itself */
+@media (orientation: landscape) and (max-height: 600px) {
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  .cab { height: 100dvh; min-height: 0; padding: 0 0.8rem; overflow: hidden; box-sizing: border-box; }
+  .cab-wrap { height: 100%; }
+  .top { height: 100%; box-sizing: border-box; }
+  .cab-wrap.open > .panel { height: calc(100% - 1rem); box-sizing: border-box; }
+}
