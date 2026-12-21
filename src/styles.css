@@ -113,7 +113,7 @@
   width: 100%;
   aspect-ratio: 792 / 272;
   height: auto;
-  background: #fff;
+  background: #a9a597; /* dimmed off-white: less glare in the cab at night */
   color: #000;
   display: block;
   overflow: hidden;
@@ -194,7 +194,7 @@
 .face-side b.hot,
 .road-hit b.hot {
   background: #000;
-  color: #fff;
+  color: #e4e0d4;
   display: inline-block;
   padding: 0 0.08em;
 }
@@ -1069,7 +1069,7 @@ label.ghost {
 .wx-gust-row small { font-size: 8cqh; align-self: flex-end; }
 .wx-wind-icon { width: 16cqh; height: 16cqh; }
 .wx-gust { font-family: var(--font-panel-num); font-size: 30cqh; line-height: 1; padding: 0 0.6cqw; }
-.wx .hot { background: #000; color: #fff; padding: 0 0.6cqw; }
+.wx .hot { background: #000; color: #e4e0d4; padding: 0 0.6cqw; }
 .wx-mini { width: 7cqh; height: 7cqh; flex: none; }
 .wx-hours { flex: 1; display: flex; min-height: 0; }
 .wx-hour { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 1cqh; padding: 0 1cqw; border-left: 1px solid #000; }
