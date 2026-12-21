@@ -1,4 +1,6 @@
 import type { PanelPayload } from "@/lib/cab/model";
+import type { Wx } from "@/lib/cab/weather";
+import { DropGlyph, WindGlyph, WxGlyph } from "@/components/cab/wx-icons";
 
 /** Feet 13 to 16, inches 0 to 11. */
 export function clampHeight(feet: number, inches: number) {
@@ -69,9 +71,12 @@ export function HeightChips({
 export function PanelDeck({
   payload,
   onPage,
+  weather,
 }: {
   payload: PanelPayload;
   onPage: (page: 0 | 1 | 2) => void;
+  /** Weather page preview: same numbers as the panel (firmware 3.5.2). */
+  weather?: { wx: Wx | null; place: string; hasLoc: boolean };
 }) {
   // Same order as the panel: height, road issues, weather, height.
   const flip = () => onPage(payload.page === 0 ? 1 : payload.page === 1 ? 2 : 0);
@@ -98,15 +103,7 @@ export function PanelDeck({
             </div>
           </>
         ) : payload.page === 2 ? (
-          <div className="road-col">
-            <div className="road-head">
-              <span>WEATHER</span>
-            </div>
-            <div className="road-empty">
-              <b>ON PANEL</b>
-              <em>FORECAST IS SHOWN ON THE PANEL</em>
-            </div>
-          </div>
+          <WeatherFace payload={payload} weather={weather} />
         ) : (
           <div className="road-col" data-n={shown.length}>
             <div className="road-head">
@@ -155,3 +152,73 @@ export function PanelDeck({
 }
 
 
+
+const HOT_MPH = 40;
+
+function WeatherFace({ payload, weather }: { payload: PanelPayload; weather?: { wx: Wx | null; place: string; hasLoc: boolean } }) {
+  const wx = weather?.wx ?? null;
+  const title = weather?.place ? weather.place.toUpperCase() : weather?.hasLoc ? "WEATHER" : "SET LOCATION IN APP";
+  return (
+    <div className="wx">
+      <div className="wx-height">
+        <b>{payload.heightSet ? payload.imperial : "--"}</b>
+      </div>
+      <div className="wx-main">
+        <div className="wx-top">
+          <span>{title}</span>
+          <span>{wx ? `UPD ${wx.upd}` : ""}</span>
+        </div>
+        {!wx ? (
+          <div className="wx-none">
+            <b>NO WEATHER</b>
+            <em>{weather?.hasLoc ? "WAITING FOR WI-FI" : "TAP UPDATE LOCATION IN THE APP"}</em>
+          </div>
+        ) : (
+          <>
+            <div className="wx-now">
+              <div className="wx-now-l">
+                <WxGlyph icon={wx.icon} className="wx-big-icon" />
+                <div>
+                  <b className="wx-temp">
+                    {wx.temp}
+                    <small>°C</small>
+                  </b>
+                  <span className="wx-sub">
+                    <DropGlyph className="wx-mini" /> {wx.precip} mm
+                  </span>
+                </div>
+              </div>
+              <div className="wx-now-r">
+                <div className="wx-gust-row">
+                  <WindGlyph className="wx-wind-icon" />
+                  <b className={wx.gust >= HOT_MPH ? "wx-gust hot" : "wx-gust"}>{wx.gust}</b>
+                  <small>mph</small>
+                </div>
+                <span className="wx-sub">
+                  <WindGlyph className="wx-mini" /> {wx.wind} mph
+                </span>
+              </div>
+            </div>
+            <div className="wx-hours">
+              {wx.hours.map((h) => (
+                <div key={h.time} className="wx-hour">
+                  <div className="wx-hour-top">
+                    <span>{h.time}</span>
+                    <WindGlyph className="wx-mini" />
+                    <b className={h.gust >= HOT_MPH ? "hot" : ""}>{h.gust}</b>
+                  </div>
+                  <div className="wx-hour-bot">
+                    <WxGlyph icon={h.icon} className="wx-hour-icon" />
+                    <span>
+                      <DropGlyph className="wx-mini" /> {h.prob ?? "-"}%
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, PanelDeck, clampHeight } from "@/components/cab/sign";
 import { fetchNationalRoads } from "@/lib/cab/national";
+import { type Wx, fetchWx } from "@/lib/cab/weather";
 import { type Loc, cleanLoc, currentPosition, locMessage, placeName } from "@/lib/cab/location";
 import { type Feed, fitWhere, kindLabel, linesFor, makeWatch } from "@/lib/cab/panel-feed";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
@@ -326,6 +327,8 @@ export function CabApp() {
   const [panelLoc, setPanelLoc] = useState<string | null>(null);
   const [locMsg, setLocMsg] = useState("");
   const [locBusy, setLocBusy] = useState(false);
+  /** Weather for the preview, fetched by the phone the same way the panel does. */
+  const [wx, setWx] = useState<Wx | null>(null);
   const booted = useRef(false);
   const firstLoad = useRef(true);
   const lastSig = useRef("");
@@ -915,6 +918,28 @@ export function CabApp() {
   const panelLocRef = useRef<string | null>(null);
   panelLocRef.current = panelLoc;
 
+  // Weather for the preview: when the place changes, when the weather page opens, then every 10 minutes.
+  const locKey = saved.loc ? `${saved.loc.lat},${saved.loc.lon}` : "";
+  const wxLoad = useRef(async () => {});
+  wxLoad.current = async () => {
+    const loc = saved.loc;
+    if (!loc) return;
+    try {
+      setWx(await fetchWx(loc.lat, loc.lon));
+    } catch {
+      /* keep the last one; the preview says when it was from */
+    }
+  };
+  useEffect(() => {
+    if (!ready || !locKey) return;
+    void wxLoad.current();
+    const id = window.setInterval(() => void wxLoad.current(), 10 * 60_000);
+    return () => window.clearInterval(id);
+  }, [ready, locKey]);
+  useEffect(() => {
+    if (tab === "weather" && (!wx || Date.now() - wx.at > 60_000)) void wxLoad.current();
+  }, [tab]);
+
   const weatherBox = (
     <div className="field">
       <label>Weather location</label>
@@ -1139,6 +1164,7 @@ export function CabApp() {
           <PanelDeck
             payload={payload}
             onPage={(page) => openTab(page === 0 ? "height" : page === 1 ? "roads" : "weather")}
+            weather={{ wx, place: saved.loc?.name ?? "", hasLoc: !!saved.loc }}
           />
           <div className="screen-row">
             <p className="fine under">Top and bottom buttons change page. The height changes only with Send on the Height page.</p>

@@ -1051,3 +1051,34 @@ label.ghost {
 .shared-meta {
   margin-top: -0.25rem;
 }
+
+/* Weather page preview (panel 3.5.2 layout) */
+.wx { position: absolute; inset: 0; display: flex; }
+.wx-height { width: 25%; border-right: 2px solid #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.wx-height b { font-family: var(--font-panel-num); font-size: 36cqh; line-height: 1; transform: scaleY(2.2); white-space: nowrap; letter-spacing: -0.03em; }
+.wx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 1.5cqh 1.2cqw 0; }
+.wx-top { display: flex; justify-content: space-between; font-size: 7cqh; line-height: 1; }
+.wx-now { flex: 1.25; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #000; min-height: 0; }
+.wx-now-l, .wx-now-r { display: flex; align-items: center; gap: 1.5cqw; }
+.wx-now-r { flex-direction: column; align-items: flex-start; gap: 0; }
+.wx-big-icon { width: 26cqh; height: 26cqh; }
+.wx-temp { font-family: var(--font-panel-num); font-size: 30cqh; line-height: 1; }
+.wx-temp small { font-size: 11cqh; vertical-align: top; margin-left: 0.5cqw; }
+.wx-sub { display: flex; align-items: center; gap: 0.6cqw; font-size: 9cqh; line-height: 1.1; }
+.wx-gust-row { display: flex; align-items: center; gap: 1cqw; }
+.wx-gust-row small { font-size: 8cqh; align-self: flex-end; }
+.wx-wind-icon { width: 16cqh; height: 16cqh; }
+.wx-gust { font-family: var(--font-panel-num); font-size: 30cqh; line-height: 1; padding: 0 0.6cqw; }
+.wx .hot { background: #000; color: #fff; padding: 0 0.6cqw; }
+.wx-mini { width: 7cqh; height: 7cqh; flex: none; }
+.wx-hours { flex: 1; display: flex; min-height: 0; }
+.wx-hour { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 1cqh; padding: 0 1cqw; border-left: 1px solid #000; }
+.wx-hour:first-child { border-left: 0; padding-left: 0; }
+.wx-hour-top { display: flex; align-items: center; gap: 0.8cqw; font-size: 9cqh; line-height: 1; }
+.wx-hour-top b { font-family: var(--font-panel-num); font-size: 12cqh; }
+.wx-hour-bot { display: flex; align-items: center; justify-content: space-around; font-size: 9cqh; }
+.wx-hour-bot span { display: flex; align-items: center; gap: 0.5cqw; }
+.wx-hour-icon { width: 13cqh; height: 13cqh; }
+.wx-none { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2cqh; }
+.wx-none b { font-size: 22cqh; line-height: 1; }
+.wx-none em { font-style: normal; font-size: 8cqh; }
