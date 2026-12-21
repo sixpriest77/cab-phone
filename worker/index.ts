@@ -18,6 +18,8 @@ export default {
     if (path === "/api/national") return request.method === "POST" ? national({ request }) : new Response("POST only", { status: 405 });
     if (path === "/api/panel") return request.method === "POST" ? panel({ request }) : new Response("POST only", { status: 405 });
     if (path === "/api/trailers") return trailers({ request, env });
+    // Setup check without showing any value: is the team code set, is the storage bound?
+    if (path === "/api/health") return Response.json({ v: 2, teamCode: !!(env.TEAM_CODE || "").trim(), storage: !!env.TRAILERS });
     if (path.startsWith("/api/")) return new Response("Not found", { status: 404 });
     return env.ASSETS.fetch(request);
   },
