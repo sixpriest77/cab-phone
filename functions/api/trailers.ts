@@ -26,7 +26,8 @@ function sameCode(a: string, b: string) {
 
 export const onRequest = async ({ request, env }: { request: Request; env: Env }) => {
   const team = (env.TEAM_CODE || "").trim();
-  if (!team || !env.TRAILERS) return json({ error: "no-team-code" }, 503);
+  if (!team) return json({ error: "no-team-code" }, 503);
+  if (!env.TRAILERS) return json({ error: "no-storage" }, 503);
   const given = (request.headers.get("x-team-code") || "").trim();
   if (!sameCode(given.toUpperCase(), team.toUpperCase())) return json({ error: "bad-code" }, 401);
 
