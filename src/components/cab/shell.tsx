@@ -340,7 +340,16 @@ export function CabApp() {
   const [locMsg, setLocMsg] = useState("");
   const [locBusy, setLocBusy] = useState(false);
   /** Weather for the preview, fetched by the phone the same way the panel does. */
-  const [wx, setWx] = useState<Wx | null>(null);
+  // The last good forecast stays on show (with its own time and place) until a newer one arrives, as on the panel.
+  const [wx, setWx] = useState<(Wx & { place: string }) | null>(null);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("cab-wx-v1");
+      if (raw) setWx(JSON.parse(raw));
+    } catch {
+      /* no saved forecast */
+    }
+  }, []);
   const booted = useRef(false);
   const firstLoad = useRef(true);
   const lastSig = useRef("");
@@ -939,7 +948,9 @@ export function CabApp() {
     const loc = saved.loc;
     if (!loc) return;
     try {
-      setWx(await fetchWx(loc.lat, loc.lon));
+      const next = { ...(await fetchWx(loc.lat, loc.lon)), place: loc.name || "" };
+      setWx(next);
+      localStorage.setItem("cab-wx-v1", JSON.stringify(next));
     } catch {
       /* keep the last one; the preview says when it was from */
     }
@@ -1211,7 +1222,7 @@ export function CabApp() {
           <PanelDeck
             payload={payload}
             onPage={(page) => openTab(page === 0 ? "height" : page === 1 ? "roads" : "weather")}
-            weather={{ wx, place: saved.loc?.name ?? "", hasLoc: !!saved.loc }}
+            weather={{ wx, place: wx ? wx.place : (saved.loc?.name ?? ""), hasLoc: !!saved.loc || !!wx }}
           />
           <div className="screen-row">
             <p className="fine under">Top and bottom buttons change page. The height changes only with Send on the Height page.</p>
