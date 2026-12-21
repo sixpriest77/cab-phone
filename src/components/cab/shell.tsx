@@ -1256,6 +1256,18 @@ export function CabApp() {
             payload={payload}
             onPage={(page) => openTab(page === 0 ? "height" : page === 1 ? "roads" : "weather")}
             weather={{ wx, place: wx ? wx.place : (saved.loc?.name ?? ""), hasLoc: !!saved.loc || !!wx }}
+            tools={{
+              busy,
+              settingsOn: tab === "settings" && menuOpen,
+              onRefresh: () => void refreshScreens(),
+              onSettings: () => {
+                if (tab === "settings" && menuOpen) setMenuOpen(false);
+                else {
+                  openTab("settings");
+                  setMenuOpen(true);
+                }
+              },
+            }}
           />
           <div className="pages" role="tablist">
             {(
@@ -1284,25 +1296,6 @@ export function CabApp() {
                 </button>
               </div>
             ))}
-              <div className="page-col tools">
-                <button type="button" className="ghost small" disabled={busy} onClick={() => void refreshScreens()}>
-                  {busy ? "\u2026" : "Refresh"}
-                </button>
-                <button
-                  type="button"
-                  className={tab === "settings" && menuOpen ? "ghost small on" : "ghost small"}
-                  aria-label="Settings"
-                  onClick={() => {
-                    if (tab === "settings" && menuOpen) setMenuOpen(false);
-                    else {
-                      openTab("settings");
-                      setMenuOpen(true);
-                    }
-                  }}
-                >
-                  {"\u2699"} Settings
-                </button>
-              </div>
           </div>
         </section>
 

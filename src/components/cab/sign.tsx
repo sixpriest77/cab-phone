@@ -72,11 +72,14 @@ export function PanelDeck({
   payload,
   onPage,
   weather,
+  tools,
 }: {
   payload: PanelPayload;
   onPage: (page: 0 | 1 | 2) => void;
   /** Weather page preview: same numbers as the panel (firmware 3.5.2). */
   weather?: { wx: Wx | null; place: string; hasLoc: boolean };
+  /** The two small keys between Page buttons: refresh and settings. */
+  tools?: { onRefresh: () => void; onSettings: () => void; busy: boolean; settingsOn: boolean };
 }) {
   // Same order as the panel: height, road issues, weather, height.
   const flip = () => onPage(payload.page === 0 ? 1 : payload.page === 1 ? 2 : 0);
@@ -134,13 +137,19 @@ export function PanelDeck({
         <button type="button" className="key" aria-label="Top button, change page" onClick={flip}>
           Page
         </button>
-        {/* The centre rocker no longer changes the height (panel 3.2.0). The height comes only from Send. */}
-        <div className="rocker" aria-hidden="true">
-          <button type="button" tabIndex={-1} disabled>
-            <span className="chev up" />
+        {/* Where the old height rocker was: refresh and settings (the height only changes with Send). */}
+        <div className="rocker">
+          <button type="button" aria-label="Refresh" disabled={!tools || tools.busy} onClick={tools?.onRefresh}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+              <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+              <path d="M20 4v5h-5" />
+            </svg>
           </button>
-          <button type="button" tabIndex={-1} disabled>
-            <span className="chev down" />
+          <button type="button" aria-label="Settings" className={tools?.settingsOn ? "on" : ""} disabled={!tools} onClick={tools?.onSettings}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+              <circle cx="12" cy="12" r="3.2" />
+              <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" strokeLinecap="round" />
+            </svg>
           </button>
         </div>
         <button type="button" className="key" aria-label="Bottom button, change page" onClick={flip}>

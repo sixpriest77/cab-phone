@@ -1147,7 +1147,7 @@ label.ghost {
 .top-tools { display: flex; gap: 0.4rem; }
 .ghost.small { min-height: 2.4rem; padding: 0 0.85rem; font-size: 0.85rem; }
 .ghost.small.on { background: var(--color-fg); color: var(--color-bg); }
-.pages { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 0.5rem; margin-top: 0.7rem; }
+.pages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.7rem; }
 .page-col.tools .ghost.small { min-height: 0; height: 100%; }
 .page-col { display: grid; gap: 0.35rem; }
 .pages .menu-tab { min-height: 4rem; font-size: 1.05rem; }
@@ -1192,3 +1192,7 @@ label.ghost {
   .cab-wrap.open .top { max-width: none; justify-content: center; }
   .cab-wrap.open > .panel { height: calc(100dvh - 1rem); margin-top: 0.5rem; overflow-y: auto; overscroll-behavior: contain; }
 }
+
+.rocker button:disabled { opacity: 0.5; }
+.rocker button.on { background: linear-gradient(#e2a21a, #a8760f); color: #1a1208; }
+.sheet.settings { margin-top: 2.9rem; }
