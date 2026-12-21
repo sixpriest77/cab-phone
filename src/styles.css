@@ -113,7 +113,7 @@
   width: 100%;
   aspect-ratio: 792 / 272;
   height: auto;
-  background: #a9a597; /* dimmed off-white: less glare in the cab at night */
+  background: #c9b27a; /* dimmed egg-yellow: less glare in the cab at night */
   color: #000;
   display: block;
   overflow: hidden;
