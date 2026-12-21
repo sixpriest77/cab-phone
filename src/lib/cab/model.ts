@@ -259,6 +259,8 @@ export type PanelPayload = {
   rotRoad: number;
   /** Panel 3.4+: how often it checks the roads by itself on the hotspot, 5 or 10 minutes. */
   fetchMin: number;
+  /** Panel 3.5+: weather page minutes in the rotation, 1 to 5. */
+  rotWeather: number;
   breakBy: string;
   shiftEnd: string;
   windowHours: number;
@@ -282,6 +284,7 @@ export function wireBody(p: PanelPayload): string {
     rotMain: p.rotMain,
     rotRoad: p.rotRoad,
     fetchMin: p.fetchMin,
+    rotWeather: p.rotWeather,
     breakBy: p.breakBy,
     shiftEnd: p.shiftEnd,
     windowHours: p.windowHours,

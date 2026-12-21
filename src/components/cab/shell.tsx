@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, PanelDeck, clampHeight } from "@/components/cab/sign";
 import { fetchNationalRoads } from "@/lib/cab/national";
+import { type Loc, cleanLoc, currentPosition, locMessage, placeName } from "@/lib/cab/location";
 import { type Feed, fitWhere, kindLabel, linesFor, makeWatch } from "@/lib/cab/panel-feed";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
@@ -44,6 +45,7 @@ const MAX_TRAILERS = 300;
 const ROT_MAIN = [5, 10, 15, 20, 30];
 const ROT_ROAD = [1, 2, 3, 4, 5];
 const FETCH_MIN = [5, 10];
+const ROT_WEATHER = [1, 2, 3, 4, 5];
 
 type Pair = { id: string; name: string };
 
@@ -70,6 +72,10 @@ type Saved = {
   rotRoad: number;
   /** How often the panel checks the roads by itself on the hotspot (firmware 3.4+). */
   fetchMin: number;
+  /** Weather page time in the rotation (panel 3.5+). */
+  rotWeather: number;
+  /** Where the panel shows the weather for. Set with "Update location". */
+  loc: Loc | null;
   shiftStart: string;
   reducedRest: boolean;
   page: 0 | 1;
@@ -103,6 +109,8 @@ const DEFAULTS: Saved = {
   rotMain: 10,
   rotRoad: 3,
   fetchMin: 10,
+  rotWeather: 3,
+  loc: null,
   shiftStart: "06:00",
   reducedRest: true,
   page: 0,
@@ -251,6 +259,8 @@ function loadSaved(): Saved {
       rotMain: ROT_MAIN.includes(Number(parsed.rotMain)) ? Number(parsed.rotMain) : 10,
       rotRoad: ROT_ROAD.includes(Number(parsed.rotRoad)) ? Number(parsed.rotRoad) : 3,
       fetchMin: FETCH_MIN.includes(Number(parsed.fetchMin)) ? Number(parsed.fetchMin) : 10,
+      rotWeather: ROT_WEATHER.includes(Number(parsed.rotWeather)) ? Number(parsed.rotWeather) : 3,
+      loc: cleanLoc(parsed.loc),
       shiftStart: typeof parsed.shiftStart === "string" ? parsed.shiftStart : DEFAULTS.shiftStart,
       reducedRest: parsed.reducedRest !== false,
       page: parsed.page === 1 ? 1 : 0,
@@ -311,6 +321,10 @@ export function CabApp() {
   const listened = useRef(new WeakSet<BleDevice>());
   const [fw, setFw] = useState("");
   const [panelWifi, setPanelWifi] = useState<boolean | null>(null);
+  /** The weather place name the panel says it has (from its notify), null until it says. */
+  const [panelLoc, setPanelLoc] = useState<string | null>(null);
+  const [locMsg, setLocMsg] = useState("");
+  const [locBusy, setLocBusy] = useState(false);
   const booted = useRef(false);
   const firstLoad = useRef(true);
   const lastSig = useRef("");
@@ -399,6 +413,7 @@ export function CabApp() {
     rotMain: saved.rotMain,
     rotRoad: saved.rotRoad,
     fetchMin: saved.fetchMin,
+    rotWeather: saved.rotWeather,
     breakBy: shift.breakOver ? "DUE" : shift.breakLabel,
     shiftEnd: shift.shiftOver ? "OVER" : shift.endLabel,
     windowHours: shift.windowHours,
@@ -554,8 +569,10 @@ export function CabApp() {
 
   function applyFromPanel(text: string) {
     try {
-      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; wifi?: number };
+      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; wifi?: number; loc?: unknown };
       if (typeof msg.fw === "string") setFw(msg.fw);
+      if (typeof msg.loc === "string") setPanelLoc(msg.loc);
+      else if (msg.loc && typeof msg.loc === "object") setPanelLoc(String((msg.loc as { name?: unknown }).name ?? ""));
       if (typeof msg.wifi === "number") setPanelWifi(msg.wifi === 1);
       if (typeof msg.feet !== "number" || typeof msg.inches !== "number") return;
       // The panel says what it shows. That is "sent"; the height being edited is left alone.
@@ -874,6 +891,46 @@ export function CabApp() {
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [watchBody, linkStatus]);
+
+  // After each (re)connect: send the weather place once, unless the panel already reports the same name.
+  const locSentForLink = useRef(false);
+  useEffect(() => {
+    if (linkStatus !== "on") {
+      locSentForLink.current = false;
+      setPanelLoc(null);
+      return;
+    }
+    const loc = saved.loc;
+    if (!loc || locSentForLink.current) return;
+    const timer = window.setTimeout(() => {
+      if (panelLocRef.current === loc.name) return;
+      locSentForLink.current = true;
+      void writePanel(locMessage(loc)).catch(() => {
+        locSentForLink.current = false;
+      });
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [linkStatus, saved.loc]);
+  const panelLocRef = useRef<string | null>(null);
+  panelLocRef.current = panelLoc;
+
+  async function updateLocation() {
+    setLocBusy(true);
+    setLocMsg("Finding where you are\u2026");
+    try {
+      const pos = await currentPosition();
+      const name = await placeName(pos.lat, pos.lon);
+      const loc: Loc = { ...pos, name, at: Date.now() };
+      setSaved((s) => ({ ...s, loc }));
+      const sent = await writePanel(locMessage(loc)).catch(() => false);
+      locSentForLink.current = sent;
+      setLocMsg(sent ? `Sent to the panel: ${name || "place name not found"}.` : "Saved. It goes to the panel when it is linked.");
+    } catch (err) {
+      setLocMsg(err instanceof Error ? err.message : "No location.");
+    } finally {
+      setLocBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (linkStatus !== "on") return;
@@ -1488,7 +1545,7 @@ export function CabApp() {
                 <div>
                   <strong>Switch pages by itself</strong>
                   <p className="fine">
-                    The height page stays, then road issues for a short time, then back. Road issues never stay longer than 5 minutes, even when this is off.
+                    The height page stays, then road issues, then the weather, then back to the height page. Road issues never stay longer than 5 minutes, even when this is off.
                   </p>
                 </div>
                 <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, rotOn: !s.rotOn }))}>
@@ -1515,7 +1572,31 @@ export function CabApp() {
                   ))}
                 </div>
               </div>
+              <div className="field">
+                <label>Weather page stays (minutes)</label>
+                <div className="chips">
+                  {ROT_WEATHER.map((n) => (
+                    <button key={n} type="button" className={saved.rotWeather === n ? "chip on" : "chip"} onClick={() => setSaved((s) => ({ ...s, rotWeather: n }))}>
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <p className="fine">Sent to the panel when it is linked. The panel keeps it after a power cut.</p>
+              <div className="field">
+                <label>Weather location</label>
+                <p className="fine">
+                  {saved.loc
+                    ? `Weather location: ${saved.loc.name || `${saved.loc.lat}, ${saved.loc.lon}`}, set ${new Date(saved.loc.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`
+                    : "No weather location yet."}
+                </p>
+                <div className="status-line">
+                  <button type="button" className="solid" disabled={locBusy} onClick={() => void updateLocation()}>
+                    {locBusy ? "Finding\u2026" : "Update location"}
+                  </button>
+                </div>
+                {locMsg ? <p className="link-msg">{locMsg}</p> : null}
+              </div>
               <div className="field">
                 <label>Panel checks roads every (minutes)</label>
                 <div className="chips">
