@@ -1033,3 +1033,14 @@ label.ghost {
 
 
 
+
+/* Shared trailer list (Settings) */
+.shared-box {
+  border: 1px solid var(--color-line);
+  border-radius: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  margin: 0.5rem 0 1rem;
+}
+.shared-meta {
+  margin-top: -0.25rem;
+}

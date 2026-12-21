@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, PanelDeck, clampHeight } from "@/components/cab/sign";
 import { fetchNationalRoads } from "@/lib/cab/national";
+import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
   NORDIC_RX,
   NORDIC_TX,
@@ -358,6 +359,13 @@ export function CabApp() {
   // What is being prepared on the Height page.
   const draftId = trailerId(saved.trailer);
   const known = draftId ? saved.trailers[draftId] : undefined;
+  // Shared trailer list on the website: uploads local changes, fills in trailers other drivers saved.
+  const shared = useSharedTrailers({
+    ready,
+    trailers: saved.trailers,
+    draftId,
+    setTrailers: (next) => setSaved((s) => ({ ...s, trailers: cleanTrailers(next) })),
+  });
   // No trailer typed: the truck alone, with the height set in Settings (13'1" unless changed). Locked.
   const noTrailer = !draftId;
   const draft: Spec = noTrailer ? saved.tractor : (known ?? { feet: saved.feet, inches: saved.inches });
@@ -1488,6 +1496,7 @@ export function CabApp() {
               <p className="fine">Panel software is updated from the computer over USB.</p>
 
               <h2>Trailer list</h2>
+              <SharedPanel sync={shared} />
               <p className="fine">
                 A trailer on this list sets its height by itself on the Height page, and the height there is locked. Change or delete it only here.
               </p>
@@ -1544,6 +1553,7 @@ export function CabApp() {
                         </button>
                       </div>
                     </div>
+                    <SharedMeta sync={shared} id={id} />
                     {editId === id ? (
                       <HeightChips
                         feet={spec.feet}
