@@ -1216,3 +1216,4 @@ label.ghost {
 }
 .send-bar .shift-row .solid { flex: 1; min-height: 3.2rem; font-size: 1.1rem; }
 .send-bar p { margin: 0.1rem 0; }
+.face-side .tap { cursor: pointer; }
