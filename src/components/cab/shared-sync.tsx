@@ -282,7 +282,9 @@ export function SharedPanel({ sync }: { sync: SharedSync }) {
           id="team-code"
           value={code}
           autoComplete="off"
-          autoCapitalize="characters"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           maxLength={40}
           placeholder="Ask the panel owner"
           onChange={(e) => setCode(e.target.value)}
@@ -290,7 +292,7 @@ export function SharedPanel({ sync }: { sync: SharedSync }) {
       </div>
       <div className="field">
         <label htmlFor="driver-name">Your name (shown next to your changes)</label>
-        <input id="driver-name" value={name} maxLength={24} autoComplete="off" placeholder="Name" onChange={(e) => setName(e.target.value)} />
+        <input id="driver-name" value={name} maxLength={24} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Name" onChange={(e) => setName(e.target.value)} />
       </div>
       <div className="status-line">
         <button type="button" className="solid" disabled={!code.trim()} onClick={() => join(code, name)}>
