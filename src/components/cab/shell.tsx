@@ -1317,6 +1317,15 @@ export function CabApp() {
                   autoCapitalize="characters"
                   autoComplete="off"
                   placeholder="C12345"
+                  enterKeyHint="send"
+                  onKeyDown={(e) => {
+                    // The keyboard's key sends the height; it never jumps to another field.
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      (e.target as HTMLInputElement).blur();
+                      void sendNow();
+                    }
+                  }}
                   onChange={(e) => {
                     setSendMsg("");
                     setSaved((s) => ({ ...s, trailer: trailerId(e.target.value) }));
@@ -1344,7 +1353,7 @@ export function CabApp() {
               />
               {known ? <p className="fine">Locked: from the trailer list.</p> : null}
               {noTrailer ? <p className="fine">Truck only. Change it in Settings.</p> : null}
-              <div className="field">
+              <div className="field send-bar">
                 <p className="send-preview">{draftLine}</p>
                 <p className="fine">
                   On the panel now: {sent ? `${sent.trailer || "no trailer"} \u2192 ${heightText(sent)}${sent.fromList ? " (from list)" : ""}` : "not sent yet"}.
@@ -1356,47 +1365,6 @@ export function CabApp() {
                   </button>
                 </div>
                 {sendMsg ? <p className="link-msg">{sendMsg}</p> : null}
-              </div>
-              <div className="field">
-                <label htmlFor="shift">Shift start</label>
-                <div className="shift-row">
-                  <input
-                    id="shift"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    placeholder="06:00"
-                    aria-label="Shift start, hours and minutes"
-                    value={saved.shiftStart}
-                    onChange={(e) => onShift(e.target.value)}
-                  />
-                  <button type="button" className="solid" onClick={() => setSaved((s) => ({ ...s, shiftStart: clockNow() }))}>
-                    Now
-                  </button>
-                </div>
-              </div>
-              {!validClock(saved.shiftStart) ? <p className="link-msg">Use 24-hour time, like 06:00.</p> : null}
-              <div className="toggle">
-                <div>
-                  <strong>{saved.reducedRest ? "15-hour window" : "13-hour window"}</strong>
-                  <p className="fine">
-                    {saved.reducedRest
-                      ? "Reduced 9-hour daily rest. Up to three times between weekly rests."
-                      : "Regular 11-hour daily rest. The day finishes inside 13 hours."}
-                  </p>
-                </div>
-                <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, reducedRest: !s.reducedRest }))}>
-                  {saved.reducedRest ? "Use 13h" : "Use 15h"}
-                </button>
-              </div>
-              <div className="times">
-                <div className={shift.breakOver ? "time-card hot" : "time-card"}>
-                  <span className="fine">Break by</span>
-                  <b>{shift.breakOver ? "DUE" : shift.breakLabel}</b>
-                </div>
-                <div className={shift.shiftOver ? "time-card hot" : "time-card"}>
-                  <span className="fine">{shift.windowHours}h ends</span>
-                  <b>{shift.shiftOver ? "OVER" : shift.endLabel}</b>
-                </div>
               </div>
             </div>
           )}
@@ -1589,6 +1557,52 @@ export function CabApp() {
 
           {tab === "settings" && (
             <div className="sheet settings">
+              <details className="group">
+                <summary>Shift</summary>
+                <div className="group-body">
+              <div className="field">
+                <label htmlFor="shift">Shift start</label>
+                <div className="shift-row">
+                  <input
+                    id="shift"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="06:00"
+                    aria-label="Shift start, hours and minutes"
+                    value={saved.shiftStart}
+                    onChange={(e) => onShift(e.target.value)}
+                  />
+                  <button type="button" className="solid" onClick={() => setSaved((s) => ({ ...s, shiftStart: clockNow() }))}>
+                    Now
+                  </button>
+                </div>
+              </div>
+              {!validClock(saved.shiftStart) ? <p className="link-msg">Use 24-hour time, like 06:00.</p> : null}
+              <div className="toggle">
+                <div>
+                  <strong>{saved.reducedRest ? "15-hour window" : "13-hour window"}</strong>
+                  <p className="fine">
+                    {saved.reducedRest
+                      ? "Reduced 9-hour daily rest. Up to three times between weekly rests."
+                      : "Regular 11-hour daily rest. The day finishes inside 13 hours."}
+                  </p>
+                </div>
+                <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, reducedRest: !s.reducedRest }))}>
+                  {saved.reducedRest ? "Use 13h" : "Use 15h"}
+                </button>
+              </div>
+              <div className="times">
+                <div className={shift.breakOver ? "time-card hot" : "time-card"}>
+                  <span className="fine">Break by</span>
+                  <b>{shift.breakOver ? "DUE" : shift.breakLabel}</b>
+                </div>
+                <div className={shift.shiftOver ? "time-card hot" : "time-card"}>
+                  <span className="fine">{shift.windowHours}h ends</span>
+                  <b>{shift.shiftOver ? "OVER" : shift.endLabel}</b>
+                </div>
+              </div>
+                </div>
+              </details>
               <details className="group">
                 <summary>Journeys</summary>
                 <div className="group-body">

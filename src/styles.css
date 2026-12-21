@@ -1204,3 +1204,15 @@ label.ghost {
   .top { height: 100%; box-sizing: border-box; }
   .cab-wrap.open > .panel { height: calc(100% - 1rem); box-sizing: border-box; }
 }
+/* Height menu: Send always in view at the bottom */
+.send-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: var(--color-surface);
+  margin: 0.4rem -0.2rem 0;
+  padding: 0.5rem 0.2rem 0.4rem;
+  border-top: 1px solid var(--color-line);
+}
+.send-bar .shift-row .solid { flex: 1; min-height: 3.2rem; font-size: 1.1rem; }
+.send-bar p { margin: 0.1rem 0; }
