@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, PanelDeck, clampHeight } from "@/components/cab/sign";
 import { fetchNationalRoads } from "@/lib/cab/national";
+import { type Feed, fitWhere, kindLabel, linesFor, makeWatch } from "@/lib/cab/panel-feed";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
   NORDIC_RX,
@@ -42,6 +43,7 @@ const CHECK_EVERY_MS = 5 * 60_000;
 const MAX_TRAILERS = 300;
 const ROT_MAIN = [5, 10, 15, 20, 30];
 const ROT_ROAD = [1, 2, 3, 4, 5];
+const FETCH_MIN = [5, 10];
 
 type Pair = { id: string; name: string };
 
@@ -66,6 +68,8 @@ type Saved = {
   rotOn: boolean;
   rotMain: number;
   rotRoad: number;
+  /** How often the panel checks the roads by itself on the hotspot (firmware 3.4+). */
+  fetchMin: number;
   shiftStart: string;
   reducedRest: boolean;
   page: 0 | 1;
@@ -98,6 +102,7 @@ const DEFAULTS: Saved = {
   rotOn: false,
   rotMain: 10,
   rotRoad: 3,
+  fetchMin: 10,
   shiftStart: "06:00",
   reducedRest: true,
   page: 0,
@@ -112,7 +117,6 @@ const DEFAULTS: Saved = {
   muted: {},
 };
 
-type Feed = { live: boolean; closures: boolean; tfl: boolean };
 
 type BleChar = {
   writeValue?: (value: BufferSource) => Promise<void>;
@@ -246,6 +250,7 @@ function loadSaved(): Saved {
       rotOn: parsed.rotOn === true,
       rotMain: ROT_MAIN.includes(Number(parsed.rotMain)) ? Number(parsed.rotMain) : 10,
       rotRoad: ROT_ROAD.includes(Number(parsed.rotRoad)) ? Number(parsed.rotRoad) : 3,
+      fetchMin: FETCH_MIN.includes(Number(parsed.fetchMin)) ? Number(parsed.fetchMin) : 10,
       shiftStart: typeof parsed.shiftStart === "string" ? parsed.shiftStart : DEFAULTS.shiftStart,
       reducedRest: parsed.reducedRest !== false,
       page: parsed.page === 1 ? 1 : 0,
@@ -265,39 +270,6 @@ function loadSaved(): Saved {
   }
 }
 
-/** Make a place text short enough for the panel. A planned closure keeps its time window at the end. */
-function fitWhere(raw: string) {
-  const clean = raw
-    .replace(/\u00b7/g, ".")
-    .replace(/[\u2013\u2014]/g, "-")
-    .replace(/[^\x20-\x7e]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  const max = 40;
-  if (clean.length <= max) return clean;
-  const time = clean.match(/(\d{1,2}:\d{2}-\d{1,2}:\d{2})\s*$/);
-  if (!time || time.index == null) return clean.slice(0, max);
-  const clock = time[1];
-  const head = clean.slice(0, time.index).replace(/[.\s]+$/, "");
-  const room = max - clock.length - 3;
-  if (room < 4) return clock;
-  return `${head.slice(0, room).trim()} . ${clock}`;
-}
-
-function kindLabel(event: RoadEvent) {
-  return event.severity === "Planned" ? "PLANNED" : event.kind;
-}
-
-/** Lines that say a feed is missing, so an empty list is never mistaken for a clear road. */
-function feedWarnings(feed: Feed | null): PanelLine[] {
-  if (!feed) return [];
-  if (!feed.live && !feed.closures && !feed.tfl) return [{ road: "NO", text: "DATA", where: "FEEDS DID NOT ANSWER" }];
-  const out: PanelLine[] = [];
-  if (!feed.live) out.push({ road: "NH", text: "PART DATA", where: "LIVE EVENTS MISSING" });
-  else if (!feed.closures) out.push({ road: "NH", text: "PART DATA", where: "PLANNED CLOSURES MISSING" });
-  if (!feed.tfl) out.push({ road: "TFL", text: "NO DATA", where: "LONDON ROADS MISSING" });
-  return out;
-}
 
 export function CabApp() {
   const [saved, setSaved] = useState<Saved>(DEFAULTS);
@@ -412,15 +384,7 @@ export function CabApp() {
   );
 
   const noRoads = (report.variants[report.pick]?.legs.length ?? 0) === 0;
-  const lines = useMemo(
-    () =>
-      panelLines(report, fitWhere, [
-        ...feedWarnings(feed),
-        // A trip with no readable road must never look like an all-clear.
-        ...(noRoads ? [{ road: "NO", text: "ROADS SET", where: "CHOOSE ON PHONE" }] : []),
-      ]),
-    [report, feed, noRoads],
-  );
+  const lines = useMemo(() => linesFor(report, feed), [report, feed]);
 
   const payload: PanelPayload = {
     page: saved.page,
@@ -434,6 +398,7 @@ export function CabApp() {
     rotOn: saved.rotOn,
     rotMain: saved.rotMain,
     rotRoad: saved.rotRoad,
+    fetchMin: saved.fetchMin,
     breakBy: shift.breakOver ? "DUE" : shift.breakLabel,
     shiftEnd: shift.shiftOver ? "OVER" : shift.endLabel,
     windowHours: shift.windowHours,
@@ -565,7 +530,15 @@ export function CabApp() {
     }
   }
 
-  async function writePanel(body = wireBody(payload)) {
+  // One message at a time: the panel joins 20-byte pieces back together, so two messages must not mix.
+  const writeChain = useRef<Promise<unknown>>(Promise.resolve());
+  function writePanel(body = wireBody(payload)): Promise<boolean> {
+    const run = writeChain.current.catch(() => undefined).then(() => writeNow(body));
+    writeChain.current = run;
+    return run;
+  }
+
+  async function writeNow(body: string) {
     const rx = rxRef.current;
     const device = deviceRef.current;
     if (!rx || !device?.gatt?.connected) return false;
@@ -879,6 +852,29 @@ export function CabApp() {
   }, [ready, linkStatus, saved.pair]);
 
   const body = wireBody(payload);
+
+  // The journey, the three options and the live mutes go to the panel in their own message, so it can check the roads itself.
+  const watchBody = useMemo(
+    () =>
+      JSON.stringify({
+        watch: makeWatch(
+          journey,
+          { delaysSerious: saved.delaysSerious, showUnplaced: saved.showUnplaced, onlySerious: saved.onlySerious },
+          [...mutedIds].sort(),
+        ),
+      }),
+    [journey, saved.delaysSerious, saved.showUnplaced, saved.onlySerious, mutedIds],
+  );
+  useEffect(() => {
+    if (linkStatus !== "on") return;
+    const timer = window.setTimeout(() => {
+      void writePanel(watchBody).catch(() => {
+        /* the next change or reconnect sends it again */
+      });
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [watchBody, linkStatus]);
+
   useEffect(() => {
     if (linkStatus !== "on") return;
     const timer = window.setTimeout(() => {
@@ -1520,6 +1516,17 @@ export function CabApp() {
                 </div>
               </div>
               <p className="fine">Sent to the panel when it is linked. The panel keeps it after a power cut.</p>
+              <div className="field">
+                <label>Panel checks roads every (minutes)</label>
+                <div className="chips">
+                  {FETCH_MIN.map((n) => (
+                    <button key={n} type="button" className={saved.fetchMin === n ? "chip on" : "chip"} onClick={() => setSaved((s) => ({ ...s, fetchMin: n }))}>
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="fine">On the hotspot the panel fetches road issues for the journey chosen here, also when the phone app is closed.</p>
 
               <h2>Panel</h2>
               {panelWifi !== null ? <p className="fine">Panel Wi-Fi (hotspot): {panelWifi ? "working" : "not connected"}.</p> : null}
