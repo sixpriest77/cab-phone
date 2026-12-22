@@ -544,7 +544,8 @@ export function CabApp() {
     const isKnown = over ? over.fromList : !!known;
     if (!deviceRef.current?.gatt?.connected || !rxRef.current) {
       setSendMsg("Connecting…");
-      await reconnectFromTap(true);
+      // The quick window never opens the Bluetooth list; the Send button on the Height page still may.
+      await reconnectFromTap(!over);
     }
     if (!rxRef.current) {
       setSendMsg("Not connected. Tap again and choose Cab Card.");
@@ -1272,7 +1273,8 @@ export function CabApp() {
         const el = ev.target as HTMLElement;
         if (el.closest("button, a, input, textarea, select, summary")) return;
         if (deviceRef.current?.gatt?.connected && rxRef.current) return;
-        void reconnectFromTap(true);
+        // Quietly, never the Bluetooth list: only the link icon (and Settings) may open that.
+        void reconnectFromTap(false);
       }}
     >
       <div className={menuOpen ? "cab-wrap open" : "cab-wrap"}>
@@ -1283,7 +1285,37 @@ export function CabApp() {
                 Cab <span>Card</span>
               </h1>
             </div>
+            <button
+              type="button"
+              className={`link-badge ${linkStatus}`}
+              aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : "Panel not connected, tap to connect"}
+              title={linkMsg || undefined}
+              onClick={() => {
+                if (linkStatus === "on") return;
+                void reconnectFromTap(true);
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span>{linkStatus === "on" ? "" : linkStatus === "connecting" ? "\u2026" : "!"}</span>
+            </button>
           </div>
+          <button
+            type="button"
+            className={`link-badge corner ${linkStatus}`}
+            aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : "Panel not connected, tap to connect"}
+            title={linkMsg || undefined}
+            onClick={() => {
+              if (linkStatus === "on") return;
+              void reconnectFromTap(true);
+            }}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>{linkStatus === "on" ? "" : linkStatus === "connecting" ? "\u2026" : "!"}</span>
+          </button>
           <PanelDeck
             payload={payload}
             onPage={(page) => openTab(page === 0 ? "height" : page === 1 ? "roads" : "weather")}
@@ -2071,7 +2103,7 @@ function QuickEntry({
     const done = await onOk({ id, spec: shown, fromList: !!known });
     setBusy(false);
     if (done) onClose();
-    else setMsg("Not sent: the panel is not linked. Try again.");
+    else setMsg("NOT SENT: the panel is not connected, so its height did not change. Tap the Bluetooth icon at the top, then OK again.");
   }
   return (
     <div className="quick" role="dialog" aria-label="Trailer and height" onClick={onClose}>

@@ -1231,3 +1231,14 @@ label.ghost {
 .quick-info b { font-size: 1.6rem; color: var(--color-amber); }
 .quick .shift-row .solid { flex: 1; min-height: 3.2rem; font-size: 1.1rem; }
 .face38 .hit { fill: transparent; cursor: pointer; }
+/* Panel link icon: next to the title; in landscape (title hidden) a copy in the top-left corner */
+.link-badge { display: inline-flex; align-items: center; gap: 0.15rem; height: 2rem; min-width: 2rem; padding: 0 0.45rem; border-radius: 1rem; border: 1px solid var(--color-line); background: var(--color-surface-2); color: #8a8378; font-weight: 700; }
+.link-badge svg { width: 1.15rem; height: 1.15rem; }
+.link-badge.on { color: #6fd08c; border-color: #3f7a52; }
+.link-badge.connecting { color: var(--color-amber); animation: link-pulse 1s ease-in-out infinite; }
+.link-badge.off { color: #e0624a; border-color: #8a3a2c; }
+@keyframes link-pulse { 50% { opacity: 0.45; } }
+.link-badge.corner { display: none; }
+@media (orientation: landscape) and (max-height: 600px) {
+  .link-badge.corner { display: inline-flex; position: fixed; top: 0.25rem; left: 0.25rem; z-index: 5; height: 1.9rem; min-width: 1.9rem; padding: 0 0.3rem; }
+}
