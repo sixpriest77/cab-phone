@@ -231,12 +231,12 @@ export function useSharedTrailers(opts: {
     [save, soon],
   );
 
-  /** Ask the server now for one trailer this phone does not know. Null when it is not there, or no answer in 5 s. */
+  /** Ask the server now for one trailer this phone does not know. Null when it is not there, or no answer in 3 s. */
   const lookup = useCallback(async (id: string): Promise<Spec | null> => {
     const s = store.current;
     if (!s.code) return null;
     try {
-      const res = await fetch("/api/trailers", { headers: { "X-Team-Code": s.code }, signal: AbortSignal.timeout(5000) });
+      const res = await fetch("/api/trailers", { headers: { "X-Team-Code": s.code }, signal: AbortSignal.timeout(3000) });
       if (!res.ok) return null;
       const row = ((await res.json()) as { list: SharedList }).list[id];
       if (!row || row.del || store.current !== s) return null;

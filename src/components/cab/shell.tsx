@@ -4,7 +4,7 @@ import { fetchNationalRoads } from "@/lib/cab/national";
 import { type Wx, fetchWx } from "@/lib/cab/weather";
 import { type Loc, cleanLoc, currentPosition, locMessage, placeName } from "@/lib/cab/location";
 import { type Feed, kindLabel, linesFor } from "@/lib/cab/panel-feed";
-import { type Echo, PanelLink } from "@/lib/cab/panel-link";
+import { type Echo, PING, PanelLink } from "@/lib/cab/panel-link";
 import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
@@ -19,6 +19,7 @@ import {
   wireBody,
   fwAtLeast,
   FW_APP_FEED,
+  FW_QUEUES,
   type PanelPayload,
   type RoadEvent,
 } from "@/lib/cab/model";
@@ -43,7 +44,6 @@ import {
 const STORAGE = "cab-card-v1";
 const MAX_JOURNEYS = 6;
 const MAX_VARIANTS = 4;
-const PING = '{"cmd":"ping"}';
 const CHECK_EVERY_MS = 5 * 60_000;
 
 const MAX_TRAILERS = MAX_SHARED;
@@ -60,6 +60,12 @@ type Pick = { feet: number | null; inches: number | null };
 const NO_PICK: Pick = { feet: null, inches: null };
 function picked2(p: Pick): Spec | null {
   return p.feet === null || p.inches === null ? null : { feet: p.feet, inches: p.inches };
+}
+
+/** Right after Send the panel may still report the height before it, until it has redrawn. */
+const SETTLE_MS = 10_000;
+function matches(e: Echo, s: Sent) {
+  return e.feet === s.feet && e.inches === s.inches && e.trailer === s.trailer;
 }
 
 /** What the panel last confirmed (or reported by itself). */
@@ -338,7 +344,11 @@ export function CabApp() {
   const [quickId, setQuickId] = useState("");
   /** The panel has answered once on this link, so its firmware and height are known. */
   const [panelReady, setPanelReady] = useState(false);
-  const sending = useRef(false);
+  /** Kept, so the browser does not drop it together with its listener. */
+  const txRef = useRef<BleChar | null>(null);
+  const answer = useRef("");
+  const justSent = useRef<{ next: Sent; until: number } | null>(null);
+  const answerLen = useRef(0);
   const [editId, setEditId] = useState<string | null>(null);
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   const [listMsg, setListMsg] = useState("");
@@ -555,48 +565,37 @@ export function CabApp() {
 
   /** The only way a height or trailer reaches the panel. A new trailer goes on the list here. */
   const [quickOpen, setQuickOpen] = useState(false);
+  /** Resolves to "" once the height has gone out, else to what is wrong. The picture then shows what was sent,
+   *  and goes back to the panel's own height if the panel reports another one. */
   async function sendNow(over?: { id: string; spec: Spec; fromList: boolean }): Promise<string> {
     const id = over ? over.id : draftId;
     const spec = over ? over.spec : draft;
     const isKnown = over ? over.fromList : !!known;
-    const say = (msg: string) => {
-      setSendMsg(msg);
-      return msg;
-    };
-    if (sending.current) return say("Still sending the last one.");
-    if (!spec) return say(draftId ? "Choose the feet and the inches first." : "Type the trailer number, or tap No trailer.");
-    sending.current = true;
-    try {
-      // A number this phone does not know may already be on the shared list.
-      if (id && !isKnown) {
-        say("Checking the shared list\u2026");
-        const row = await shared.lookup(id);
-        if (row) return say(`${id} is already on the shared list: ${heightText(row)}. Check it, then send again.`);
-      }
-      if (!deviceRef.current?.gatt?.connected || !rxRef.current) {
-        say("Connecting\u2026");
-        // The quick window never opens the Bluetooth list; the Send button on the Height page still may.
-        await reconnectFromTap(!over);
-      }
-      if (!rxRef.current) return say("NOT SENT: the panel is not connected, so its height did not change. Tap the Bluetooth icon at the top, then send again.");
-      say("Sending\u2026 waiting for the panel.");
-      const next: Sent = { feet: spec.feet, inches: spec.inches, trailer: id, fromList: isKnown };
-      const ok = await writePanel("height", heightBody(next), (e) => e.feet === next.feet && e.inches === next.inches && e.trailer === next.trailer).catch(() => false);
-      if (!ok) return say("NOT CONFIRMED: the panel did not report this height back. Look at the panel, then send again.");
-      const isNew = !!id && !isKnown;
-      setSaved((s) => ({
-        ...s,
-        sent: next,
-        // The quick window also leaves the Height page showing what was sent.
-        ...(over ? { trailer: id } : {}),
-        trailers: isNew && !s.trailers[id] && Object.keys(s.trailers).length < MAX_TRAILERS ? { ...s.trailers, [id]: { feet: next.feet, inches: next.inches } } : s.trailers,
-      }));
-      setBare(!id);
-      setSendMsg(`On the panel: ${id || "no trailer"} \u2192 ${heightText(next)}${isKnown ? " (from list)" : isNew ? " (saved to the list)" : ""}.`);
-      return "";
-    } finally {
-      sending.current = false;
+    if (!spec) return draftId ? "Choose the feet and the inches first." : "Type the trailer number, or tap No trailer.";
+    // A number this phone does not know may already be on the shared list.
+    if (id && !isKnown) {
+      const row = await shared.lookup(id);
+      if (row) return `${id} is already on the shared list: ${heightText(row)}. Check it, then send again.`;
     }
+    // The quick window never opens the Bluetooth list; the Send button on the Height page still may.
+    if (!deviceRef.current?.gatt?.connected || !rxRef.current) await reconnectFromTap(!over);
+    const next: Sent = { feet: spec.feet, inches: spec.inches, trailer: id, fromList: isKnown };
+    justSent.current = { next, until: Date.now() + SETTLE_MS };
+    const ok = await writePanel("height", heightBody(next), (e) => matches(e, next)).catch(() => false);
+    if (!ok) {
+      justSent.current = null;
+      return "NOT SENT: the panel is not connected, so its height did not change. Tap the Bluetooth icon at the top, then send again.";
+    }
+    const isNew = !!id && !isKnown;
+    setSaved((s) => ({
+      ...s,
+      sent: next,
+      // The quick window also leaves the Height page showing what was sent.
+      ...(over ? { trailer: id } : {}),
+      trailers: isNew && !s.trailers[id] && Object.keys(s.trailers).length < MAX_TRAILERS ? { ...s.trailers, [id]: { feet: next.feet, inches: next.inches } } : s.trailers,
+    }));
+    setBare(!id);
+    return "";
   }
 
   /** Queue a message for the panel (see PanelLink). False when there is no link. */
@@ -612,14 +611,29 @@ export function CabApp() {
     setPanelReady(false);
   }
 
-  function applyFromPanel(text: string) {
+  function applyFromPanel(part: string) {
+    // An answer longer than one Bluetooth packet can come in pieces, or cut at the end.
+    answer.current = part.startsWith("{") ? part : answer.current + part;
+    let text = answer.current;
+    if (!text.trimEnd().endsWith("}")) {
+      const head = text.match(/^\{.*?"feet":\d+,"inches":\d+,"page":\d+,"trailer":"[^"]*"/);
+      if (!head) return;
+      text = `${head[0]}}`;
+    }
     try {
       const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; loc?: unknown };
-      if (typeof msg.fw === "string") setFw(msg.fw);
+      if (typeof msg.fw === "string") {
+        setFw(msg.fw);
+        if (linkRef.current) linkRef.current.queues = fwAtLeast(msg.fw, FW_QUEUES);
+      }
       if (typeof msg.loc === "string") setPanelLoc(msg.loc);
       else if (msg.loc && typeof msg.loc === "object") setPanelLoc(String((msg.loc as { name?: unknown }).name ?? ""));
       if (typeof msg.feet !== "number" || typeof msg.inches !== "number") return;
-      linkRef.current?.echo({ feet: msg.feet, inches: msg.inches, trailer: String(msg.trailer ?? "") });
+      const said: Echo = { feet: msg.feet, inches: msg.inches, trailer: String(msg.trailer ?? "") };
+      linkRef.current?.echo(said);
+      const js = justSent.current;
+      if (js && !matches(said, js.next) && Date.now() < js.until) return;
+      justSent.current = null;
       // The panel says what it shows. That is "sent"; the height being edited is left alone.
       // The panel's page is not copied: the panel switches pages by itself now, and the app tabs should not jump.
       const h = clampHeight(msg.feet, msg.inches);
@@ -660,13 +674,20 @@ export function CabApp() {
     linkRef.current = link;
     try {
       const tx = await service.getCharacteristic(NORDIC_TX);
-      await tx.startNotifications?.();
+      txRef.current = tx;
+      answer.current = "";
+      answerLen.current = 0;
       tx.addEventListener?.("characteristicvaluechanged", (ev) => {
         const view = (ev.target as BleChar | null)?.value;
         if (!view) return;
         const text = new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+        if (text.length !== answerLen.current) {
+          answerLen.current = text.length;
+          diag(`Panel answer: ${text.length} bytes${text.trimEnd().endsWith("}") ? "" : ", cut"}.`);
+        }
         applyFromPanel(text);
       });
+      await tx.startNotifications?.();
     } catch {
       /* the panel can still take pages if it has no notify characteristic */
     }
@@ -1387,7 +1408,7 @@ export function CabApp() {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       (e.target as HTMLInputElement).blur();
-                      void sendNow();
+                      void sendNow().then(setSendMsg);
                     }
                   }}
                   onChange={(e) => {
@@ -1427,7 +1448,7 @@ export function CabApp() {
                   {draftSame ? " Same as above." : ""}
                 </p>
                 <div className="shift-row">
-                  <button type="button" className="solid" disabled={!draft} onClick={() => void sendNow()}>
+                  <button type="button" className="solid" disabled={!draft} onClick={() => void sendNow().then(setSendMsg)}>
                     Send
                   </button>
                 </div>
@@ -2018,7 +2039,7 @@ function QuickEntry({
   tractor: Spec;
   /** The number being typed, so an unknown one is looked up on the shared list. */
   onId: (id: string) => void;
-  /** Resolves to "" when the panel confirmed it, else to what went wrong. */
+  /** Resolves to "" when it was sent, else to what is wrong. */
   onOk: (over: { id: string; spec: Spec; fromList: boolean }) => Promise<string>;
   onClose: () => void;
 }) {
@@ -2043,7 +2064,7 @@ function QuickEntry({
       return;
     }
     setBusy(true);
-    setMsg("Sending\u2026 waiting for the panel.");
+    setMsg("Sending\u2026");
     const wrong = await onOk({ id, spec: shown, fromList: !!known });
     setBusy(false);
     if (wrong) setMsg(wrong);

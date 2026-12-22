@@ -299,3 +299,6 @@ export function fwAtLeast(fw: string, min: string): boolean {
 /** From this firmware on, the panel takes road info and weather from the app ({"feed"} and {"wx"})
  *  instead of downloading them on Wi-Fi. Older panels never get these messages. */
 export const FW_APP_FEED = "3.7.0";
+
+/** From this firmware on, the panel queues messages that arrive while it draws, instead of dropping them. */
+export const FW_QUEUES = "3.9.0";
