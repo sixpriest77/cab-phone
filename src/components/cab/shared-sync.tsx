@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { sharedId, type SharedChange, type SharedList } from "@/lib/cab/shared";
 
 /**
- * Shared trailer list, kept on the website (Netlify) for every driver with the team code.
+ * Shared trailer list, kept on the website (Cloudflare) for every driver with the team code.
  * The phone keeps its own copy, so it works offline; changes wait in a queue until the next sync.
  * Every change to the local list (Send with a new trailer, Settings, Import) is uploaded by itself.
  */

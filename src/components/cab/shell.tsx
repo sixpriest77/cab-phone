@@ -3,7 +3,7 @@ import { HeightChips, PanelDeck, clampHeight } from "@/components/cab/sign";
 import { fetchNationalRoads } from "@/lib/cab/national";
 import { type Wx, fetchWx } from "@/lib/cab/weather";
 import { type Loc, cleanLoc, currentPosition, locMessage, placeName } from "@/lib/cab/location";
-import { type Feed, fitWhere, kindLabel, linesFor, makeWatch } from "@/lib/cab/panel-feed";
+import { type Feed, kindLabel, linesFor } from "@/lib/cab/panel-feed";
 import { type Echo, PanelLink } from "@/lib/cab/panel-link";
 import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
@@ -19,7 +19,6 @@ import {
   wireBody,
   fwAtLeast,
   FW_APP_FEED,
-  type PanelLine,
   type PanelPayload,
   type RoadEvent,
 } from "@/lib/cab/model";
@@ -33,7 +32,6 @@ import {
   exampleJourney,
   journeyRoads,
   liveMutes,
-  panelLines,
   parseLegs,
   placeOf,
   quickJourney,
@@ -51,7 +49,6 @@ const CHECK_EVERY_MS = 5 * 60_000;
 const MAX_TRAILERS = MAX_SHARED;
 const ROT_MAIN = [5, 10, 15, 20, 30];
 const ROT_ROAD = [1, 2, 3, 4, 5];
-const FETCH_MIN = [5, 10];
 const ROT_WEATHER = [1, 2, 3, 4, 5];
 
 type Pair = { id: string; name: string };
@@ -83,14 +80,10 @@ type Saved = {
   rotOn: boolean;
   rotMain: number;
   rotRoad: number;
-  /** How often the panel checks the roads by itself on the hotspot (firmware 3.4+). */
-  fetchMin: number;
   /** Weather page time in the rotation (panel 3.5+). */
   rotWeather: number;
   /** Where the panel shows the weather for. Set with "Update location". */
   loc: Loc | null;
-  /** The hotspot name last saved to the panel. The password is never stored by the app. */
-  wifiName: string;
   /** Keep the phone screen on while the app is open. */
   awake: boolean;
   shiftStart: string;
@@ -126,10 +119,8 @@ const DEFAULTS: Saved = {
   rotOn: false,
   rotMain: 10,
   rotRoad: 3,
-  fetchMin: 10,
   rotWeather: 3,
   loc: null,
-  wifiName: "",
   awake: true,
   shiftStart: "06:00",
   reducedRest: true,
@@ -294,10 +285,8 @@ function loadSaved(): Saved {
       rotOn: parsed.rotOn === true,
       rotMain: ROT_MAIN.includes(Number(parsed.rotMain)) ? Number(parsed.rotMain) : 10,
       rotRoad: ROT_ROAD.includes(Number(parsed.rotRoad)) ? Number(parsed.rotRoad) : 3,
-      fetchMin: FETCH_MIN.includes(Number(parsed.fetchMin)) ? Number(parsed.fetchMin) : 10,
       rotWeather: ROT_WEATHER.includes(Number(parsed.rotWeather)) ? Number(parsed.rotWeather) : 3,
       loc: cleanLoc(parsed.loc),
-      wifiName: typeof parsed.wifiName === "string" ? parsed.wifiName.slice(0, 32) : "",
       awake: parsed.awake !== false,
       shiftStart: typeof parsed.shiftStart === "string" ? parsed.shiftStart : DEFAULTS.shiftStart,
       reducedRest: parsed.reducedRest !== false,
@@ -367,15 +356,6 @@ export function CabApp() {
   const linkGen = useRef(0);
   const listened = useRef(new WeakSet<BleDevice>());
   const [fw, setFw] = useState("");
-  const [panelWifi, setPanelWifi] = useState<boolean | null>(null);
-  /** What the panel reports: its hotspot name ("" = built-in) and whether it was set from the app. */
-  const [panelSsid, setPanelSsid] = useState<string | null>(null);
-  const [panelWifiApp, setPanelWifiApp] = useState<boolean | null>(null);
-  const [wifiName, setWifiName] = useState("");
-  // The password lives only in this field until it is sent; never saved, logged or put in a payload.
-  const [wifiPass, setWifiPass] = useState("");
-  const [showPass, setShowPass] = useState(false);
-  const [wifiMsg, setWifiMsg] = useState("");
   /** The weather place name the panel says it has (from its notify), null until it says. */
   const [panelLoc, setPanelLoc] = useState<string | null>(null);
   const [locMsg, setLocMsg] = useState("");
@@ -483,7 +463,6 @@ export function CabApp() {
     rotOn: saved.rotOn,
     rotMain: saved.rotMain,
     rotRoad: saved.rotRoad,
-    fetchMin: saved.fetchMin,
     rotWeather: saved.rotWeather,
     breakBy: shift.breakOver ? "DUE" : shift.breakLabel,
     shiftEnd: shift.shiftOver ? "OVER" : shift.endLabel,
@@ -635,13 +614,10 @@ export function CabApp() {
 
   function applyFromPanel(text: string) {
     try {
-      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; wifi?: number; loc?: unknown; ssid?: unknown; wifiApp?: unknown };
+      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; loc?: unknown };
       if (typeof msg.fw === "string") setFw(msg.fw);
       if (typeof msg.loc === "string") setPanelLoc(msg.loc);
       else if (msg.loc && typeof msg.loc === "object") setPanelLoc(String((msg.loc as { name?: unknown }).name ?? ""));
-      if (typeof msg.wifi === "number") setPanelWifi(msg.wifi === 1);
-      if (typeof msg.ssid === "string") setPanelSsid(msg.ssid);
-      if (typeof msg.wifiApp === "number") setPanelWifiApp(msg.wifiApp === 1);
       if (typeof msg.feet !== "number" || typeof msg.inches !== "number") return;
       linkRef.current?.echo({ feet: msg.feet, inches: msg.inches, trailer: String(msg.trailer ?? "") });
       // The panel says what it shows. That is "sent"; the height being edited is left alone.
@@ -965,31 +941,7 @@ export function CabApp() {
     return () => window.clearInterval(timer);
   }, [ready, linkStatus, saved.pair]);
 
-  // Firmware 3.7+ gets the roads as {"feed"}; only an older panel needs them (and the watch message) here.
-  const oldPanel = !!fw && !fwAtLeast(fw, FW_APP_FEED);
-  const body = wireBody(payload, oldPanel);
-
-  // The journey, the three options and the live mutes go to the panel in their own message, so it can check the roads itself.
-  const watchBody = useMemo(
-    () =>
-      JSON.stringify({
-        watch: makeWatch(
-          journey,
-          { delaysSerious: saved.delaysSerious, showUnplaced: saved.showUnplaced, onlySerious: saved.onlySerious },
-          [...mutedIds].sort(),
-        ),
-      }),
-    [journey, saved.delaysSerious, saved.showUnplaced, saved.onlySerious, mutedIds],
-  );
-  useEffect(() => {
-    if (!panelReady || !oldPanel) return;
-    const timer = window.setTimeout(() => {
-      void writePanel("watch", watchBody).catch(() => {
-        /* the next change or reconnect sends it again */
-      });
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [watchBody, panelReady, oldPanel]);
+  const body = wireBody(payload);
 
   // After each (re)connect: send the weather place once, unless the panel already reports the same name.
   const locSentForLink = useRef(false);
@@ -1058,39 +1010,6 @@ export function CabApp() {
     const timer = window.setTimeout(() => void writePanel("wx", wxBody).catch(() => undefined), 2000);
     return () => window.clearTimeout(timer);
   }, [appFeed, wxBody]);
-
-  // Panel Wi-Fi (firmware 3.6+). The panel's parser does not unescape, so " and \ and non-ASCII are refused here.
-  const wifiBad = (v: string) => /["\\]/.test(v) || /[^\x20-\x7e]/.test(v);
-  useEffect(() => {
-    if (ready) setWifiName(saved.wifiName);
-  }, [ready]);
-  const wifiNameErr = wifiBad(wifiName) ? 'No " or \\ or special letters in the name.' : "";
-  const wifiPassErr = wifiBad(wifiPass) ? 'No " or \\ or special letters in the password.' : "";
-  async function saveWifi() {
-    const ssid = wifiName.trim();
-    if (!ssid || wifiNameErr || wifiPassErr) return;
-    const ok = await writePanel("wifi", JSON.stringify({ wifiSet: { ssid, pass: wifiPass } })).catch(() => false);
-    setWifiPass("");
-    setShowPass(false);
-    if (!ok) {
-      setWifiMsg("Not sent: the panel is not linked. Link it and type the password again.");
-      return;
-    }
-    setSaved((s) => ({ ...s, wifiName: ssid }));
-    setWifiMsg("Sent. The panel tries it within about 20 seconds.");
-  }
-  async function forgetWifi() {
-    const ok = await writePanel("wifi", JSON.stringify({ wifiSet: { forget: 1 } })).catch(() => false);
-    setWifiMsg(ok ? "Sent. The panel goes back to its built-in hotspot." : "Not sent: the panel is not linked.");
-  }
-  const wifiStatus =
-    panelSsid === null
-      ? panelWifi === null
-        ? "Link the panel to see its Wi-Fi."
-        : `Panel Wi-Fi: ${panelWifi ? "connected" : "not connected yet"}.`
-      : panelSsid === ""
-        ? `Panel uses: built-in hotspot${panelWifi === null ? "" : panelWifi ? " \u2014 connected" : " \u2014 not connected yet"}.`
-        : `Panel uses: ${panelSsid} \u2014 ${panelWifi ? "connected" : "not connected yet"}.`;
 
   // Screen stays on while the app is in front (Settings > Screen). Chrome drops the lock when the app is hidden,
   // so it is asked for again each time the app comes back.
@@ -1921,58 +1840,6 @@ export function CabApp() {
                 </div>
               </div>
               {weatherBox}
-              <div className="field">
-                <label>Panel checks roads every (minutes)</label>
-                <div className="chips">
-                  {FETCH_MIN.map((n) => (
-                    <button key={n} type="button" className={saved.fetchMin === n ? "chip on" : "chip"} onClick={() => setSaved((s) => ({ ...s, fetchMin: n }))}>
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <p className="fine">Also when the phone app is closed.</p>
-                </div>
-              </details>
-              <details className="group">
-                <summary>Panel Wi-Fi</summary>
-                <div className="group-body">
-              <p className="fine">{wifiStatus}</p>
-              <div className="field">
-                <label htmlFor="wifi-name">Hotspot name</label>
-                <input id="wifi-name" value={wifiName} maxLength={32} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setWifiName(e.target.value)} />
-                {wifiNameErr ? <p className="link-msg warn">{wifiNameErr}</p> : null}
-              </div>
-              <div className="field">
-                <label htmlFor="wifi-pass">Hotspot password</label>
-                <div className="row field">
-                  <input
-                    id="wifi-pass"
-                    type={showPass ? "text" : "password"}
-                    value={wifiPass}
-                    maxLength={64}
-                    autoComplete="new-password"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    onChange={(e) => setWifiPass(e.target.value)}
-                  />
-                  <button type="button" className="ghost" aria-label={showPass ? "Hide password" : "Show password"} onClick={() => setShowPass((v) => !v)}>
-                    {showPass ? "Hide" : "Show"}
-                  </button>
-                </div>
-                {wifiPassErr ? <p className="link-msg warn">{wifiPassErr}</p> : null}
-              </div>
-              <div className="status-line">
-                <button type="button" className="solid" disabled={!wifiName.trim() || !!wifiNameErr || !!wifiPassErr} onClick={() => void saveWifi()}>
-                  Save to panel
-                </button>
-                <button type="button" className="ghost" onClick={() => void forgetWifi()}>
-                  Forget Wi-Fi (use built-in)
-                </button>
-              </div>
-              {wifiMsg ? <p className="link-msg">{wifiMsg}</p> : null}
-              <p className="fine">The password goes to the panel over Bluetooth and is stored only on the panel.</p>
                 </div>
               </details>
               <details className="group">

@@ -257,8 +257,6 @@ export type PanelPayload = {
   rotOn: boolean;
   rotMain: number;
   rotRoad: number;
-  /** Panel 3.4+: how often it checks the roads by itself on the hotspot, 5 or 10 minutes. */
-  fetchMin: number;
   /** Panel 3.5+: weather page minutes in the rotation, 1 to 5. */
   rotWeather: number;
   breakBy: string;
@@ -268,21 +266,9 @@ export type PanelPayload = {
   updated: string;
 };
 
-/** Page and rotation settings for the panel. Never a height: that goes only with Send (heightBody).
- *  Panels before 3.7 also get the road lines and shift times here. */
-export function wireBody(p: PanelPayload, oldPanel: boolean): string {
-  const wire: Record<string, unknown> = {
-    page: p.page,
-    rotOn: p.rotOn ? 1 : 0,
-    rotMain: p.rotMain,
-    rotRoad: p.rotRoad,
-    rotWeather: p.rotWeather,
-  };
-  if (oldPanel) {
-    Object.assign(wire, { fetchMin: p.fetchMin, breakBy: p.breakBy, shiftEnd: p.shiftEnd, windowHours: p.windowHours, lines: p.lines });
-    if (p.page === 1) wire.updated = p.updated;
-  }
-  return JSON.stringify(wire);
+/** Page and rotation settings for the panel. Never a height: that goes only with Send (heightBody). */
+export function wireBody(p: PanelPayload): string {
+  return JSON.stringify({ page: p.page, rotOn: p.rotOn ? 1 : 0, rotMain: p.rotMain, rotRoad: p.rotRoad, rotWeather: p.rotWeather });
 }
 
 /** The Send message: height and trailer together, nothing else. */

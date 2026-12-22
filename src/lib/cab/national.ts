@@ -290,7 +290,7 @@ async function loadClosures(roads: string[]): Promise<NhClosure[]> {
   return Array.isArray(body.FilteredSearchResults) ? body.FilteredSearchResults : [];
 }
 
-/** Server side (Netlify Function): NH has no CORS, so the browser cannot call it directly. */
+/** Server side (the Worker): NH has no CORS, so the browser cannot call it directly. */
 export async function loadNationalRoads(input: unknown): Promise<NationalRoadResult> {
   const roads = cleanRoads((input as { roads?: unknown } | null)?.roads);
   if (!roads.length) return { ok: true, events: [], live: true, closures: true };

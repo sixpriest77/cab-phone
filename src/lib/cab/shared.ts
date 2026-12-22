@@ -1,4 +1,4 @@
-/** Shared trailer list: the data shapes used by the phone app and the Netlify Function. */
+/** Shared trailer list: the data shapes used by the phone app and the Worker. */
 
 export type SharedRow = {
   feet: number;
