@@ -1,6 +1,6 @@
 import type { PanelPayload } from "@/lib/cab/model";
 import type { Wx } from "@/lib/cab/weather";
-import { DropGlyph, WindGlyph, WxGlyph } from "@/components/cab/wx-icons";
+import { Face38 } from "./face38";
 
 /** Feet 13 to 16, inches 0 to 11. */
 export function clampHeight(feet: number, inches: number) {
@@ -83,63 +83,10 @@ export function PanelDeck({
 }) {
   // Same order as the panel: height, road issues, weather, height.
   const flip = () => onPage(payload.page === 0 ? 1 : payload.page === 1 ? 2 : 0);
-  const shown = payload.lines.slice(0, 6);
   return (
     <div className="chassis">
-      <div className={payload.page === 0 ? "face height" : payload.page === 2 ? "face roads weather" : "face roads"} aria-label="Panel">
-        {payload.page === 0 ? (
-          <>
-            <div className="face-num">{payload.heightSet ? payload.imperial : "--"}</div>
-            <div className="face-side">
-              <div>
-                <span>TRAILER{payload.fromList ? " \u2713" : ""}</span>
-                <b>{payload.trailer || "-"}</b>
-              </div>
-              <div className="tap" role="button" tabIndex={0} aria-label="Shift times" onClick={tools?.onShift}>
-                <span>BREAK</span>
-                <b className={payload.breakBy === "DUE" ? "hot" : ""}>{payload.breakBy}</b>
-              </div>
-              <div className="tap" role="button" tabIndex={0} aria-label="Shift times" onClick={tools?.onShift}>
-                <span>{payload.windowHours}h END</span>
-                <b className={payload.shiftEnd === "OVER" ? "hot" : ""}>{payload.shiftEnd}</b>
-              </div>
-            </div>
-          </>
-        ) : payload.page === 2 ? (
-          <WeatherFace payload={payload} weather={weather} />
-        ) : (
-          <div className="wx">
-          {/* Height on every page (project rule), also when there are no road issues. */}
-          <div className="wx-height">
-            <b>{payload.heightSet ? payload.imperial : "--"}</b>
-          </div>
-          <div className="road-wrap">
-          <div className="road-col" data-n={shown.length}>
-            <div className="road-head">
-              <span>ROAD ISSUES</span>
-              <i>UPD {payload.updated}</i>
-            </div>
-            {shown.length === 0 ? (
-              <div className="road-empty">
-                <b>NONE</b>
-                <em>NOT AN ALL-CLEAR</em>
-              </div>
-            ) : (
-              <div className="road-list">
-                {shown.map((line, index) => (
-                  <div key={`${index}-${line.road}-${line.text}-${line.where}`} className="road-hit">
-                    <b>
-                      {line.road} {line.text}
-                    </b>
-                    {line.where ? <em>{line.where}</em> : null}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-          </div>
-          </div>
-        )}
+      <div className="face">
+        <Face38 p={payload} weather={weather} />
       </div>
       <div className="keys">
         <button type="button" className="key" aria-label="Top button, change page" onClick={flip}>
@@ -163,78 +110,6 @@ export function PanelDeck({
         <button type="button" className="key" aria-label="Bottom button, change page" onClick={flip}>
           Page
         </button>
-      </div>
-    </div>
-  );
-}
-
-
-
-const HOT_MPH = 40;
-
-function WeatherFace({ payload, weather }: { payload: PanelPayload; weather?: { wx: Wx | null; place: string; hasLoc: boolean } }) {
-  const wx = weather?.wx ?? null;
-  const title = weather?.place ? weather.place.toUpperCase() : weather?.hasLoc ? "WEATHER" : "SET LOCATION IN APP";
-  return (
-    <div className="wx">
-      <div className="wx-height">
-        <b>{payload.heightSet ? payload.imperial : "--"}</b>
-      </div>
-      <div className="wx-main">
-        <div className="wx-top">
-          <span>{title}</span>
-          <span>{wx ? `UPD ${wx.upd}` : ""}</span>
-        </div>
-        {!wx ? (
-          <div className="wx-none">
-            <b>NO WEATHER</b>
-            <em>{weather?.hasLoc ? "WAITING FOR WI-FI" : "TAP UPDATE LOCATION IN THE APP"}</em>
-          </div>
-        ) : (
-          <>
-            <div className="wx-now">
-              <div className="wx-now-l">
-                <WxGlyph icon={wx.icon} className="wx-big-icon" />
-                <div>
-                  <b className="wx-temp">
-                    {wx.temp}
-                    <small>°C</small>
-                  </b>
-                  <span className="wx-sub">
-                    <DropGlyph className="wx-mini" /> {wx.precip} mm
-                  </span>
-                </div>
-              </div>
-              <div className="wx-now-r">
-                <div className="wx-gust-row">
-                  <WindGlyph className="wx-wind-icon" />
-                  <b className={wx.gust >= HOT_MPH ? "wx-gust hot" : "wx-gust"}>{wx.gust}</b>
-                  <small>mph</small>
-                </div>
-                <span className="wx-sub">
-                  <WindGlyph className="wx-mini" /> {wx.wind} mph
-                </span>
-              </div>
-            </div>
-            <div className="wx-hours">
-              {wx.hours.map((h) => (
-                <div key={h.time} className="wx-hour">
-                  <div className="wx-hour-top">
-                    <span>{h.time}</span>
-                    <WindGlyph className="wx-mini" />
-                    <b className={h.gust >= HOT_MPH ? "hot" : ""}>{h.gust}</b>
-                  </div>
-                  <div className="wx-hour-bot">
-                    <WxGlyph icon={h.icon} className="wx-hour-icon" />
-                    <span>
-                      <DropGlyph className="wx-mini" /> {h.prob ?? "-"}%
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
       </div>
     </div>
   );

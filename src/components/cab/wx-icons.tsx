@@ -3,9 +3,9 @@ import type { WxIcon } from "@/lib/cab/weather";
 /** Simple black icons like the panel's. 24x24 viewBox. */
 const CLOUD = "M6.5 19a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 17.6 9.1 4.5 4.5 0 0 1 17.5 19z";
 
-export function WxGlyph({ icon, className }: { icon: WxIcon; className?: string }) {
+export function WxGlyph({ icon, className, box }: { icon: WxIcon; className?: string; box?: Box }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <svg viewBox="0 0 24 24" className={className} {...boxAttrs(box)} aria-hidden="true">
       {icon === "sun" ? (
         <g fill="#000" stroke="#000" strokeWidth="2" strokeLinecap="round">
           <circle cx="12" cy="12" r="4.5" />
@@ -56,9 +56,9 @@ export function WxGlyph({ icon, className }: { icon: WxIcon; className?: string 
 }
 
 /** Wind: three lines with curls. */
-export function WindGlyph({ className }: { className?: string }) {
+export function WindGlyph({ className, box }: { className?: string; box?: Box }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none" stroke="#000" strokeWidth="1.8" strokeLinecap="round">
+    <svg viewBox="0 0 24 24" className={className} {...boxAttrs(box)} aria-hidden="true" fill="none" stroke="#000" strokeWidth="1.8" strokeLinecap="round">
       <path d="M3 8h11a2.5 2.5 0 1 0-2.5-2.5" />
       <path d="M3 12h16" />
       <path d="M3 16h9a2.5 2.5 0 1 1-2.5 2.5" />
@@ -67,10 +67,16 @@ export function WindGlyph({ className }: { className?: string }) {
 }
 
 /** Rain drop. */
-export function DropGlyph({ className }: { className?: string }) {
+export function DropGlyph({ className, box }: { className?: string; box?: Box }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <svg viewBox="0 0 24 24" className={className} {...boxAttrs(box)} aria-hidden="true">
       <path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z" fill="#000" />
     </svg>
   );
+}
+
+/** Where a glyph sits when it is drawn inside another SVG (panel pixels). */
+export type Box = { x: number; y: number; size: number };
+function boxAttrs(box?: Box) {
+  return box ? { x: box.x, y: box.y, width: box.size, height: box.size } : {};
 }

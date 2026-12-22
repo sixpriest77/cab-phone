@@ -1,0 +1,260 @@
+/** The app's picture of the panel, firmware 3.8.0 layout: one SVG in panel pixels (792 x 272),
+ *  Anton for numbers and big text, Fira Sans Bold for labels. Sizes are the panel's (cap heights in px). */
+import type { PanelLine, PanelPayload } from "@/lib/cab/model";
+import { ANTON_CAP, ANTON_W, FIRA_CAP, FIRA_W } from "@/lib/cab/panel-metrics";
+import { type Wx, type WxIcon, wxIcon } from "@/lib/cab/weather";
+import { DropGlyph, WindGlyph, WxGlyph } from "./wx-icons";
+
+const W = 792;
+const H = 272;
+const HOT_MPH = 40;
+const ANTON = "Anton, 'Panel Narrow', sans-serif";
+const FIRA = "'Fira Sans', 'Panel Sans', sans-serif";
+
+type Font = "anton" | "fira";
+
+/** Width in px of a text at a given cap height. */
+export function textWidth(font: Font, s: string, cap: number) {
+  const table = font === "anton" ? ANTON_W : FIRA_W;
+  const em = cap / (font === "anton" ? ANTON_CAP : FIRA_CAP);
+  let sum = 0;
+  for (const ch of s) sum += table[ch] ?? 0.5;
+  return sum * em;
+}
+
+/** One line of text. With maxW it is squeezed (narrowed) to fit, never wrapped. */
+function T({
+  s,
+  x,
+  y,
+  cap,
+  font = "anton",
+  anchor = "start",
+  maxW,
+  narrow,
+  fill = "#000",
+}: {
+  s: string;
+  x: number;
+  y: number;
+  cap: number;
+  font?: Font;
+  anchor?: "start" | "middle" | "end";
+  maxW?: number;
+  /** Always drawn this much narrower (the panel's road-row font is narrower than plain Anton). */
+  narrow?: number;
+  fill?: string;
+}) {
+  const size = cap / (font === "anton" ? ANTON_CAP : FIRA_CAP);
+  const w = textWidth(font, s, cap) * (narrow ?? 1);
+  const squeeze = (maxW != null && w > maxW) || narrow != null;
+  return (
+    <text
+      x={x}
+      y={y}
+      fontSize={size}
+      fontFamily={font === "anton" ? ANTON : FIRA}
+      fontWeight={font === "anton" ? 400 : 700}
+      textAnchor={anchor}
+      fill={fill}
+      {...(squeeze ? { textLength: maxW != null ? Math.min(w, maxW) : w, lengthAdjust: "spacingAndGlyphs" } : {})}
+    >
+      {s}
+    </text>
+  );
+}
+
+/** Cut a text to fit, ending in "..". */
+function ellipsize(font: Font, s: string, cap: number, maxW: number) {
+  if (textWidth(font, s, cap) <= maxW) return s;
+  let t = s;
+  while (t.length > 1 && textWidth(font, `${t}..`, cap) > maxW) t = t.slice(0, -1);
+  return `${t.trimEnd()}..`;
+}
+
+function heightText(p: PanelPayload) {
+  return p.heightSet ? p.imperial : "--";
+}
+
+/** Left height box on the road and weather pages: x 6..296, split line at 300. */
+function SideHeight({ p }: { p: PanelPayload }) {
+  return (
+    <>
+      <T s={heightText(p)} x={151} y={19 + 234} cap={234} anchor="middle" maxW={286} />
+      <rect x={299} y={0} width={2} height={H} fill="#000" />
+    </>
+  );
+}
+
+function Head({ left, upd }: { left: string; upd: string }) {
+  return (
+    <>
+      <T s={ellipsize("fira", left, 14, 300)} x={314} y={22} cap={14} font="fira" />
+      <T s={upd} x={784} y={22} cap={14} font="fira" anchor="end" />
+    </>
+  );
+}
+
+function MainPage({ p }: { p: PanelPayload }) {
+  const id = p.trailer || "-";
+  // Largest cap that fits 210 px with at most 20 % narrowing, never above 140 px.
+  const natural1 = textWidth("anton", id, 1);
+  const cap = Math.min(140, Math.floor(210 / (natural1 * 0.8)));
+  return (
+    <>
+      <T s={heightText(p)} x={281} y={19 + 234} cap={234} anchor="middle" maxW={538} />
+      <rect x={559} y={0} width={2} height={H} fill="#000" />
+      <T s={`TRAILER${p.fromList ? " \u2713" : ""}`} x={675} y={25} cap={14} font="fira" anchor="middle" />
+      <T s={id} x={675} y={150 + cap / 2} cap={cap} anchor="middle" maxW={210} />
+    </>
+  );
+}
+
+/** "J26-J27" from the place text, else the first word after the direction, else the first word. */
+export function placeToken(where: string) {
+  const j = where.match(/\bJ(\d+[A-Z]?)(?:\s*-\s*J?(\d+[A-Z]?))?\b/i);
+  if (j) return j[2] ? `J${j[1]}-J${j[2]}`.toUpperCase() : `J${j[1]}`.toUpperCase();
+  const words = where.split(/\s+/).filter(Boolean);
+  const dir = words.findIndex((w) => /^(CW|ACW|NB|SB|EB|WB)$/i.test(w));
+  if (dir >= 0 && words[dir + 1]) return words[dir + 1];
+  return words[0] ?? "";
+}
+
+function RoadPage({ p, stale }: { p: PanelPayload; stale: boolean }) {
+  const all = p.lines;
+  const more = all.length > 4 ? all.length - 3 : 0;
+  const rows: PanelLine[] = more ? all.slice(0, 3) : all.slice(0, 4);
+  const cells = rows.map((l) => ({ road: l.road, kind: l.text.split(/\s+/)[0] ?? "", place: placeToken(l.where) }));
+  const GAP = 12;
+  const N = 0.84; // matches the panel's road rows (measured on its v3.8.0 screenshot)
+  const tw = (s: string, cap: number) => textWidth("anton", s, cap) * N;
+  const x0 = 314;
+  const x1 = 784;
+  const pick = (cap: number) => {
+    const roadW = Math.max(0, ...cells.map((c) => tw(c.road, cap)));
+    const kindW = Math.max(0, ...cells.map((c) => tw(c.kind, cap)));
+    return { cap, roadW, kindW, placeW: x1 - x0 - roadW - kindW - 2 * GAP };
+  };
+  // Big letters while the place column keeps at least 100 px (it is cut with ".." if longer), else the smaller size.
+  const fits = (mm: ReturnType<typeof pick>) => mm.placeW >= 100;
+  let m = pick(46);
+  if (!fits(m)) m = pick(37);
+  const rowTop = (i: number) => 29 + i * 59;
+  return (
+    <>
+      <SideHeight p={p} />
+      <Head left="ROAD" upd={`${stale ? "STALE  " : ""}UPD ${p.updated}`} />
+      {cells.length === 0 ? (
+        <>
+          <T s="NONE" x={x0} y={150} cap={57} />
+          <T s="NOT AN ALL-CLEAR" x={x0} y={190} cap={18} font="fira" />
+        </>
+      ) : (
+        cells.map((c, i) => {
+          const base = rowTop(i) + (59 + m.cap) / 2;
+          return (
+            <g key={i}>
+              {i > 0 ? <rect x={x0} y={rowTop(i)} width={x1 - x0} height={1} fill="#000" /> : null}
+              <T s={c.road} x={x0} y={base} cap={m.cap} narrow={N} />
+              <T s={c.kind} x={x0 + m.roadW + GAP} y={base} cap={m.cap} narrow={N} />
+              <T s={ellipsize("anton", c.place, m.cap, Math.max(20, m.placeW) / N)} x={x0 + m.roadW + m.kindW + 2 * GAP} y={base} cap={m.cap} narrow={N} />
+            </g>
+          );
+        })
+      )}
+      {more ? (
+        <>
+          <rect x={x0} y={rowTop(3)} width={x1 - x0} height={1} fill="#000" />
+          <T s={`+${more} MORE ON THE PHONE`} x={x0} y={rowTop(3) + (59 + 18) / 2} cap={18} font="fira" />
+        </>
+      ) : null}
+    </>
+  );
+}
+
+type Col = { label: string; icon: WxIcon; temp: number | null; gust: number | null; prob: number | null };
+
+/** NOW from "current", then hourly 4, 8 and 12 hours on: the same columns as the panel. */
+export function wxColumns(wx: Wx): Col[] {
+  const raw = wx.raw;
+  const h = raw?.hourly as Record<string, (number | string | null)[]> | undefined;
+  const num = (v: unknown) => (typeof v === "number" ? Math.round(v) : null);
+  const cols: Col[] = [{ label: "NOW", icon: wx.icon, temp: wx.temp, gust: wx.gust, prob: num(h?.precipitation_probability?.[0]) }];
+  for (const i of [4, 8, 12]) {
+    const time = h?.time?.[i];
+    if (typeof time !== "string") continue;
+    cols.push({
+      label: time.slice(11, 16),
+      icon: wxIcon(Number(h?.weather_code?.[i] ?? 3), true),
+      temp: num(h?.temperature_2m?.[i]),
+      gust: num(h?.wind_gusts_10m?.[i]),
+      prob: num(h?.precipitation_probability?.[i]),
+    });
+  }
+  return cols;
+}
+
+function WeatherPage({ p, wx, place, hasLoc, stale }: { p: PanelPayload; wx: Wx | null; place: string; hasLoc: boolean; stale: boolean }) {
+  const title = place ? place.toUpperCase() : hasLoc ? "WEATHER" : "SET LOCATION IN APP";
+  const x0 = 314;
+  const colW = (784 - x0) / 4;
+  return (
+    <>
+      <SideHeight p={p} />
+      <Head left={title} upd={wx ? `${stale ? "STALE  " : ""}UPD ${wx.upd}` : ""} />
+      {!wx ? (
+        <>
+          <T s="NO WEATHER" x={x0} y={150} cap={57} />
+          <T s={hasLoc ? "OPEN THE APP NEAR THE PANEL" : "TAP UPDATE LOCATION IN THE APP"} x={x0} y={190} cap={18} font="fira" />
+        </>
+      ) : (
+        wxColumns(wx).map((c, i) => {
+          const cx = x0 + colW * i + colW / 2;
+          const gust = c.gust == null ? "-" : String(c.gust);
+          const hot = c.gust != null && c.gust >= HOT_MPH;
+          const gw = textWidth("anton", gust, 37);
+          const temp = c.temp == null ? "-" : String(c.temp);
+          const tw = textWidth("anton", temp, 46);
+          const prob = `${c.prob ?? "-"}%`;
+          const pw = textWidth("fira", prob, 18);
+          return (
+            <g key={i}>
+              {i > 0 ? <rect x={x0 + colW * i} y={30} width={1} height={230} fill="#000" /> : null}
+              <T s={c.label} x={cx} y={50} cap={18} font="fira" anchor="middle" />
+              <WxGlyph icon={c.icon} box={{ x: cx - 32, y: 56, size: 64 }} />
+              <T s={temp} x={cx - 6} y={174} cap={46} anchor="middle" />
+              <circle cx={cx - 6 + tw / 2 + 8} cy={134} r={5} fill="none" stroke="#000" strokeWidth={2} />
+              <WindGlyph box={{ x: cx - gw / 2 - 30, y: 192, size: 26 }} />
+              {hot ? <rect x={cx + 6 - gw / 2 - 4} y={181} width={gw + 8} height={45} fill="#000" /> : null}
+              <T s={gust} x={cx + 6} y={222} cap={37} anchor="middle" fill={hot ? "#c9b27a" : "#000"} />
+              <DropGlyph box={{ x: cx - pw / 2 - 16, y: 240, size: 18 }} />
+              <T s={prob} x={cx + 6} y={257} cap={18} font="fira" anchor="middle" />
+            </g>
+          );
+        })
+      )}
+    </>
+  );
+}
+
+export function Face38({
+  p,
+  weather,
+}: {
+  p: PanelPayload;
+  weather?: { wx: Wx | null; place: string; hasLoc: boolean };
+}) {
+  const wx = weather?.wx ?? null;
+  const wxStale = !!wx && Date.now() - wx.at > 60 * 60_000;
+  return (
+    <svg className="face38" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Panel">
+      {p.page === 0 ? (
+        <MainPage p={p} />
+      ) : p.page === 2 ? (
+        <WeatherPage p={p} wx={wx} place={weather?.place || ""} hasLoc={!!weather?.hasLoc} stale={wxStale} />
+      ) : (
+        <RoadPage p={p} stale={false} />
+      )}
+    </svg>
+  );
+}
