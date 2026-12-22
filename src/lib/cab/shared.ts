@@ -14,7 +14,14 @@ export type SharedRow = {
 export type SharedList = Record<string, SharedRow>;
 
 /** One change from a phone. A delete has del: true and no height. */
-export type SharedChange = { id: string; feet?: number; inches?: number; del?: boolean };
+export type SharedChange = {
+  id: string;
+  feet?: number;
+  inches?: number;
+  del?: boolean;
+  /** Server time of the row the driver was looking at, 0 for none. Older app versions leave it out. */
+  base?: number;
+};
 
 export const MAX_SHARED = 1000;
 
@@ -41,15 +48,18 @@ export function driverName(value: unknown): string {
     .slice(0, 24);
 }
 
-/** Apply phone changes to the list. Later arrival wins. Returns how many rows changed. */
-export function applyChanges(list: SharedList, changes: SharedChange[], by: string, now: number): number {
+/** Apply phone changes to the list. Returns how many rows changed. A change made without having seen another
+ *  driver's newer height is not applied; its id goes in `conflicts` so the phone can say so. */
+export function applyChanges(list: SharedList, changes: SharedChange[], by: string, now: number, conflicts: string[] = []): number {
   let n = 0;
   for (const c of changes.slice(0, 400)) {
     const id = sharedId(c?.id);
     if (!id) continue;
     const old = list[id];
+    const unseen = !!old && !old.del && typeof c.base === "number" && old.at > c.base;
     if (c.del) {
-      if (old && !old.del) {
+      if (unseen) conflicts.push(id);
+      else if (old && !old.del) {
         list[id] = { feet: old.feet, inches: old.inches, by, at: now, del: true };
         n++;
       }
@@ -58,6 +68,10 @@ export function applyChanges(list: SharedList, changes: SharedChange[], by: stri
     const h = validHeight(c.feet, c.inches);
     if (!h) continue;
     if (old && !old.del && old.feet === h.feet && old.inches === h.inches) continue;
+    if (unseen) {
+      conflicts.push(id);
+      continue;
+    }
     if (!old && Object.keys(list).length >= MAX_SHARED) continue;
     list[id] = { ...h, by, at: now };
     n++;

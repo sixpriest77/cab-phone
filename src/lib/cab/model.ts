@@ -268,30 +268,26 @@ export type PanelPayload = {
   updated: string;
 };
 
-/** What goes over Bluetooth. Short on purpose: the phone sends it 20 bytes at a time.
- *  On the height page the panel does not need a new "updated" time, so it is left out.
- *  Height and trailer are only the ones last confirmed with Send, never the ones being edited. */
-export function wireBody(p: PanelPayload): string {
-  const wire: Record<string, unknown> = { page: p.page };
-  if (p.heightSet) {
-    wire.feet = p.feet;
-    wire.inches = p.inches;
-    wire.trailer = p.trailer;
-    wire.fromList = p.fromList ? 1 : 0;
-  }
-  Object.assign(wire, {
+/** Page and rotation settings for the panel. Never a height: that goes only with Send (heightBody).
+ *  Panels before 3.7 also get the road lines and shift times here. */
+export function wireBody(p: PanelPayload, oldPanel: boolean): string {
+  const wire: Record<string, unknown> = {
+    page: p.page,
     rotOn: p.rotOn ? 1 : 0,
     rotMain: p.rotMain,
     rotRoad: p.rotRoad,
-    fetchMin: p.fetchMin,
     rotWeather: p.rotWeather,
-    breakBy: p.breakBy,
-    shiftEnd: p.shiftEnd,
-    windowHours: p.windowHours,
-    lines: p.lines,
-  });
-  if (p.page === 1) wire.updated = p.updated;
+  };
+  if (oldPanel) {
+    Object.assign(wire, { fetchMin: p.fetchMin, breakBy: p.breakBy, shiftEnd: p.shiftEnd, windowHours: p.windowHours, lines: p.lines });
+    if (p.page === 1) wire.updated = p.updated;
+  }
   return JSON.stringify(wire);
+}
+
+/** The Send message: height and trailer together, nothing else. */
+export function heightBody(h: { feet: number; inches: number; trailer: string; fromList: boolean }): string {
+  return JSON.stringify({ feet: h.feet, inches: h.inches, trailer: h.trailer, fromList: h.fromList ? 1 : 0 });
 }
 
 export const NORDIC_UART = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";

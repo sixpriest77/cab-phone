@@ -22,8 +22,9 @@ export function HeightChips({
   onFeet,
   onInches,
 }: {
-  feet: number;
-  inches: number;
+  /** null: not chosen yet. */
+  feet: number | null;
+  inches: number | null;
   locked: boolean;
   onFeet: (n: number) => void;
   onInches: (n: number) => void;

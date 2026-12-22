@@ -22,6 +22,8 @@ type Store = {
 
 const KEY = "cab-shared-v1";
 const EMPTY: Store = { code: "", name: "", mirror: null, queue: [], meta: {}, lastOk: 0 };
+/** A row we know that the server lacks or has older: a lagging copy for up to a minute or so, after this long a lost write. */
+const LOST_MS = 3 * 60 * 1000;
 const EVERY_MS = 5 * 60 * 1000;
 
 export type SyncState = "off" | "idle" | "syncing" | "ok" | "offline" | "bad-code" | "not-set-up" | "error";
@@ -48,10 +50,10 @@ function same(a: Spec | undefined, b: Spec | undefined) {
   return !!a && !!b && a.feet === b.feet && a.inches === b.inches;
 }
 
+/** New and changed trailers. A missing one is never read as a delete: deletes come only from the Delete button (remove). */
 function diff(local: Specs, base: Specs): SharedChange[] {
   const out: SharedChange[] = [];
   for (const [id, s] of Object.entries(local)) if (!same(s, base[id])) out.push({ id, feet: s.feet, inches: s.inches });
-  for (const id of Object.keys(base)) if (!local[id]) out.push({ id, del: true });
   return out;
 }
 
@@ -62,6 +64,20 @@ function withQueue(base: Specs, queue: SharedChange[]): Specs {
     else if (c.feet != null && c.inches != null) out[c.id] = { feet: c.feet, inches: c.inches };
   }
   return out;
+}
+
+/** Never go back to an older row than the one this phone already had. Lost rows are queued to be sent again. */
+function newest(server: SharedList, had: SharedList, queue: SharedChange[]): { list: SharedList; lost: SharedChange[] } {
+  const list = { ...server };
+  const lost: SharedChange[] = [];
+  for (const [id, row] of Object.entries(had)) {
+    const at = server[id]?.at ?? 0;
+    if (at >= row.at) continue;
+    list[id] = row;
+    if (Date.now() - row.at < LOST_MS || queue.some((c) => c.id === id)) continue;
+    lost.push(row.del ? { id, del: true, base: at } : { id, feet: row.feet, inches: row.inches, base: at });
+  }
+  return { list, lost };
 }
 
 function liveRows(list: SharedList): Specs {
@@ -81,6 +97,8 @@ export function useSharedTrailers(opts: {
   const [loaded, setLoaded] = useState(false);
   const [state, setState] = useState<SyncState>("off");
   const [view, setView] = useState({ code: "", name: "", queued: 0, lastOk: 0, meta: {} as SharedList });
+  /** Trailers where another driver's newer height was kept instead of ours. */
+  const [conflicts, setConflicts] = useState<string[]>([]);
   const busy = useRef(false);
   const again = useRef(false);
   const timer = useRef<number | undefined>(undefined);
@@ -104,7 +122,8 @@ export function useSharedTrailers(opts: {
 
   const sync = useCallback(async () => {
     const s = store.current;
-    if (!s.code) return;
+    const code = s.code;
+    if (!code) return;
     if (busy.current) {
       again.current = true;
       return;
@@ -119,7 +138,7 @@ export function useSharedTrailers(opts: {
     try {
       const res = await fetch("/api/trailers", {
         method: sent.length ? "POST" : "GET",
-        headers: { "Content-Type": "application/json", "X-Team-Code": s.code },
+        headers: { "Content-Type": "application/json", "X-Team-Code": code },
         body: sent.length ? JSON.stringify({ name: s.name, changes: sent }) : undefined,
         signal: AbortSignal.timeout(15000),
       });
@@ -133,16 +152,25 @@ export function useSharedTrailers(opts: {
         return;
       }
       if (!res.ok) throw new Error(String(res.status));
-      const { list } = (await res.json()) as { list: SharedList };
+      const answer = (await res.json()) as { list: SharedList; conflicts?: string[] };
       const cur = store.current;
-      // Changes made while this request ran stay queued for the next round.
-      cur.queue = cur.queue.slice(sent.length);
+      if (cur.code !== code) return; // left, or joined another list, while this ran
+      const refused = answer.conflicts ?? [];
+      // Changes made while this request ran stay queued for the next round, now based on what the server just stored.
+      const sentIds = new Set(sent.map((c) => c.id));
+      cur.queue = cur.queue
+        .filter((c) => !sent.includes(c))
+        .map((c) => (sentIds.has(c.id) && !refused.includes(c.id) ? { ...c, base: answer.list[c.id]?.at ?? 0 } : c));
+      if (cur.queue.length) again.current = true;
+      if (refused.length) setConflicts((l) => [...new Set([...l, ...refused])]);
+      const { list, lost } = newest(answer.list, cur.meta, cur.queue);
+      cur.queue.push(...lost); // goes up with the next regular sync
       const live = liveRows(list);
       if (!cur.mirror) {
         // First sync after joining: the shared list wins where both have a trailer;
         // trailers only this phone knows are uploaded.
         for (const [id, spec] of Object.entries(trailersRef.current)) {
-          if (!live[id]) cur.queue.push({ id, feet: spec.feet, inches: spec.inches });
+          if (!live[id]) cur.queue.push({ id, feet: spec.feet, inches: spec.inches, base: 0 });
         }
         if (cur.queue.length) again.current = true;
       }
@@ -177,14 +205,51 @@ export function useSharedTrailers(opts: {
     if (!ready || !loaded) return;
     const s = store.current;
     if (!s.code || !s.mirror) return; // not joined, or the first sync after joining has not run yet
-    const changes = diff(trailers, s.mirror);
+    const changes = diff(trailers, s.mirror).map((c) => ({ ...c, base: s.meta[c.id]?.at ?? 0 }));
     if (!changes.length) return;
     const ids = new Set(changes.map((c) => c.id));
     s.queue = [...s.queue.filter((c) => !ids.has(c.id)), ...changes];
-    s.mirror = { ...trailers };
+    s.mirror = { ...s.mirror, ...trailers };
     save();
+    setConflicts((l) => l.filter((id) => !ids.has(id)));
     soon(1500);
   }, [trailers, ready, loaded, save, soon, view.code]);
+
+  /** The Delete button: the only way a trailer leaves the shared list. */
+  const remove = useCallback(
+    (id: string) => {
+      const s = store.current;
+      if (!s.code) return;
+      s.queue = [...s.queue.filter((c) => c.id !== id), { id, del: true, base: s.meta[id]?.at ?? 0 }];
+      if (s.mirror) {
+        s.mirror = { ...s.mirror };
+        delete s.mirror[id];
+      }
+      save();
+      soon(1500);
+    },
+    [save, soon],
+  );
+
+  /** Ask the server now for one trailer this phone does not know. Null when it is not there, or no answer in 5 s. */
+  const lookup = useCallback(async (id: string): Promise<Spec | null> => {
+    const s = store.current;
+    if (!s.code) return null;
+    try {
+      const res = await fetch("/api/trailers", { headers: { "X-Team-Code": s.code }, signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return null;
+      const row = ((await res.json()) as { list: SharedList }).list[id];
+      if (!row || row.del || store.current !== s) return null;
+      const spec = { feet: row.feet, inches: row.inches };
+      s.meta = { ...s.meta, [id]: row };
+      if (s.mirror) s.mirror = { ...s.mirror, [id]: spec };
+      save();
+      setTrailersRef.current({ ...trailersRef.current, [id]: spec });
+      return spec;
+    } catch {
+      return null;
+    }
+  }, [save]);
 
   // A trailer ID typed on the Height page that this phone does not know: ask the shared list.
   useEffect(() => {
@@ -218,7 +283,12 @@ export function useSharedTrailers(opts: {
       s.code = c;
       s.name = name.trim().slice(0, 24);
       // New code: the next sync merges this phone's list with the shared one (see sync).
-      if (changed) s.mirror = null;
+      if (changed) {
+        s.mirror = null;
+        s.queue = [];
+        s.meta = {};
+        setConflicts([]);
+      }
       save();
       setState(c ? "idle" : "off");
     },
@@ -231,7 +301,7 @@ export function useSharedTrailers(opts: {
     setState("off");
   }, [save]);
 
-  return { state, view, join, leave, syncNow: sync };
+  return { state, view, conflicts, join, leave, remove, lookup, syncNow: sync };
 }
 
 export type SharedSync = ReturnType<typeof useSharedTrailers>;
@@ -258,7 +328,7 @@ const STATE_TEXT: Record<SyncState, string> = {
 
 /** Settings block, shown under "Trailer list". */
 export function SharedPanel({ sync }: { sync: SharedSync }) {
-  const { state, view, join, leave, syncNow } = sync;
+  const { state, view, conflicts, join, leave, syncNow } = sync;
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const on = !!view.code;
@@ -313,6 +383,9 @@ export function SharedPanel({ sync }: { sync: SharedSync }) {
         {on ? ` Last sync: ${ago(view.lastOk)}.` : ""}
         {on && view.queued ? ` ${view.queued} change(s) waiting.` : ""}
       </p>
+      {on && conflicts.length ? (
+        <p className="link-msg warn">Another driver changed {conflicts.join(", ")} before you. Their height was kept, yours was not saved. Check it below.</p>
+      ) : null}
     </div>
   );
 }

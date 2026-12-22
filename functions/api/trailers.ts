@@ -3,10 +3,10 @@ import { applyChanges, driverName, type SharedChange, type SharedList } from "..
 /**
  * Cloudflare Pages Function: shared trailer list.
  *   GET  /api/trailers                 -> { list }
- *   POST /api/trailers {name, changes} -> { list }
+ *   POST /api/trailers {name, changes} -> { list, conflicts }
  * Needs the X-Team-Code header = TEAM_CODE (Pages environment variable).
  * Stored in the KV namespace bound as TRAILERS. KV has no compare-and-swap; writes are rare
- * (a new or changed trailer), so last write wins. Read-back keeps a lost race visible on the next sync.
+ * (a new or changed trailer), so last write wins; a phone whose change got lost that way sends it again.
  */
 type KV = { get: (k: string, t: "json") => Promise<unknown>; put: (k: string, v: string) => Promise<void> };
 type Env = { TEAM_CODE?: string; TRAILERS?: KV };
@@ -42,7 +42,8 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     return json({ error: "bad-json" }, 400);
   }
   const changes = Array.isArray(body.changes) ? (body.changes as SharedChange[]) : [];
-  const n = applyChanges(list, changes, driverName(body.name) || "?", Date.now());
+  const conflicts: string[] = [];
+  const n = applyChanges(list, changes, driverName(body.name) || "?", Date.now(), conflicts);
   if (n > 0) await env.TRAILERS.put(KEY, JSON.stringify(list));
-  return json({ list });
+  return json({ list, conflicts });
 };
