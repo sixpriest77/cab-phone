@@ -240,9 +240,12 @@ function WeatherPage({ p, wx, place, hasLoc, stale }: { p: PanelPayload; wx: Wx 
 export function Face38({
   p,
   weather,
+  onQuick,
 }: {
   p: PanelPayload;
   weather?: { wx: Wx | null; place: string; hasLoc: boolean };
+  /** Tap on the height or the trailer number: the quick trailer window. */
+  onQuick?: () => void;
 }) {
   const wx = weather?.wx ?? null;
   const wxStale = !!wx && Date.now() - wx.at > 60 * 60_000;
@@ -255,6 +258,13 @@ export function Face38({
       ) : (
         <RoadPage p={p} stale={false} />
       )}
+      {onQuick ? (
+        p.page === 0 ? (
+          <rect className="hit" x={0} y={0} width={W} height={H} onClick={onQuick} aria-label="Change trailer and height" role="button" />
+        ) : (
+          <rect className="hit" x={0} y={0} width={300} height={H} onClick={onQuick} aria-label="Change trailer and height" role="button" />
+        )
+      ) : null}
     </svg>
   );
 }

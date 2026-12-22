@@ -1222,3 +1222,12 @@ label.ghost {
 @font-face { font-family: "Anton"; src: url("/fonts/Anton-Regular.ttf") format("truetype"); font-weight: 400; font-display: block; }
 @font-face { font-family: "Fira Sans"; src: url("/fonts/FiraSans-Bold.ttf") format("truetype"); font-weight: 700; font-display: block; }
 .face38 { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Quick trailer window (tap the height or the trailer number in the panel picture) */
+.quick { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 60%); display: flex; align-items: flex-start; justify-content: center; padding: 3vh 0.8rem; overflow-y: auto; }
+.quick-box { width: min(34rem, 100%); background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 1rem; padding: 1rem; display: flex; flex-direction: column; gap: 0.7rem; }
+.quick-row { display: flex; gap: 0.5rem; align-items: stretch; }
+.quick-id { flex: 1; min-width: 0; font-size: 1.8rem; padding: 0.4rem 0.7rem; letter-spacing: 0.05em; }
+.quick-info { margin: 0; font-size: 1.05rem; }
+.quick-info b { font-size: 1.6rem; color: var(--color-amber); }
+.quick .shift-row .solid { flex: 1; min-height: 3.2rem; font-size: 1.1rem; }
+.face38 .hit { fill: transparent; cursor: pointer; }

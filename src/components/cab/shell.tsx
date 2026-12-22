@@ -537,16 +537,20 @@ export function CabApp() {
   }
 
   /** The only way a height or trailer reaches the panel. A new trailer goes on the list here. */
-  async function sendNow() {
+  const [quickOpen, setQuickOpen] = useState(false);
+  async function sendNow(over?: { id: string; spec: Spec; fromList: boolean }): Promise<boolean> {
+    const id = over ? over.id : draftId;
+    const spec = over ? over.spec : draft;
+    const isKnown = over ? over.fromList : !!known;
     if (!deviceRef.current?.gatt?.connected || !rxRef.current) {
       setSendMsg("Connecting…");
       await reconnectFromTap(true);
     }
     if (!rxRef.current) {
       setSendMsg("Not connected. Tap again and choose Cab Card.");
-      return;
+      return false;
     }
-    const next: Sent = { feet: draft.feet, inches: draft.inches, trailer: draftId, fromList: !!known };
+    const next: Sent = { feet: spec.feet, inches: spec.inches, trailer: id, fromList: isKnown };
     const nextHeight = heightFrom(next.feet, next.inches);
     const body = wireBody({
       ...payload,
@@ -562,19 +566,23 @@ export function CabApp() {
       const ok = await writePanel(body);
       if (!ok) {
         setSendMsg("Not connected.");
-        return;
+        return false;
       }
-      const isNew = !!draftId && !known;
+      const isNew = !!id && !isKnown;
       setSaved((s) => ({
         ...s,
         sent: next,
-        trailers: isNew && Object.keys(s.trailers).length < MAX_TRAILERS ? { ...s.trailers, [draftId]: { feet: next.feet, inches: next.inches } } : s.trailers,
+        // The quick window also leaves the Height page showing what was sent.
+        ...(over ? { trailer: id, ...(isNew ? { feet: spec.feet, inches: spec.inches } : {}) } : {}),
+        trailers: isNew && Object.keys(s.trailers).length < MAX_TRAILERS ? { ...s.trailers, [id]: { feet: next.feet, inches: next.inches } } : s.trailers,
       }));
-      setSendMsg(`Sent: ${draftId || "no trailer"} \u2192 ${heightText(next)}${known ? " (from list)" : isNew ? " (saved to the list)" : ""}.`);
+      setSendMsg(`Sent: ${id || "no trailer"} \u2192 ${heightText(next)}${isKnown ? " (from list)" : isNew ? " (saved to the list)" : ""}.`);
+      return true;
     } catch {
       rxRef.current = null;
       setLinkStatus("off");
       setSendMsg("The panel did not take the update. Tap again.");
+      return false;
     }
   }
 
@@ -1284,6 +1292,7 @@ export function CabApp() {
               busy,
               settingsOn: tab === "settings" && menuOpen,
               onRefresh: () => void refreshScreens(),
+              onQuick: () => setQuickOpen(true),
               onShift: () => {
                 if (tab === "shift" && menuOpen) setMenuOpen(false);
                 else {
@@ -1330,6 +1339,15 @@ export function CabApp() {
           </div>
         </section>
 
+        {quickOpen ? (
+          <QuickEntry
+            start={{ id: sent?.trailer ?? "", spec: sent ? { feet: sent.feet, inches: sent.inches } : { feet: saved.feet, inches: saved.inches } }}
+            trailers={saved.trailers}
+            tractor={saved.tractor}
+            onOk={(over) => sendNow(over)}
+            onClose={() => setQuickOpen(false)}
+          />
+        ) : null}
         {menuOpen ? (
         <section className="panel">
           <button type="button" className="menu-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
@@ -2017,3 +2035,107 @@ export function CabApp() {
 
 
 
+
+/** Tap on the height or trailer number in the panel picture: type the trailer, OK sends it.
+ *  Known trailer: its height from the list, locked. New trailer: pick the height; OK saves it to the list.
+ *  Empty: no trailer (truck only). Closing without OK changes nothing. */
+function QuickEntry({
+  start,
+  trailers,
+  tractor,
+  onOk,
+  onClose,
+}: {
+  start: { id: string; spec: Spec };
+  trailers: Record<string, Spec>;
+  tractor: Spec;
+  onOk: (over: { id: string; spec: Spec; fromList: boolean }) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const [id, setId] = useState(start.id);
+  const [spec, setSpec] = useState<Spec>(start.spec);
+  const [letters, setLetters] = useState(/[A-Z]/.test(start.id));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [letters]);
+  const known = id ? trailers[id] : undefined;
+  const shown: Spec = !id ? tractor : (known ?? spec);
+  async function ok() {
+    if (busy) return;
+    setBusy(true);
+    setMsg("Sending…");
+    const done = await onOk({ id, spec: shown, fromList: !!known });
+    setBusy(false);
+    if (done) onClose();
+    else setMsg("Not sent: the panel is not linked. Try again.");
+  }
+  return (
+    <div className="quick" role="dialog" aria-label="Trailer and height" onClick={onClose}>
+      <div className="quick-box" onClick={(e) => e.stopPropagation()}>
+        <div className="quick-row">
+          <input
+            ref={inputRef}
+            className="quick-id"
+            value={id}
+            maxLength={10}
+            inputMode={letters ? "text" : "numeric"}
+            autoCapitalize="characters"
+            autoComplete="off"
+            placeholder="Trailer number"
+            enterKeyHint="send"
+            aria-label="Trailer number"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void ok();
+              }
+            }}
+            onChange={(e) => {
+              setMsg("");
+              setId(trailerId(e.target.value));
+            }}
+          />
+          <button type="button" className="ghost small" onClick={() => setLetters((v) => !v)}>
+            {letters ? "123" : "ABC"}
+          </button>
+          <button type="button" className={id ? "ghost small" : "ghost small on"} onClick={() => setId("")}>
+            No trailer
+          </button>
+        </div>
+        {!id ? (
+          <p className="quick-info">
+            No trailer: <b>{heightText(tractor)}</b> (truck only)
+          </p>
+        ) : known ? (
+          <p className="quick-info">
+            <b>{heightText(known)}</b> from the list
+          </p>
+        ) : (
+          <>
+            <p className="quick-info">New trailer: set the height. OK saves it to the list.</p>
+            <HeightChips
+              feet={spec.feet}
+              inches={spec.inches}
+              locked={false}
+              onFeet={(feet) => setSpec((s) => clampHeight(feet, s.inches))}
+              onInches={(inches) => setSpec((s) => clampHeight(s.feet, inches))}
+            />
+          </>
+        )}
+        {msg ? <p className="fine">{msg}</p> : null}
+        <div className="shift-row">
+          <button type="button" className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="solid" disabled={busy} onClick={() => void ok()}>
+            OK {id ? `${id} \u2192 ${heightText(shown)}` : `\u2192 ${heightText(shown)}`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
