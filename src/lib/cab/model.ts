@@ -139,21 +139,38 @@ function tidyPlace(raw: string) {
   return text.replace(/\s+/g, " ").trim();
 }
 
+function isPlace(text: string) {
+  const t = text.trim().replace(/^the\s+/i, "");
+  return /^[A-Z]/.test(t) && !/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b|^(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d/.test(t);
+}
+
+function placeOnly(text: string) {
+  return tidy(text.replace(/\s+[-\u2013\u2014]\s.*$/, ""));
+}
+
 function whereOf(item: TflDisruption, road: string) {
   const comments = `${item.comments ?? ""} ${item.currentUpdate ?? ""}`;
   const from = comments.match(/from\s+(.{3,42}?)\s+to\s+([^.]{3,36})/i);
   const between = comments.match(/between\s+([^.]{3,56})/i);
-  const junction = comments.match(/junction of\s+([^.]{3,48})/i);
-  if (from) return tidy(`${from[1]} to ${from[2]}`);
-  if (between) return tidy(between[1]);
-  if (junction) return tidy(`Jct ${junction[1]}`);
+  const junction = comments.match(/junction (?:of|with)\s+([^.]{3,48})/i);
+  // "from" is often a date or a time, and what follows " - " is about the works, not the place.
+  if (from && isPlace(from[1])) return placeOnly(`${from[1]} to ${from[2]}`);
+  if (between && isPlace(between[1])) return placeOnly(between[1]);
+  if (junction && isPlace(junction[1])) return placeOnly(`Jct ${junction[1]}`);
   return tidyPlace(item.location || "") || road;
 }
+
+/** Some lanes shut, not the road. "Hall Lane closed" is a street, so a bare "Lane closed" does not count. */
+const LANES_SHUT =
+  /(?:\b(?:[Bb]us|[Cc]ycle|[Nn]earside|[Oo]ffside) lanes?|\b[Ll]anes? (?:one|two|three|four|\d)\b|\b(?:[Oo]ne|[Tt]wo|[Tt]hree) (?:of (?:the )?\w+ )?lanes?\b)(?:(?!\b(?:and|with|while|but|when)\b)[^.;]){0,120}?\b(?:closures?|closed)\b|(?<![A-Z][\w']*\s)\b[Ll]ane closures?\b/g;
 
 function kindOf(item: TflDisruption): RoadKind {
   const blob = `${item.category ?? ""} ${item.subCategory ?? ""} ${item.comments ?? ""}`;
   if (/collision|accident/i.test(blob)) return "ACCIDENT";
-  if (item.hasClosures || /closure|closed/i.test(blob)) return "CLOSED";
+  if (item.hasClosures) return "CLOSED";
+  // "Lane one (of two) is closed" or "bus lane closure" is not a closed road. In doubt it stays CLOSED.
+  const rest = blob.replace(LANES_SHUT, " ");
+  if (/closure|closed/i.test(rest)) return "CLOSED";
   return "DELAY";
 }
 

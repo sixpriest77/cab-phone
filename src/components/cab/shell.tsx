@@ -344,6 +344,10 @@ export function CabApp() {
   const [quickId, setQuickId] = useState("");
   /** The panel has answered once on this link, so its firmware and height are known. */
   const [panelReady, setPanelReady] = useState(false);
+  /** Without the panel's answers nothing says the roads arrived, so opening the Roads page sends them again. */
+  const [roadOpens, setRoadOpens] = useState(0);
+  /** The roads went out on this link. While they still wait, sending them again would only put them last. */
+  const roadsOut = useRef(false);
   /** Kept, so the browser does not drop it together with its listener. */
   const txRef = useRef<BleChar | null>(null);
   const answer = useRef("");
@@ -370,6 +374,7 @@ export function CabApp() {
   const [panelLoc, setPanelLoc] = useState<string | null>(null);
   const [locMsg, setLocMsg] = useState("");
   const [locBusy, setLocBusy] = useState(false);
+  const [locFailed, setLocFailed] = useState(false);
   /** Weather for the preview, fetched by the phone the same way the panel does. */
   // The last good forecast stays on show (with its own time and place) until a newer one arrives, as on the panel.
   const [wx, setWx] = useState<(Wx & { place: string }) | null>(null);
@@ -1013,7 +1018,9 @@ export function CabApp() {
   // Firmware 3.7+: the panel no longer downloads on Wi-Fi; the app sends what it has.
   // {"feed"} has the same shape as the /api/panel answer, {"wx"} the same as the Open-Meteo answer,
   // so the panel reads them with the parsers it already has. Older panels never get these messages.
-  const appFeed = linkStatus === "on" && panelReady && fwAtLeast(fw, FW_APP_FEED);
+  // Some phones never deliver the panel's answer whole, so its version stays unknown: send then too. Only a
+  // panel that says it is older goes without.
+  const appFeed = linkStatus === "on" && panelReady && (!fw || fwAtLeast(fw, FW_APP_FEED));
   const feedBody = useMemo(() => {
     if (updated === "--") return "";
     const ok = feed ? (feed.live || feed.closures || feed.tfl ? 1 : 0) : 0;
@@ -1022,10 +1029,19 @@ export function CabApp() {
   }, [lines, updated, feed, report]);
   const wxBody = wx?.raw ? JSON.stringify({ wx: { ...wx.raw, name: wx.place || "", upd: wx.upd } }) : "";
   useEffect(() => {
+    if (!appFeed) roadsOut.current = false;
     if (!appFeed || !feedBody) return;
-    const timer = window.setTimeout(() => void writePanel("feed", feedBody).catch(() => undefined), 1500);
+    const timer = window.setTimeout(
+      () =>
+        void writePanel("feed", feedBody)
+          .then((ok) => {
+            if (ok) roadsOut.current = true;
+          })
+          .catch(() => undefined),
+      1500,
+    );
     return () => window.clearTimeout(timer);
-  }, [appFeed, feedBody]);
+  }, [appFeed, feedBody, roadOpens]);
   useEffect(() => {
     if (!appFeed || !wxBody) return;
     const timer = window.setTimeout(() => void writePanel("wx", wxBody).catch(() => undefined), 2000);
@@ -1079,6 +1095,7 @@ export function CabApp() {
 
   async function updateLocation() {
     setLocBusy(true);
+    setLocFailed(false);
     setLocMsg("Finding where you are\u2026");
     try {
       const pos = await currentPosition();
@@ -1087,8 +1104,9 @@ export function CabApp() {
       setSaved((s) => ({ ...s, loc }));
       const sent = await writePanel("loc", locMessage(loc)).catch(() => false);
       locSentForLink.current = sent;
-      setLocMsg(sent ? `Sent to the panel: ${name || "place name not found"}.` : "Saved. It goes to the panel when it is linked.");
+      setLocMsg(sent ? name ? `Sent to the panel: ${name}.` : "Position sent to the panel. No place name found nearby." : "Saved. It goes to the panel when it is linked.");
     } catch (err) {
+      setLocFailed(true);
       setLocMsg(err instanceof Error ? err.message : "No location.");
     } finally {
       setLocBusy(false);
@@ -1123,7 +1141,10 @@ export function CabApp() {
     void reconnectFromTap(true);
     setTab(next);
     if (next === "height") setSaved((s) => ({ ...s, page: 0 }));
-    if (next === "roads") setSaved((s) => ({ ...s, page: 1 }));
+    if (next === "roads") {
+      setSaved((s) => ({ ...s, page: 1 }));
+      if (!fw && roadsOut.current) setRoadOpens((n) => n + 1);
+    }
     if (next === "weather") {
       setSaved((s) => ({ ...s, page: 2 }));
       // Opening the weather page also refreshes where the weather is for.
@@ -1339,6 +1360,11 @@ export function CabApp() {
           {sent?.trailer && listed && (listed.feet !== sent.feet || listed.inches !== sent.inches) ? (
             <p className="link-msg warn" role="alert">
               Panel: {heightText(sent)}. List: {sent.trailer} is {heightText(listed)}. Check it, then send again.
+            </p>
+          ) : null}
+          {tab === "weather" && !menuOpen && locFailed ? (
+            <p className="link-msg warn" role="alert">
+              {locMsg}
             </p>
           ) : null}
           <div className="pages" role="tablist">

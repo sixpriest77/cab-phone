@@ -6,10 +6,11 @@ export function round3(n: number) {
   return Math.round(n * 1000) / 1000;
 }
 
-/** Short upper-case place name from postcodes.io (no key). Empty when it cannot be found. */
+/** Short upper-case place name from postcodes.io (no key): the nearest postcode within 2 km, its largest radius
+ * (the default is 100 m, too little on a motorway or in a big yard). Empty when it cannot be found. */
 export async function placeName(lat: number, lon: number): Promise<string> {
   try {
-    const res = await fetch(`https://api.postcodes.io/postcodes?lon=${lon}&lat=${lat}&limit=1`, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(`https://api.postcodes.io/postcodes?lon=${lon}&lat=${lat}&radius=2000&limit=1`, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) return "";
     const body = (await res.json()) as { result?: { admin_ward?: string; parish?: string; admin_district?: string }[] | null };
     const r = body.result?.[0];
@@ -27,14 +28,25 @@ export async function placeName(lat: number, lon: number): Promise<string> {
 }
 
 export function currentPosition(): Promise<{ lat: number; lon: number }> {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) return reject(new Error("This phone gives no location."));
-    navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ lat: round3(p.coords.latitude), lon: round3(p.coords.longitude) }),
-      (e) => reject(new Error(e.code === 1 ? "Location is not allowed for this app." : "No location fix. Try again outside.")),
-      { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
+  if (!navigator.geolocation) return Promise.reject(new Error("This phone gives no location."));
+  const ask = (options: PositionOptions) =>
+    new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, options));
+  // Quick position from the network first. Without one, GPS: slower, but it needs no signal.
+  return ask({ enableHighAccuracy: false, timeout: 10000, maximumAge: 5 * 60000 })
+    .catch((e: GeolocationPositionError) => {
+      if (e.code === 1) throw e;
+      return ask({ enableHighAccuracy: true, timeout: 30000, maximumAge: 5 * 60000 });
+    })
+    .then(
+      (p) => ({ lat: round3(p.coords.latitude), lon: round3(p.coords.longitude) }),
+      (e: GeolocationPositionError) => {
+        throw new Error(
+          e.code === 1
+            ? "Location is blocked. In Chrome tap the icon left of the address, then Permissions, and allow Location. Location must also be on in the phone."
+            : "No position from the phone. Check that Location is on, then try again.",
+        );
+      },
     );
-  });
 }
 
 export function locMessage(loc: Loc) {

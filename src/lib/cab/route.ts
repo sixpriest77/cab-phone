@@ -354,13 +354,43 @@ export function placeOf(event: RoadEvent): string {
   return event.where.replace(new RegExp(`^${road}(?![0-9])\\s*`, "i"), "").trim() || event.where;
 }
 
+const DIR_START = /^(?:(?:CW|ACW|NB|SB|EB|WB|N\/B|S\/B|E\/B|W\/B|BOTH)\s+)+/i;
+const SHORT: [RegExp, string][] = [
+  [/\bROAD\b/g, "RD"],
+  [/\bSTREET\b/g, "ST"],
+  [/\bAVENUE\b/g, "AVE"],
+  [/\bLANE\b/g, "LN"],
+  [/\bROUNDABOUT\b/g, "RBT"],
+];
+/** Words that name no place by themselves. */
+const NO_PLACE = /^(?:JCT|JUNCTIONS?|SLIP|LINK|EXIT|ENTRY|ACCESS|LANES?|ROAD|STREET|MAIN|CARRIAGEWAY|THE|NEAR|AT)$/;
+
+/** The panel's road rows show one word of the place: a junction number, else the first word. So a street goes as
+ *  one word ("HARBET-RD"), and a text that names no place goes out empty rather than as "JCT". */
+export function panelPlace(place: string, placed = true): string {
+  const mark = placed ? "" : "?";
+  if (/(?:^|[\s(])J\d/i.test(place)) return placed ? place : `? ${place}`;
+  const text = upper(place.replace(/[\u2013\u2014]/g, "-"), 200).replace(DIR_START, "");
+  const roads = text.match(/\bBETWEEN\s+(?:THE\s+)?([AM]\d+(?:\(M\))?)(?![\d(]).*?\bAND\s+(?:THE\s+)?([AM]\d+(?:\(M\))?)(?![\d(])/);
+  if (roads) return `${mark}${roads[1]}-${roads[2]}`;
+  let name = text
+    .replace(/^(?:BETWEEN|JCT|NEAR|AT)\s+/, "")
+    .replace(/^THE\s+/, "")
+    .split(/\s+(?:-|\.|AND|TO|DUE|USE|NEAR|WITH|AT)\s+|[,;(]|\s+\d{1,2}:\d{2}/)[0]
+    .replace(/[^A-Z0-9' -]/g, "")
+    .trim();
+  for (const [long, short] of SHORT) if (name.indexOf(" ") > 0) name = name.replace(long, short);
+  if (!name || NO_PLACE.test(name) || /^\d/.test(name)) return mark;
+  return `${mark}${name.replace(/\s+/g, "-").slice(0, 23).replace(/-$/, "")}`;
+}
+
 function hitLine(h: Hit, fit: (s: string) => string): PanelLine {
   const e = h.event;
   const place = placeOf(e);
   return {
     road: upper(e.road, 7),
     text: upper(e.severity === "Planned" ? "PLANNED" : e.kind, 11),
-    where: fit(h.placed ? place : `? ${place}`),
+    where: fit(panelPlace(place, h.placed)),
   };
 }
 
