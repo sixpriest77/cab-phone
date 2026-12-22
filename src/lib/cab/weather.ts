@@ -34,13 +34,13 @@ export async function fetchWx(lat: number, lon: number): Promise<Wx> {
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
     "&current=temperature_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,is_day" +
-    "&hourly=weather_code,wind_gusts_10m,precipitation,precipitation_probability" +
-    "&forecast_hours=4&wind_speed_unit=mph&timezone=Europe/London";
+    "&hourly=temperature_2m,weather_code,wind_gusts_10m,precipitation,precipitation_probability" +
+    "&forecast_hours=13&wind_speed_unit=mph&timezone=Europe/London";
   const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(String(res.status));
   const b = (await res.json()) as {
     current: { temperature_2m: number; precipitation: number; weather_code: number; wind_speed_10m: number; wind_gusts_10m: number; is_day: number };
-    hourly: { time: string[]; weather_code: number[]; wind_gusts_10m: number[]; precipitation: number[]; precipitation_probability: (number | null)[] };
+    hourly: { time: string[]; temperature_2m: number[]; weather_code: number[]; wind_gusts_10m: number[]; precipitation: number[]; precipitation_probability: (number | null)[] };
   };
   const c = b.current;
   const hours: WxHour[] = [1, 2, 3]
@@ -65,6 +65,7 @@ export async function fetchWx(lat: number, lon: number): Promise<Wx> {
       current: c,
       hourly: {
         time: b.hourly.time,
+        temperature_2m: b.hourly.temperature_2m,
         weather_code: b.hourly.weather_code,
         wind_gusts_10m: b.hourly.wind_gusts_10m,
         precipitation: b.hourly.precipitation,
