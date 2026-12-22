@@ -727,6 +727,7 @@ export function CabApp() {
     });
   }
 
+  const device0HasAdverts = useRef(true);
   async function reconnectFromTap(gesture: boolean) {
     const api = bluetooth();
     if (!api) {
@@ -765,6 +766,7 @@ export function CabApp() {
       }
       if (device) {
         remembered = true;
+        device0HasAdverts.current = !!device.watchAdvertisements;
         if (!device.gatt?.connected) {
           setLinkMsg("Looking for the panel\u2026");
           await waitForAdvert(device, 15000);
@@ -787,8 +789,11 @@ export function CabApp() {
       diag(`Connect failed: ${message || String(err)}`);
       setLinkStatus("off");
       if (remembered) {
-        // Chrome knows the panel; it is just slow or out of range. Keep trying quietly, no list.
-        setLinkMsg("Panel not answering yet. Trying again\u2026");
+        // Chrome knows the panel but could not reach it. Keep trying quietly; a tap on the link icon
+        // (the only tap that may open Chrome's list now) picks it from the list instead.
+        if (!device0HasAdverts.current) diag("This Chrome cannot watch for the panel (no watchAdvertisements): turn on chrome://flags Experimental Web Platform features.");
+        forceChooser.current = true;
+        setLinkMsg("Panel not answering. Trying again\u2026 or tap the Bluetooth icon.");
         return;
       }
       forceChooser.current = true;
