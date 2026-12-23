@@ -6,6 +6,7 @@ import { type Loc, cleanLoc, currentPosition, locMessage, metresBetween, placeNa
 import { type Feed, kindLabel, linesFor } from "@/lib/cab/panel-feed";
 import { type Echo, PAGE_KIND, PING, PanelLink } from "@/lib/cab/panel-link";
 import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
+import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
   NORDIC_RX,
@@ -14,7 +15,6 @@ import {
   heightFrom,
   matchRoads,
   mergeRoadEvents,
-  resolveShift,
   heightBody,
   pageBody,
   settingsBody,
@@ -103,8 +103,6 @@ type Saved = {
   loc: Loc | null;
   /** Keep the phone screen on while the app is open. */
   awake: boolean;
-  shiftStart: string;
-  reducedRest: boolean;
   /** 0 height, 1 road issues, 2 weather (panel 3.5+). */
   page: 0 | 1 | 2;
   pair: Pair | null;
@@ -139,8 +137,6 @@ const DEFAULTS: Saved = {
   rotWeather: 3,
   loc: null,
   awake: true,
-  shiftStart: "06:00",
-  reducedRest: true,
   page: 0,
   pair: null,
   journeys: [EXAMPLE],
@@ -193,10 +189,6 @@ function bluetooth(): BluetoothApi | undefined {
 function clockNow() {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-function validClock(value: string) {
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
 function uid() {
@@ -309,8 +301,6 @@ function loadSaved(): Saved {
       rotWeather: ROT_WEATHER.includes(Number(parsed.rotWeather)) ? Number(parsed.rotWeather) : 3,
       loc: cleanLoc(parsed.loc),
       awake: parsed.awake !== false,
-      shiftStart: typeof parsed.shiftStart === "string" ? parsed.shiftStart : DEFAULTS.shiftStart,
-      reducedRest: parsed.reducedRest !== false,
       page: parsed.page === 1 ? 1 : parsed.page === 2 ? 2 : 0,
       pair: pair && pair.id ? { id: String(pair.id), name: String(pair.name || "Cab panel") } : null,
       journeys,
@@ -332,9 +322,11 @@ function loadSaved(): Saved {
 export function CabApp() {
   const [saved, setSaved] = useState<Saved>(DEFAULTS);
   const [ready, setReady] = useState(false);
-  const [tab, setTab] = useState<"height" | "roads" | "weather" | "settings" | "shift">("height");
+  const [tab, setTab] = useState<"height" | "roads" | "weather" | "settings" | "time">("height");
   /** The page's menu is shut by default: only the panel picture and the big page buttons show. */
   const [menuOpen, setMenuOpen] = useState(false);
+  /** Working time log. Kept on this phone; nothing of it goes to the panel or the shared list. */
+  const shiftLog = useShiftLog();
   const [now, setNow] = useState(() => new Date());
   const [events, setEvents] = useState<RoadEvent[]>([]);
   const [feed, setFeed] = useState<Feed | null>(null);
@@ -452,11 +444,6 @@ export function CabApp() {
     : `${draftId} \u2192 ${heightText(draft)}${known ? " (from list)" : " (new, saved on Send)"}`;
   const draftSame =
     !!sent && !!draft && sent.feet === draft.feet && sent.inches === draft.inches && sent.trailer === draftId && sent.fromList === !!known;
-  const shiftClock = validClock(saved.shiftStart) ? saved.shiftStart : "06:00";
-  const shift = useMemo(
-    () => resolveShift(shiftClock, saved.reducedRest, now),
-    [shiftClock, saved.reducedRest, now],
-  );
 
   const quickOn = saved.journeyId === QUICK_ID;
   const journey = useMemo(
@@ -497,9 +484,6 @@ export function CabApp() {
     rotMain: saved.rotMain,
     rotRoad: saved.rotRoad,
     rotWeather: saved.rotWeather,
-    breakBy: shift.breakOver ? "DUE" : shift.breakLabel,
-    shiftEnd: shift.shiftOver ? "OVER" : shift.endLabel,
-    windowHours: shift.windowHours,
     lines,
     updated,
   };
@@ -618,6 +602,7 @@ export function CabApp() {
       trailers: isNew && !s.trailers[id] && Object.keys(s.trailers).length < MAX_TRAILERS ? { ...s.trailers, [id]: { feet: next.feet, inches: next.inches } } : s.trailers,
     }));
     setBare(!id);
+    shiftLog.sent({ trailer: id, feet: next.feet, inches: next.inches });
     return "";
   }
 
@@ -1238,12 +1223,6 @@ export function CabApp() {
     }
   }
 
-  function onShift(raw: string) {
-    const cleaned = raw.replace(/[^\d:]/g, "").slice(0, 5);
-    const next = /^\d{3}$/.test(cleaned) ? `${cleaned.slice(0, 2)}:${cleaned.slice(2)}` : cleaned;
-    setSaved((s) => ({ ...s, shiftStart: next }));
-  }
-
   /* ---------- journeys and routes ---------- */
 
   function hideEvent(id: string, serious: boolean) {
@@ -1429,13 +1408,6 @@ export function CabApp() {
               settingsOn: tab === "settings" && menuOpen,
               onRefresh: () => void refreshScreens(),
               onQuick: () => setQuickOpen(true),
-              onShift: () => {
-                if (tab === "shift" && menuOpen) setMenuOpen(false);
-                else {
-                  setTab("shift");
-                  setMenuOpen(true);
-                }
-              },
               onSettings: () => {
                 if (tab === "settings" && menuOpen) setMenuOpen(false);
                 else {
@@ -1482,6 +1454,18 @@ export function CabApp() {
                 </button>
               </div>
             ))}
+            <button
+              type="button"
+              className={tab === "time" && menuOpen ? "menu-tab time on" : "menu-tab time"}
+              aria-expanded={tab === "time" && menuOpen}
+              onClick={() => {
+                // Only in the app: the page on the panel stays as it is.
+                setMenuOpen(!(tab === "time" && menuOpen));
+                setTab("time");
+              }}
+            >
+              Time
+            </button>
           </div>
         </section>
 
@@ -1571,52 +1555,7 @@ export function CabApp() {
             </div>
           )}
 
-          {tab === "shift" && (
-            <div className="sheet height">
-              <h2>Shift</h2>
-              <div className="field">
-                <label htmlFor="shift">Shift start</label>
-                <div className="shift-row">
-                  <input
-                    id="shift"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    placeholder="06:00"
-                    aria-label="Shift start, hours and minutes"
-                    value={saved.shiftStart}
-                    onChange={(e) => onShift(e.target.value)}
-                  />
-                  <button type="button" className="solid" onClick={() => setSaved((s) => ({ ...s, shiftStart: clockNow() }))}>
-                    Now
-                  </button>
-                </div>
-              </div>
-              {!validClock(saved.shiftStart) ? <p className="link-msg">Use 24-hour time, like 06:00.</p> : null}
-              <div className="toggle">
-                <div>
-                  <strong>{saved.reducedRest ? "15-hour window" : "13-hour window"}</strong>
-                  <p className="fine">
-                    {saved.reducedRest
-                      ? "Reduced 9-hour daily rest. Up to three times between weekly rests."
-                      : "Regular 11-hour daily rest. The day finishes inside 13 hours."}
-                  </p>
-                </div>
-                <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, reducedRest: !s.reducedRest }))}>
-                  {saved.reducedRest ? "Use 13h" : "Use 15h"}
-                </button>
-              </div>
-              <div className="times">
-                <div className={shift.breakOver ? "time-card hot" : "time-card"}>
-                  <span className="fine">Break by</span>
-                  <b>{shift.breakOver ? "DUE" : shift.breakLabel}</b>
-                </div>
-                <div className={shift.shiftOver ? "time-card hot" : "time-card"}>
-                  <span className="fine">{shift.windowHours}h ends</span>
-                  <b>{shift.shiftOver ? "OVER" : shift.endLabel}</b>
-                </div>
-              </div>
-            </div>
-          )}
+          {tab === "time" && <TimeSheet data={shiftLog} />}
 
           {tab === "weather" && (
             <div className="sheet weather">
@@ -2125,7 +2064,7 @@ export function CabApp() {
             </div>
           )}
 
-          {linkMsg ? <p className="link-msg">{linkMsg}</p> : null}
+          {linkMsg && tab !== "time" ? <p className="link-msg">{linkMsg}</p> : null}
         </section>
         ) : null}
       </div>

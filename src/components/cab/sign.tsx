@@ -80,7 +80,7 @@ export function PanelDeck({
   /** Weather page preview: same numbers as the panel (firmware 3.5.2). */
   weather?: { wx: Wx | null; place: string; hasLoc: boolean };
   /** The two small keys between Page buttons: refresh and settings. */
-  tools?: { onRefresh: () => void; onSettings: () => void; onShift?: () => void; onQuick?: () => void; busy: boolean; settingsOn: boolean };
+  tools?: { onRefresh: () => void; onSettings: () => void; onQuick?: () => void; busy: boolean; settingsOn: boolean };
 }) {
   // Same order as the panel: height, road issues, weather, height.
   const flip = () => onPage(payload.page === 0 ? 1 : payload.page === 1 ? 2 : 0);

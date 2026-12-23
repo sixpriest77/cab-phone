@@ -777,10 +777,11 @@ label.ghost {
 .top .wordmark { align-items: center; margin-bottom: 0.5rem; }
 .ghost.small { min-height: 2.4rem; padding: 0 0.85rem; font-size: 0.85rem; }
 .ghost.small.on { background: var(--color-fg); color: var(--color-bg); }
-.pages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.7rem; }
+.pages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.35rem; margin-top: 0.7rem; }
 .page-col.tools .ghost.small { min-height: 0; height: 100%; }
 .page-col { display: grid; gap: 0.35rem; }
-.pages .menu-tab { min-height: 4rem; font-size: 1.05rem; }
+.pages .menu-tab { min-height: 4rem; font-size: 0.98rem; letter-spacing: 0.04em; }
+.menu-tab.time.on { background: #ddd0ea; border-color: #ddd0ea; color: #23182e; }
 .edit-btn {
   min-height: 2.3rem; border-radius: 0.7rem; border: 1px dashed var(--color-line);
   background: transparent; color: var(--color-muted); font-family: var(--font-display);
@@ -865,4 +866,78 @@ label.ghost {
 .link-badge.corner { display: none; }
 @media (orientation: landscape) and (max-height: 600px) {
   .link-badge.corner { display: inline-flex; position: fixed; top: 0.25rem; left: 0.25rem; z-index: 5; height: 1.9rem; min-width: 1.9rem; padding: 0 0.3rem; }
+}
+
+/* Working time */
+.sheet.time { padding-left: 0; }
+.time-tabs { margin: 0 3rem 0.8rem 0; }
+.next-up { text-align: center; font-family: var(--font-display); font-weight: 700; margin: 0.4rem 0 0.2rem; }
+.next-up span { display: block; font-size: 1.35rem; text-transform: uppercase; letter-spacing: 0.02em; color: var(--color-muted); }
+.next-up b { display: block; font-size: 5.2rem; line-height: 1; color: var(--color-amber); font-variant-numeric: tabular-nums; }
+.next-up b.hot { color: var(--color-alert); }
+.next-up b.ok { color: #6fd08c; }
+.shift-bar { display: block; width: 100%; margin: 0.5rem 0 0.2rem; }
+.shift-bar text { font-family: var(--font-display); font-weight: 600; font-size: 16px; fill: var(--color-muted); }
+.shift-bar text.due { fill: var(--color-fg); }
+.shift-bar .empty { fill: var(--color-surface-2); stroke: var(--color-line); }
+.shift-bar .work { fill: var(--color-amber); }
+.shift-bar .rest { fill: #6fd08c; }
+.shift-bar .here { fill: var(--color-fg); }
+.shift-bar line { stroke-width: 2; stroke: var(--color-muted); }
+.shift-bar line.due { stroke: var(--color-fg); }
+.shift-bar line.hot { stroke: var(--color-alert); }
+.shift-bar line.plan { stroke-dasharray: 3 3; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; margin: 0.6rem 0; }
+.facts .time-card { padding: 0.55rem 0.6rem; }
+.facts .time-card span { margin: 0; white-space: nowrap; font-size: 0.74rem; }
+.facts .time-card b { font-size: 1.45rem; }
+.time-buttons { display: grid; gap: 0.5rem; }
+.time-buttons > div { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.time-buttons button { min-height: 3.6rem; font-size: 1.12rem; }
+.time-buttons.small button { min-height: 3rem; font-size: 1rem; }
+.time-buttons .stop { background: #6fd08c; border-color: #6fd08c; color: #10240f; }
+.time-buttons .sure { border-color: var(--color-alert); color: #ff8d75; }
+.time-buttons a.ghost { display: flex; align-items: center; justify-content: center; min-height: 3rem; text-decoration: none; }
+.month { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.4rem; }
+.month.left { justify-content: flex-start; }
+.month b { font-family: var(--font-display); font-size: 1.4rem; text-transform: uppercase; letter-spacing: 0.02em; }
+.month button { width: 3rem; min-height: 3rem; padding: 0; font-size: 1.3rem; }
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 1.15fr; gap: 0.2rem; text-align: center; }
+.calendar .fine { margin: 0; font-size: 0.75rem; }
+.calendar .day { height: 3rem; padding: 0; border-radius: 0.5rem; border: 1px solid transparent; background: transparent; color: var(--color-fg); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+.calendar .day i { font-style: normal; font-size: 0.8rem; color: var(--color-muted); }
+.calendar .day b, .calendar .week { font-family: var(--font-display); font-size: min(1.02rem, 3.7vw); min-height: 1.1rem; font-variant-numeric: tabular-nums; }
+.calendar .day.has { background: var(--color-surface-2); border-color: var(--color-line); }
+.calendar .day.today { border: 2px solid var(--color-amber); }
+.calendar .day.out { opacity: 0.45; }
+.calendar .week { align-self: center; font-size: min(1.1rem, 4vw); color: var(--color-amber); }
+.calendar .week.hot { color: var(--color-alert); }
+.lines { margin: 0.2rem 0 0.6rem; }
+.line { display: flex; align-items: center; gap: 0.7rem; width: 100%; min-height: 3rem; padding: 0; border: 0; border-top: 1px solid var(--color-line); background: transparent; color: var(--color-fg); font: inherit; text-align: left; }
+.line b { flex: none; width: 4rem; font-family: var(--font-display); font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.line span { flex: 1; }
+.line i, .line em { font-style: normal; color: var(--color-muted); font-size: 0.9rem; }
+.line.rule b { width: 5rem; color: var(--color-amber); }
+.line.rule span { line-height: 1.25; }
+.edit-times { border-top: 1px solid var(--color-line); padding: 0.6rem 0; display: grid; gap: 0.5rem; }
+.time-inputs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.5rem; }
+.time-inputs input { width: 100%; min-height: 3.2rem; font-size: 1.5rem; color-scheme: dark; }
+.time-inputs button { min-height: 3rem; }
+.note { width: 100%; margin-bottom: 0.6rem; border-radius: 0.8rem; border: 1px solid var(--color-line); background: var(--color-bg); color: var(--color-fg); padding: 0.6rem 0.8rem; font: inherit; }
+@media (orientation: landscape) and (max-height: 600px) {
+  .panel:has(.sheet.time) { padding: 0.5rem 0.8rem; }
+  .sheet.time { margin-top: 0; }
+  .time-tabs { margin-bottom: 0.3rem; }
+  .time-tabs .tab { min-height: 2.6rem; }
+  .next-up { margin: 0; }
+  .next-up span { font-size: 1.1rem; }
+  .next-up b { font-size: 3.6rem; }
+  .shift-bar { max-height: 4.2rem; margin: 0.2rem 0 0; }
+  .facts { margin: 0.35rem 0; }
+  .facts .time-card { padding: 0.35rem 0.6rem; }
+  .facts .time-card b { font-size: 1.25rem; }
+  .time-buttons { gap: 0.4rem; }
+  .time-buttons button { min-height: 2.9rem; }
+  .calendar .day { height: 2.4rem; }
+  .month button { width: 2.6rem; min-height: 2.6rem; }
 }

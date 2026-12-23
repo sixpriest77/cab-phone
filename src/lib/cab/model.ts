@@ -38,48 +38,6 @@ export function heightFrom(feet: number, inches: number): Height {
   };
 }
 
-export type Shift = {
-  startLabel: string;
-  breakLabel: string;
-  endLabel: string;
-  windowHours: number;
-  breakOver: boolean;
-  shiftOver: boolean;
-};
-
-function atClock(base: Date, hhmm: string): Date {
-  const [h, m] = hhmm.split(":").map(Number);
-  const d = new Date(base);
-  d.setHours(Number.isFinite(h) ? h : 0, Number.isFinite(m) ? m : 0, 0, 0);
-  return d;
-}
-
-function clock(d: Date): string {
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-/** Working-time break is due before 6h of work. The 15h window is a reduced daily rest; 13h is a regular 11h rest. */
-export function resolveShift(startHHMM: string, reducedRest: boolean, now = new Date()): Shift {
-  const windowHours = reducedRest ? 15 : 13;
-  let start = atClock(now, startHHMM);
-  if (now < start) {
-    const yesterday = new Date(start);
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yEnd = new Date(yesterday.getTime() + windowHours * 3_600_000);
-    if (now < yEnd) start = yesterday;
-  }
-  const breakAt = new Date(start.getTime() + 6 * 3_600_000);
-  const endAt = new Date(start.getTime() + windowHours * 3_600_000);
-  return {
-    startLabel: clock(start),
-    breakLabel: clock(breakAt),
-    endLabel: clock(endAt),
-    windowHours,
-    breakOver: now >= breakAt,
-    shiftOver: now >= endAt,
-  };
-}
-
 export type RoadKind = "ACCIDENT" | "CLOSED" | "DELAY";
 
 export type RoadEvent = {
@@ -276,9 +234,6 @@ export type PanelPayload = {
   rotRoad: number;
   /** Panel 3.5+: weather page minutes in the rotation, 1 to 5. */
   rotWeather: number;
-  breakBy: string;
-  shiftEnd: string;
-  windowHours: number;
   lines: PanelLine[];
   updated: string;
 };
