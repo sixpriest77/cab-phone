@@ -1,16 +1,12 @@
-/** Weather for the app's panel preview: the same request and numbers as panel firmware 3.5.2. */
+/** Weather for the panel and the app's picture of it. */
 
-export type WxIcon = "sun" | "moon" | "part" | "cloud" | "fog" | "snow" | "storm" | "rain";
-
-export type WxHour = { time: string; gust: number; prob: number | null; icon: WxIcon };
+export type WxIcon = "sun" | "moon" | "part" | "partn" | "cloud" | "fog" | "snow" | "storm" | "rain";
 
 export type Wx = {
   temp: number;
   gust: number;
   wind: number;
   precip: string;
-  icon: WxIcon;
-  hours: WxHour[];
   /** When the phone got it, HH:MM London time. */
   upd: string;
   at: number;
@@ -19,46 +15,74 @@ export type Wx = {
   raw?: { current: Record<string, number | string>; hourly: Record<string, unknown[]> };
 };
 
-export function wxIcon(code: number, isDay = true): WxIcon {
-  if (code <= 1) return isDay ? "sun" : "moon";
-  if (code === 2) return "part";
-  if (code === 3) return "cloud";
+/** Rain, snow and storm show from this chance on; below it the icon is a plain cloud. */
+export const WET_PERCENT = 60;
+
+/** The panel's icon rule. chance: null when the forecast has none, then the weather code decides. */
+export function wxIcon(code: number, isDay: boolean, chance: number | null, wetNow = false): WxIcon {
   if (code === 45 || code === 48) return "fog";
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
-  if (code >= 95) return "storm";
-  if (code >= 51) return "rain";
+  const wetCode = code >= 51;
+  if (wetNow || (chance == null ? wetCode : chance >= WET_PERCENT)) {
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+    if (code >= 95) return "storm";
+    return "rain";
+  }
+  if (code <= 1) return isDay ? "sun" : "moon";
+  if (code === 2) return isDay ? "part" : "partn";
   return "cloud";
+}
+
+export type WxWindow = { time: string; icon: WxIcon; temp: number | null; gust: number | null };
+
+/** The panel's two weather windows: now, and the full hour closest to one hour from now. */
+export function wxWindows(wx: Wx): { now: WxWindow; next: WxWindow | null } {
+  const c = wx.raw?.current;
+  const h = wx.raw?.hourly;
+  const num = (v: unknown) => (typeof v === "number" ? v : null);
+  const round = (v: unknown) => (typeof v === "number" ? Math.round(v) : null);
+  const code = num(c?.weather_code) ?? 3;
+  const day = c?.is_day !== 0;
+  const now: WxWindow = {
+    time: wx.upd,
+    icon: wxIcon(code, day, num(h?.precipitation_probability?.[0]), code >= 51 || (num(c?.precipitation) ?? 0) > 0),
+    temp: wx.temp,
+    gust: wx.gust,
+  };
+  // hourly[0] is the hour that has already begun: from half past, the hour after next is the closer one.
+  const i = Number(wx.upd.slice(3, 5)) >= 30 ? 2 : 1;
+  const time = h?.time?.[i];
+  if (typeof time !== "string") return { now, next: null };
+  const nextDay = num(h?.is_day?.[i]);
+  return {
+    now,
+    next: {
+      time: time.slice(11, 16),
+      icon: wxIcon(num(h?.weather_code?.[i]) ?? 3, nextDay == null ? day : nextDay !== 0, num(h?.precipitation_probability?.[i])),
+      temp: round(h?.temperature_2m?.[i]),
+      gust: round(h?.wind_gusts_10m?.[i]),
+    },
+  };
 }
 
 export async function fetchWx(lat: number, lon: number): Promise<Wx> {
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +
     "&current=temperature_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,is_day" +
-    "&hourly=temperature_2m,weather_code,wind_gusts_10m,precipitation,precipitation_probability" +
+    "&hourly=temperature_2m,weather_code,wind_gusts_10m,precipitation,precipitation_probability,is_day" +
     "&forecast_hours=13&wind_speed_unit=mph&timezone=Europe/London";
   const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(String(res.status));
   const b = (await res.json()) as {
     current: { temperature_2m: number; precipitation: number; weather_code: number; wind_speed_10m: number; wind_gusts_10m: number; is_day: number };
-    hourly: { time: string[]; temperature_2m: number[]; weather_code: number[]; wind_gusts_10m: number[]; precipitation: number[]; precipitation_probability: (number | null)[] };
+    hourly: { time: string[]; temperature_2m: number[]; weather_code: number[]; wind_gusts_10m: number[]; precipitation: number[]; precipitation_probability: (number | null)[]; is_day: number[] };
   };
   const c = b.current;
-  const hours: WxHour[] = [1, 2, 3]
-    .filter((i) => b.hourly.time[i])
-    .map((i) => ({
-      time: b.hourly.time[i].slice(11, 16),
-      gust: Math.round(b.hourly.wind_gusts_10m[i]),
-      prob: b.hourly.precipitation_probability[i] ?? null,
-      icon: wxIcon(b.hourly.weather_code[i], true),
-    }));
   const now = new Date();
   return {
     temp: Math.round(c.temperature_2m),
     gust: Math.round(c.wind_gusts_10m),
     wind: Math.round(c.wind_speed_10m),
     precip: (Math.round(c.precipitation * 10) / 10).toFixed(1),
-    icon: wxIcon(c.weather_code, c.is_day !== 0),
-    hours,
     upd: new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(now),
     at: now.getTime(),
     raw: {
@@ -70,6 +94,7 @@ export async function fetchWx(lat: number, lon: number): Promise<Wx> {
         wind_gusts_10m: b.hourly.wind_gusts_10m,
         precipitation: b.hourly.precipitation,
         precipitation_probability: b.hourly.precipitation_probability,
+        is_day: b.hourly.is_day,
       },
     },
   };

@@ -1,82 +1,148 @@
+import type { ReactNode } from "react";
 import type { WxIcon } from "@/lib/cab/weather";
 
-/** Simple black icons like the panel's. 24x24 viewBox. */
-const CLOUD = "M6.5 19a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 17.6 9.1 4.5 4.5 0 0 1 17.5 19z";
+/** The panel picture's background: everything "white" on the panel is this in the app (less glare at night). */
+export const PAPER = "#c9b27a";
 
-export function WxGlyph({ icon, className, box }: { icon: WxIcon; className?: string; box?: Box }) {
+/** The panel's weather icons (cab_wx.h), drawn in the same 100 x 100 units. */
+function Cloud({ dx = 0, dy = 0, k = 1, grow = 0, fill = "#000" }: { dx?: number; dy?: number; k?: number; grow?: number; fill?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} {...boxAttrs(box)} aria-hidden="true">
-      {icon === "sun" ? (
-        <g fill="#000" stroke="#000" strokeWidth="2" strokeLinecap="round">
-          <circle cx="12" cy="12" r="4.5" />
-          {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => (
-            <line key={a} x1="12" y1="2.5" x2="12" y2="5" transform={`rotate(${a} 12 12)`} />
+    <g fill={fill}>
+      {[
+        [24, 42, 17],
+        [48, 29, 24],
+        [74, 40, 19],
+      ].map(([x, y, r]) => (
+        <circle key={x} cx={dx + x * k} cy={dy + y * k} r={r * k + grow} />
+      ))}
+      <rect x={dx + 7 * k - grow} y={dy + 34 * k - grow} width={86 * k + 2 * grow} height={25 * k + 2 * grow} rx={12.5 * k + grow} />
+    </g>
+  );
+}
+
+function Sun({ cx, cy, r, from, to, w }: { cx: number; cy: number; r: number; from: number; to: number; w: number }) {
+  return (
+    <g stroke="#000" strokeWidth={w} strokeLinecap="round">
+      <circle cx={cx} cy={cy} r={r} stroke="none" fill="#000" />
+      {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => (
+        <line key={a} x1={cx + from} y1={cy} x2={cx + to} y2={cy} transform={`rotate(${a} ${cx} ${cy})`} />
+      ))}
+    </g>
+  );
+}
+
+function Moon({ cx, cy, r }: { cx: number; cy: number; r: number }) {
+  return (
+    <>
+      <circle cx={cx} cy={cy} r={r} fill="#000" />
+      <circle cx={cx + r * 0.48} cy={cy - r * 0.3} r={r * 0.84} fill={PAPER} />
+    </>
+  );
+}
+
+const BehindCloud = ({ children }: { children: ReactNode }) => (
+  <>
+    {children}
+    <Cloud dy={36} k={0.9} grow={5} fill={PAPER} />
+    <Cloud dy={36} k={0.9} />
+  </>
+);
+
+const BOLT = "55,48 33,78 48,78 41,99 68,68 52,68 63,48";
+
+function art(icon: WxIcon): ReactNode {
+  switch (icon) {
+    case "sun":
+      return <Sun cx={50} cy={50} r={23} from={33} to={45} w={8} />;
+    case "moon":
+      return <Moon cx={47} cy={50} r={37} />;
+    case "part":
+      return (
+        <BehindCloud>
+          <Sun cx={64} cy={32} r={17} from={24} to={32} w={6.5} />
+        </BehindCloud>
+      );
+    case "partn":
+      return (
+        <BehindCloud>
+          <Moon cx={68} cy={30} r={25} />
+        </BehindCloud>
+      );
+    case "cloud":
+      return <Cloud dy={17} />;
+    case "rain":
+      return (
+        <>
+          <Cloud />
+          {[
+            [24, 87],
+            [49, 91],
+            [74, 87],
+          ].map(([x, y]) => (
+            <g key={x} fill="#000">
+              <circle cx={x} cy={y} r={7.5} />
+              <polygon points={`${x - 7},${y - 2.85} ${x + 7},${y - 2.85} ${x + 2.6},${y - 18.75}`} />
+            </g>
           ))}
-        </g>
-      ) : icon === "moon" ? (
-        <path d="M15 3a9 9 0 1 0 6 15A7.5 7.5 0 0 1 15 3z" fill="#000" />
-      ) : icon === "part" ? (
-        <g>
-          <g stroke="#000" strokeWidth="1.6" strokeLinecap="round">
-            <circle cx="8.5" cy="8.5" r="3.4" fill="#000" />
-            {[0, 60, 120, 180, 240, 300].map((a) => (
-              <line key={a} x1="8.5" y1="1.8" x2="8.5" y2="3.4" transform={`rotate(${a} 8.5 8.5)`} />
-            ))}
+        </>
+      );
+    case "snow":
+      return (
+        <>
+          <Cloud />
+          {[
+            [21, 80],
+            [50, 85],
+            [79, 80],
+          ].map(([x, y]) =>
+            [30, 90, 150].map((a) => (
+              <line key={`${x}-${a}`} x1={x - 11.5} y1={y} x2={x + 11.5} y2={y} transform={`rotate(${a} ${x} ${y})`} stroke="#000" strokeWidth={4.6} strokeLinecap="round" />
+            )),
+          )}
+        </>
+      );
+    case "storm":
+      return (
+        <>
+          <Cloud />
+          <polygon points={BOLT} fill="#000" stroke={PAPER} strokeWidth={9} strokeLinejoin="round" />
+          <polygon points={BOLT} fill="#000" />
+        </>
+      );
+    case "fog":
+      return (
+        <>
+          <Cloud dy={-3} />
+          <g stroke="#000" strokeWidth={7.5} strokeLinecap="round">
+            <line x1={8} y1={70} x2={80} y2={70} />
+            <line x1={20} y1={83} x2={92} y2={83} />
+            <line x1={8} y1={95} x2={72} y2={95} />
           </g>
-          <path d="M9.5 21a3.6 3.6 0 0 1-.5-7.16A4.8 4.8 0 0 1 18.3 13a3.6 3.6 0 0 1-.1 8z" fill="#000" stroke="#fff" strokeWidth="1" />
-        </g>
-      ) : icon === "fog" ? (
-        <g stroke="#000" strokeWidth="2.2" strokeLinecap="round">
-          <line x1="3" y1="8" x2="21" y2="8" />
-          <line x1="5" y1="12.5" x2="19" y2="12.5" />
-          <line x1="3" y1="17" x2="21" y2="17" />
-        </g>
-      ) : (
-        <g>
-          <path d={icon === "cloud" ? CLOUD : "M6.5 14a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 17.6 4.1 4.5 4.5 0 0 1 17.5 14z"} fill="#000" />
-          {icon === "rain" ? (
-            <g stroke="#000" strokeWidth="1.8" strokeLinecap="round">
-              <line x1="8" y1="16.5" x2="7" y2="21" />
-              <line x1="12" y1="16.5" x2="11" y2="21" />
-              <line x1="16" y1="16.5" x2="15" y2="21" />
-            </g>
-          ) : icon === "snow" ? (
-            <g fill="#000">
-              <circle cx="7.5" cy="18" r="1.4" />
-              <circle cx="12" cy="20.5" r="1.4" />
-              <circle cx="16.5" cy="18" r="1.4" />
-            </g>
-          ) : icon === "storm" ? (
-            <path d="M12.5 14.5 9 19.5h3l-1.5 4 5-6h-3l1.5-3z" fill="#000" />
-          ) : null}
-        </g>
-      )}
+        </>
+      );
+  }
+}
+
+export function WxGlyph({ icon, box }: { icon: WxIcon; box: Box }) {
+  return (
+    <svg viewBox="0 0 100 100" x={box.x} y={box.y} width={box.size} height={box.size} aria-hidden="true">
+      {art(icon)}
     </svg>
   );
 }
 
 /** Wind: three lines with curls. */
-export function WindGlyph({ className, box }: { className?: string; box?: Box }) {
+export function WindGlyph({ box }: { box: Box }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} {...boxAttrs(box)} aria-hidden="true" fill="none" stroke="#000" strokeWidth="1.8" strokeLinecap="round">
-      <path d="M3 8h11a2.5 2.5 0 1 0-2.5-2.5" />
-      <path d="M3 12h16" />
-      <path d="M3 16h9a2.5 2.5 0 1 1-2.5 2.5" />
+    <svg viewBox="0 0 100 100" x={box.x} y={box.y} width={box.size} height={box.size} aria-hidden="true" fill="none" stroke="#000" strokeWidth={8.5}>
+      <g strokeLinecap="round">
+        <path d="M4 40H58A13 13 0 1 0 45.8 22.6" />
+        <path d="M4 57H80A14 14 0 1 0 66.8 38.2" />
+        <path d="M4 74H55A12 12 0 1 1 43.7 90.1" />
+      </g>
     </svg>
   );
 }
 
-/** Rain drop. */
-export function DropGlyph({ className, box }: { className?: string; box?: Box }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} {...boxAttrs(box)} aria-hidden="true">
-      <path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z" fill="#000" />
-    </svg>
-  );
-}
-
-/** Where a glyph sits when it is drawn inside another SVG (panel pixels). */
+/** Where a glyph sits inside the panel picture (panel pixels). */
 export type Box = { x: number; y: number; size: number };
-function boxAttrs(box?: Box) {
-  return box ? { x: box.x, y: box.y, width: box.size, height: box.size } : {};
-}

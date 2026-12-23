@@ -1,9 +1,9 @@
-/** The app's picture of the panel, firmware 3.8.0 layout: one SVG in panel pixels (792 x 272),
+/** The app's picture of the panel, firmware 3.9.2 layout: one SVG in panel pixels (792 x 272),
  *  Anton for numbers and big text, Fira Sans Bold for labels. Sizes are the panel's (cap heights in px). */
 import type { PanelLine, PanelPayload } from "@/lib/cab/model";
 import { ANTON_CAP, ANTON_W, FIRA_CAP, FIRA_W } from "@/lib/cab/panel-metrics";
-import { type Wx, type WxIcon, wxIcon } from "@/lib/cab/weather";
-import { DropGlyph, WindGlyph, WxGlyph } from "./wx-icons";
+import { type Wx, type WxWindow, wxWindows } from "@/lib/cab/weather";
+import { PAPER, WindGlyph, WxGlyph } from "./wx-icons";
 
 const W = 792;
 const H = 272;
@@ -96,16 +96,19 @@ function Head({ left, upd }: { left: string; upd: string }) {
 }
 
 function MainPage({ p }: { p: PanelPayload }) {
-  const id = p.trailer || "-";
-  // Largest cap that fits 210 px with at most 20 % narrowing, never above 140 px.
+  const solo = !p.trailer && p.heightSet;
+  const id = p.trailer || (solo ? "SOLO" : "-");
+  // Largest cap that fits 214 px with at most 20 % narrowing, never above 110 px (19.3 mm).
   const natural1 = textWidth("anton", id, 1);
-  const cap = Math.min(140, Math.floor(210 / (natural1 * 0.8)));
+  const cap = solo ? 110 : Math.min(110, Math.floor(214 / (natural1 * 0.8)));
   return (
     <>
       <T s={heightText(p)} x={281} y={19 + 234} cap={234} anchor="middle" maxW={538} />
       <rect x={559} y={0} width={2} height={H} fill="#000" />
-      <T s={`TRAILER${p.fromList ? " \u2713" : ""}`} x={675} y={25} cap={14} font="fira" anchor="middle" />
-      <T s={id} x={675} y={150 + cap / 2} cap={cap} anchor="middle" maxW={210} />
+      <T s="TRAILER" x={p.fromList ? 659 : 675} y={39.5} cap={29} anchor="middle" />
+      {p.fromList ? <polyline points="717,27 727,36 746,13" fill="none" stroke="#000" strokeWidth={4} /> : null}
+      {/* The panel draws SOLO with its 57 px letters stretched to 110 px. */}
+      <T s={id} x={675} y={157 + cap / 2} cap={cap} anchor="middle" {...(solo ? { narrow: 57 / 110 } : { maxW: 214 })} />
     </>
   );
 }
@@ -172,67 +175,58 @@ function RoadPage({ p, stale }: { p: PanelPayload; stale: boolean }) {
   );
 }
 
-type Col = { label: string; icon: WxIcon; temp: number | null; gust: number | null; prob: number | null };
+const WX_CAP = 98; // 17.2 mm
 
-/** NOW from "current", then hourly 4, 8 and 12 hours on: the same columns as the panel. */
-export function wxColumns(wx: Wx): Col[] {
-  const raw = wx.raw;
-  const h = raw?.hourly as Record<string, (number | string | null)[]> | undefined;
-  const num = (v: unknown) => (typeof v === "number" ? Math.round(v) : null);
-  const cols: Col[] = [{ label: "NOW", icon: wx.icon, temp: wx.temp, gust: wx.gust, prob: num(h?.precipitation_probability?.[0]) }];
-  for (const i of [4, 8, 12]) {
-    const time = h?.time?.[i];
-    if (typeof time !== "string") continue;
-    cols.push({
-      label: time.slice(11, 16),
-      icon: wxIcon(Number(h?.weather_code?.[i] ?? 3), true),
-      temp: num(h?.temperature_2m?.[i]),
-      gust: num(h?.wind_gusts_10m?.[i]),
-      prob: num(h?.precipitation_probability?.[i]),
-    });
-  }
-  return cols;
+/** One weather window, 241 px wide from x: black title bar, icon and temperature, wind gust below. */
+function WeatherWindow({ x, title, right, w }: { x: number; title: string; right: string; w: WxWindow }) {
+  const mid = (a: number, b: number, width: number) => a + (b - a - width) / 2;
+  const tempText = w.temp == null ? "-" : String(Math.abs(w.temp));
+  const minus = w.temp != null && w.temp < 0 ? 22 : 0;
+  const tempW = textWidth("anton", tempText, WX_CAP);
+  const R = 11;
+  const tx = mid(x + 95, x + 241, tempW + (minus ? minus + 4 : 0) + 4 + 2 * R) + (minus ? minus + 4 : 0);
+  const gustText = w.gust == null ? "-" : String(w.gust);
+  const hot = w.gust != null && w.gust >= HOT_MPH;
+  const gustW = textWidth("anton", gustText, WX_CAP);
+  const gx = mid(x + 4, x + 241, gustW + 12 + 8 + 43);
+  const unitX = gx + gustW + 20;
+  return (
+    <>
+      <rect x={x} y={4} width={241} height={28} fill="#000" />
+      <T s={title} x={x + 10} y={27} cap={18} font="fira" fill={PAPER} />
+      <T s={right} x={x + 233} y={27} cap={18} font="fira" anchor="end" fill={PAPER} />
+      <WxGlyph icon={w.icon} box={{ x: x + 7, y: 45, size: 86 }} />
+      {minus ? <rect x={tx - minus - 4} y={83} width={minus} height={12} fill="#000" /> : null}
+      <T s={tempText} x={tx} y={40 + WX_CAP} cap={WX_CAP} />
+      {w.temp == null ? null : <circle cx={tx + tempW + 4 + R} cy={40 + R} r={R - 2.5} fill="none" stroke="#000" strokeWidth={5} />}
+      <rect x={x + 16} y={148} width={210} height={2} fill="#000" />
+      {hot ? <rect x={gx} y={156} width={gustW + 12} height={WX_CAP + 8} rx={9} fill="#000" /> : null}
+      <T s={gustText} x={gx + 6} y={160 + WX_CAP} cap={WX_CAP} fill={hot ? PAPER : "#000"} />
+      <WindGlyph box={{ x: unitX, y: 193, size: 43 }} />
+      <T s="MPH" x={unitX + 21.5} y={160 + WX_CAP} cap={14} font="fira" anchor="middle" />
+    </>
+  );
 }
 
 function WeatherPage({ p, wx, place, hasLoc, stale }: { p: PanelPayload; wx: Wx | null; place: string; hasLoc: boolean; stale: boolean }) {
-  const title = place ? place.toUpperCase() : hasLoc ? "WEATHER" : "SET LOCATION IN APP";
-  const x0 = 314;
-  const colW = (784 - x0) / 4;
+  if (!wx) {
+    const title = place ? place.toUpperCase() : hasLoc ? "WEATHER" : "SET LOCATION IN APP";
+    return (
+      <>
+        <SideHeight p={p} />
+        <Head left={title} upd="" />
+        <T s="NO WEATHER" x={314} y={150} cap={57} />
+        <T s={hasLoc ? "OPEN THE APP NEAR THE PANEL" : "TAP UPDATE LOCATION IN THE APP"} x={314} y={190} cap={18} font="fira" />
+      </>
+    );
+  }
+  const { now, next } = wxWindows(wx);
   return (
     <>
       <SideHeight p={p} />
-      <Head left={title} upd={wx ? `${stale ? "STALE  " : ""}UPD ${wx.upd}` : ""} />
-      {!wx ? (
-        <>
-          <T s="NO WEATHER" x={x0} y={150} cap={57} />
-          <T s={hasLoc ? "OPEN THE APP NEAR THE PANEL" : "TAP UPDATE LOCATION IN THE APP"} x={x0} y={190} cap={18} font="fira" />
-        </>
-      ) : (
-        wxColumns(wx).map((c, i) => {
-          const cx = x0 + colW * i + colW / 2;
-          const gust = c.gust == null ? "-" : String(c.gust);
-          const hot = c.gust != null && c.gust >= HOT_MPH;
-          const gw = textWidth("anton", gust, 37);
-          const temp = c.temp == null ? "-" : String(c.temp);
-          const tw = textWidth("anton", temp, 46);
-          const prob = `${c.prob ?? "-"}%`;
-          const pw = textWidth("fira", prob, 18);
-          return (
-            <g key={i}>
-              {i > 0 ? <rect x={x0 + colW * i} y={30} width={1} height={230} fill="#000" /> : null}
-              <T s={c.label} x={cx} y={50} cap={18} font="fira" anchor="middle" />
-              <WxGlyph icon={c.icon} box={{ x: cx - 32, y: 56, size: 64 }} />
-              <T s={temp} x={cx - 6} y={174} cap={46} anchor="middle" />
-              <circle cx={cx - 6 + tw / 2 + 8} cy={134} r={5} fill="none" stroke="#000" strokeWidth={2} />
-              <WindGlyph box={{ x: cx - gw / 2 - 30, y: 192, size: 26 }} />
-              {hot ? <rect x={cx + 6 - gw / 2 - 4} y={181} width={gw + 8} height={45} fill="#000" /> : null}
-              <T s={gust} x={cx + 6} y={222} cap={37} anchor="middle" fill={hot ? "#c9b27a" : "#000"} />
-              <DropGlyph box={{ x: cx - pw / 2 - 16, y: 240, size: 18 }} />
-              <T s={prob} x={cx + 6} y={257} cap={18} font="fira" anchor="middle" />
-            </g>
-          );
-        })
-      )}
+      <WeatherWindow x={302} title="NOW" right={`${stale ? "STALE" : "UPD"} ${wx.upd}`} w={now} />
+      <rect x={543} y={32} width={2} height={236} fill="#000" />
+      {next ? <WeatherWindow x={546} title="IN 1 HOUR" right={next.time} w={next} /> : null}
     </>
   );
 }
