@@ -10,7 +10,19 @@
  *  counts, or of the whole shift, whichever the tacho shows. */
 export type Drove = { ms: number; whole: boolean };
 export type Break = { from: number; to: number | null; drove?: Drove };
-export type Shift = { id: string; start: number; end: number | null; plan: number | null; breaks: Break[]; note: string; drove?: Drove };
+export type Shift = {
+  id: string;
+  start: number;
+  end: number | null;
+  plan: number | null;
+  breaks: Break[];
+  note: string;
+  drove?: Drove;
+  /** Read from the driver card, and not changed by hand since. */
+  card?: boolean;
+  /** Periods of availability on the card: neither work nor break. */
+  poa?: [number, number][];
+};
 /** A height that went out with Send. It belongs to the shift it falls in, whatever is corrected later. */
 export type SentHeight = { at: number; trailer: string; feet: number; inches: number };
 export type Log = { shifts: Shift[]; sends: SentHeight[] };
@@ -104,10 +116,12 @@ export function breakTime(s: Shift, now: number): number {
   return goodBreaks(s, now).reduce((sum, b) => sum + b.to - b.from, 0);
 }
 
-/** Working time between two moments. Everything in the shift counts except breaks of 15 minutes or more. */
+/** Working time between two moments. Everything in the shift counts except breaks of 15 minutes or more
+ *  and the periods of availability read from the card. */
 export function worked(s: Shift, now: number, from = -Infinity, to = Infinity): number {
   const end = s.end ?? Math.max(s.start, now);
-  return overlap(s.start, end, from, to) - goodBreaks(s, now).reduce((sum, b) => sum + overlap(b.from, b.to, from, to), 0);
+  const off = [...goodBreaks(s, now).map((b) => [b.from, b.to]), ...(s.poa ?? [])];
+  return overlap(s.start, end, from, to) - off.reduce((sum, [a, b]) => sum + overlap(a, b, from, to), 0);
 }
 
 export function weekWorked(log: Log, monday: number, now: number): number {
@@ -367,6 +381,42 @@ export function problem(log: Log, s: Shift, now: number): string {
   return "";
 }
 
+/** What the card would change in the log. A shift that is still running is left alone. */
+export type CardPlan = {
+  /** Not in the log yet, or longer than what an earlier file held. */
+  fresh: Shift[];
+  /** Already in the log. */
+  same: number;
+  /** Shifts on the card that were put in by hand here. */
+  mine: Shift[];
+};
+
+const hits = (log: Log, c: Shift) => log.shifts.filter((x) => x.start < (c.end ?? Infinity) && (x.end ?? Infinity) > c.start);
+
+export function planCard(log: Log, card: Shift[], now: number): CardPlan {
+  const out: CardPlan = { fresh: [], same: 0, mine: [] };
+  for (const c of card) {
+    const had = hits(log, c);
+    if ((c.end ?? now) > now + MIN || had.some((x) => x.end === null)) continue;
+    if (had.some((x) => !x.card)) out.mine.push(c);
+    else if (had.some((x) => x.start <= c.start && (x.end as number) >= (c.end as number))) out.same++;
+    else out.fresh.push(c);
+  }
+  return out;
+}
+
+/** Puts card shifts in the place of what they overlap. The note stays. */
+export function applyCard(log: Log, card: Shift[]): Log {
+  let shifts = log.shifts;
+  for (const c of card) {
+    const had = hits({ ...log, shifts }, c);
+    if (had.some((x) => x.end === null)) continue;
+    const note = had.map((x) => x.note).filter(Boolean).join(" ");
+    shifts = [...shifts.filter((x) => !had.includes(x)), { ...c, id: had[0]?.id ?? c.id, plan: had[0]?.plan ?? null, note }];
+  }
+  return { ...log, shifts: sorted(shifts) };
+}
+
 /** A height went out. The same one again right after is not a new line. */
 export function addSend(log: Log, sent: SentHeight): Log {
   const last = log.sends[log.sends.length - 1];
@@ -392,6 +442,14 @@ function cleanDrove(v: unknown): { drove?: Drove } {
   return d && typeof d.ms === "number" && d.ms >= 0 && d.ms < DAY ? { drove: { ms: d.ms, whole: d.whole === true } } : {};
 }
 
+function cleanPoa(v: unknown): { poa?: [number, number][] } {
+  const poa = (Array.isArray(v) ? v : []).flatMap((p: unknown): [number, number][] => {
+    const [from, to] = Array.isArray(p) ? [time(p[0]), time(p[1])] : [null, null];
+    return from !== null && to !== null && to > from ? [[from, to]] : [];
+  });
+  return poa.length ? { poa } : {};
+}
+
 function cleanShift(v: unknown): Shift | null {
   const s = v as Partial<Shift> | null;
   if (!s || typeof s !== "object") return null;
@@ -412,6 +470,8 @@ function cleanShift(v: unknown): Shift | null {
     breaks: breaks.sort((a, b) => a.from - b.from),
     note: typeof s.note === "string" ? s.note.slice(0, 300) : "",
     ...cleanDrove(s.drove),
+    ...(s.card === true ? { card: true } : {}),
+    ...cleanPoa(s.poa),
   };
 }
 

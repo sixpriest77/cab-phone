@@ -7,6 +7,7 @@ import { type Feed, kindLabel, linesFor } from "@/lib/cab/panel-feed";
 import { type Echo, PAGE_KIND, PING, PanelLink } from "@/lib/cab/panel-link";
 import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
 import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
+import { takeShared } from "@/lib/cab/card-file";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
   NORDIC_RX,
@@ -327,6 +328,16 @@ export function CabApp() {
   const [menuOpen, setMenuOpen] = useState(false);
   /** Working time log. Kept on this phone; nothing of it goes to the panel or the shared list. */
   const shiftLog = useShiftLog();
+  /** Card files that came through the phone's Share list. */
+  const [sharedCard, setSharedCard] = useState<Blob[] | null>(null);
+  useEffect(() => {
+    void takeShared().then((files) => {
+      if (!files) return;
+      setSharedCard(files);
+      setTab("time");
+    });
+    navigator.serviceWorker?.register("/sw.js").catch(() => undefined);
+  }, []);
   const [now, setNow] = useState(() => new Date());
   const [events, setEvents] = useState<RoadEvent[]>([]);
   const [feed, setFeed] = useState<Feed | null>(null);
@@ -1555,7 +1566,7 @@ export function CabApp() {
             </div>
           )}
 
-          {tab === "time" && <TimeSheet data={shiftLog} />}
+          {tab === "time" && <TimeSheet data={shiftLog} shared={sharedCard} onSharedDone={() => setSharedCard(null)} />}
 
           {tab === "weather" && (
             <div className="sheet weather">

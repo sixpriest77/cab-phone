@@ -14,6 +14,7 @@ import {
   WEEK_DRIVE,
   WEEK_MAX,
   addSend,
+  applyCard,
   average,
   breakDue,
   breakTime,
@@ -31,6 +32,7 @@ import {
   newShift,
   nextClock,
   nextUp,
+  planCard,
   openBreak,
   problem,
   putShift,
@@ -46,6 +48,7 @@ import {
   weekWorked,
   worked,
 } from "@/lib/cab/shift-log";
+import { type CardRead, readCardFiles } from "@/lib/cab/card-file";
 
 type Change = (change: (log: Log) => Log) => void;
 export type ShiftLog = { log: Log; change: Change; failed: boolean; sent: (h: { trailer: string; feet: number; inches: number }) => void };
@@ -136,13 +139,33 @@ function Fact({ label, value, hot }: { label: string; value: string; hot?: boole
 
 const dayName = (t: number) => new Date(t).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 
-export function TimeSheet({ data }: { data: ShiftLog }) {
+export function TimeSheet({ data, shared, onSharedDone }: { data: ShiftLog; shared: Blob[] | null; onSharedDone: () => void }) {
   const now = useNow();
-  const [view, setView] = useState<"now" | "calendar" | "rules">("now");
+  const [view, setView] = useState<"now" | "calendar" | "rules">(shared ? "calendar" : "now");
   const [day, setDay] = useState<number | null>(null);
+  const [card, setCard] = useState<CardRead | "reading" | null>(null);
+  /** The shifts as they were before the card file, until the page is left. */
+  const [undo, setUndo] = useState<Shift[] | null>(null);
+  const [cardMsg, setCardMsg] = useState("");
   const { log, change, failed } = data;
+  const openCard = async (files: Blob[]) => {
+    setView("calendar");
+    setDay(null);
+    setCardMsg("");
+    setUndo(null);
+    setCard("reading");
+    setCard(await readCardFiles(files));
+  };
+  useEffect(() => {
+    if (!shared) return;
+    onSharedDone();
+    void openCard(shared);
+  }, [shared]);
   const show = (next: typeof view) => {
     setDay(null);
+    setCard(null);
+    setUndo(null);
+    setCardMsg("");
     setView(next);
   };
   return (
@@ -164,7 +187,41 @@ export function TimeSheet({ data }: { data: ShiftLog }) {
       ) : view === "now" ? (
         <NowView log={log} change={change} now={now} onTimes={(s) => setDay(dayStart(s.start))} />
       ) : view === "calendar" ? (
-        <CalendarView log={log} change={change} now={now} onDay={setDay} />
+        card ? (
+          <CardView
+            log={log}
+            read={card}
+            now={now}
+            onCancel={() => setCard(null)}
+            onAdd={(shifts) => {
+              void navigator.storage?.persist?.().catch(() => undefined);
+              setUndo(log.shifts);
+              change((l) => applyCard(l, shifts));
+              setCardMsg(`${shifts.length} shift${shifts.length === 1 ? "" : "s"} put in from the card.`);
+              setCard(null);
+            }}
+          />
+        ) : (
+          <>
+            <CalendarView log={log} change={change} now={now} onDay={setDay} onCard={(files) => void openCard(files)} />
+            {cardMsg ? <p className="fine">{cardMsg}</p> : null}
+            {undo ? (
+              <div className="time-buttons small">
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    change((l) => ({ ...l, shifts: undo }));
+                    setUndo(null);
+                    setCardMsg("Taken out again.");
+                  }}
+                >
+                  Undo
+                </button>
+              </div>
+            ) : null}
+          </>
+        )
       ) : (
         <Rules />
       )}
@@ -331,7 +388,7 @@ function NowView({ log, change, now, onTimes }: { log: Log; change: Change; now:
               <button type="button" className="ghost" onClick={() => onTimes(last)}>
                 Change times
               </button>
-              <Sure label="Undo end" ask="Tap again: undo" className="ghost" onYes={() => change((l) => putShift(l, { ...last, end: null }))} />
+              <Sure label="Undo end" ask="Tap again: undo" className="ghost" onYes={() => change((l) => putShift(l, { ...last, end: null, card: undefined }))} />
             </div>
           ) : null}
         </div>
@@ -431,13 +488,14 @@ function Bar({ s, now }: { s: Shift; now: number }) {
 
 /* ---------- Calendar ---------- */
 
-function CalendarView({ log, change, now, onDay }: { log: Log; change: Change; now: number; onDay: (day: number) => void }) {
+function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: Change; now: number; onDay: (day: number) => void; onCard: (files: File[]) => void }) {
   const [month, setMonth] = useState(() => {
     const d = new Date(now);
     return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
   });
   const [msg, setMsg] = useState("");
   const file = useRef<HTMLInputElement>(null);
+  const card = useRef<HTMLInputElement>(null);
   const m = new Date(month);
   const go = (by: number) => setMonth(new Date(m.getFullYear(), m.getMonth() + by, 1).getTime());
   const nextMonth = new Date(m.getFullYear(), m.getMonth() + 1, 1).getTime();
@@ -530,6 +588,9 @@ function CalendarView({ log, change, now, onDay }: { log: Log; change: Change; n
         </>
       ) : null}
       <div className="time-buttons small">
+        <button type="button" className="ghost" onClick={() => card.current?.click()}>
+          Open card file
+        </button>
         <div>
           <button type="button" className="ghost" disabled={!log.shifts.length} onClick={save}>
             Save to file
@@ -549,7 +610,77 @@ function CalendarView({ log, change, now, onDay }: { log: Log; change: Change; n
           e.target.value = "";
         }}
       />
+      {/* No file type here: Android greys out files it does not know. */}
+      <input
+        ref={card}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          if (files.length) onCard(files);
+        }}
+      />
       {msg ? <p className="fine">{msg}</p> : null}
+    </>
+  );
+}
+
+/* ---------- Card file ---------- */
+
+const shortDay = (t: number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" });
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** What is in the card file, before anything is saved. */
+function CardView({ log, read, now, onCancel, onAdd }: { log: Log; read: CardRead | "reading"; now: number; onCancel: () => void; onAdd: (shifts: Shift[]) => void }) {
+  const [useCard, setUseCard] = useState(false);
+  if (read === "reading")
+    return (
+      <div className="next-up">
+        <span>Reading the card file</span>
+      </div>
+    );
+  const { shifts, bad, cut, gaps } = read;
+  const plan = planCard(log, shifts, now);
+  const add = useCard ? [...plan.fresh, ...plan.mine] : plan.fresh;
+  return (
+    <>
+      <div className="next-up">
+        <span>{shifts.length ? `${shortDay(shifts[0].start)} \u2013 ${shortDay(shifts[shifts.length - 1].start)}` : "No shifts found"}</span>
+        {shifts.length ? <b>{many(shifts.length, "shift")}</b> : null}
+      </div>
+      {shifts.length ? (
+        <div className="facts">
+          <Fact label="New" value={String(plan.fresh.length)} />
+          <Fact label="Already here" value={String(plan.same)} />
+          <Fact label="Typed in by you" value={String(plan.mine.length)} />
+        </div>
+      ) : null}
+      {plan.mine.length ? (
+        <div className="drive-card">
+          <p>{many(plan.mine.length, "shift")} typed in by you {plan.mine.length === 1 ? "is" : "are"} on the card too.</p>
+          <div className="drive-kind">
+            <button type="button" className={useCard ? "chip" : "chip on"} onClick={() => setUseCard(false)}>
+              Keep mine
+            </button>
+            <button type="button" className={useCard ? "chip on" : "chip"} onClick={() => setUseCard(true)}>
+              Use card
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {bad ? <p className="fine">{many(bad, "file")} left out: not a driver card file.</p> : null}
+      {cut ? <p className="fine">{many(cut, "shift")} left out: only partly in the file.</p> : null}
+      {gaps ? <p className="fine">Card out inside a shift {gaps === 1 ? "once" : `${gaps} times`}: counted as work. You can correct it in the day.</p> : null}
+      <div className="time-buttons">
+        <button type="button" className="solid" disabled={!add.length} onClick={() => onAdd(add)}>
+          {add.length ? `Add ${many(add.length, "shift")}` : "Nothing to add"}
+        </button>
+        <button type="button" className="ghost" onClick={onCancel}>
+          {add.length ? "Cancel" : "Back"}
+        </button>
+      </div>
     </>
   );
 }
@@ -605,7 +736,9 @@ function ShiftLines({ log, change, now, s }: { log: Log; change: Change; now: nu
   const [edit, setEdit] = useState<string | number | null>(null);
   const [note, setNote] = useState(s.note);
   const rest = restAfter(log, s);
-  const save = (next: Shift): string => {
+  const save = (changed: Shift): string => {
+    // Corrected by hand: from now on a card file asks before it changes this shift.
+    const next: Shift = { ...changed, card: undefined, poa: s.poa?.filter(([a, b]) => !changed.breaks.some((x) => x.from < b && (x.to ?? Infinity) > a)) };
     const wrong = problem(log, next, now);
     if (wrong) return wrong;
     change((l) => putShift(l, next));
@@ -727,6 +860,8 @@ function ShiftLines({ log, change, now, s }: { log: Log; change: Change; now: nu
         ) : null}
         {edit === "new" ? <Times fields={["Break from", "To"]} values={["", ""]} drove={droveText(undefined)} onCancel={cancel} onSave={(v, d) => setBreak(null, v, d)} /> : null}
       </div>
+      {s.poa?.length ? <p className="fine">Availability {span(s.poa.reduce((sum, [a, b]) => sum + b - a, 0))}, not counted as work.</p> : null}
+      {s.card ? <p className="fine">From the driver card.</p> : null}
       <textarea
         className="note"
         rows={2}
