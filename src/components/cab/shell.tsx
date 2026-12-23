@@ -16,8 +16,8 @@ import {
   mergeRoadEvents,
   resolveShift,
   heightBody,
-  tappedBody,
-  wireBody,
+  pageBody,
+  settingsBody,
   fwAtLeast,
   FW_APP_FEED,
   FW_QUEUES,
@@ -67,6 +67,10 @@ function picked2(p: Pick): Spec | null {
 const SETTLE_MS = 10_000;
 /** Two quick taps on the page keys become one message. */
 const PAGE_TAP_MS = 150;
+/** After a tap was sent the panel may still report the page before it for this long: it draws first. */
+const PAGE_SETTLE_MS = 6000;
+/** A tap made without a link still goes out if the panel is back within this time. */
+const PAGE_TAP_KEEP_MS = 60_000;
 /** Longest wait for the panel's answers to be switched on before the first question goes out. */
 const ANSWERS_MS = 1000;
 /** An unchanged forecast goes out again after this, so the panel does not call it STALE (20 minutes there). */
@@ -157,6 +161,8 @@ type BleChar = {
   addEventListener?: (type: string, cb: (ev: Event) => void) => void;
   value?: DataView;
 };
+
+type PageTap = { page: 0 | 1 | 2; at: number; sent: boolean };
 
 type BleService = {
   getCharacteristic: (uuid: string) => Promise<BleChar>;
@@ -353,10 +359,11 @@ export function CabApp() {
   const [quickId, setQuickId] = useState("");
   /** The panel has answered once on this link, so its firmware and height are known. */
   const [panelReady, setPanelReady] = useState(false);
-  /** Counts page button taps, so that tapping the same page again also sends it. */
-  const [pageTap, setPageTap] = useState(0);
-  /** The last of those taps the panel got. A page sent only because of a reconnect is not a tap. */
-  const tapSent = useRef(0);
+  /** The page on the panel: what it reports, or what was just tapped. null = not known, then no page button is lit. */
+  const [panelPage, setPanelPage] = useState<0 | 1 | 2 | null>(null);
+  /** The last page tap. A new object for every tap, so the same page can be asked for again. */
+  const [pageTap, setPageTap] = useState<PageTap | null>(null);
+  const lastTap = useRef<PageTap | null>(null);
   /** Without the panel's answers nothing says the roads arrived, so opening the Roads page sends them again. */
   /** The roads went out on this link. While they still wait, sending them again would only put them last. */
   /** Kept, so the browser does not drop it together with its listener. */
@@ -623,7 +630,7 @@ export function CabApp() {
   /** What this connection last got, by kind. A new connection starts empty, so the panel then gets everything once. */
   const delivered = useRef(new Map<string, { sig: string; at: number }>());
   /** Send, unless this connection already got the same content (sig) less than maxAge ago: every message can redraw the panel. */
-  async function writeOnce(kind: "loc" | "feed" | "wx", body: string, sig = body, maxAge = Infinity): Promise<boolean> {
+  async function writeOnce(kind: "loc" | "feed" | "wx" | "settings", body: string, sig = body, maxAge = Infinity): Promise<boolean> {
     const had = delivered.current.get(kind);
     if (had && had.sig === sig && Date.now() - had.at < maxAge) return true;
     const mark = { sig, at: Date.now() };
@@ -642,6 +649,17 @@ export function CabApp() {
     linkRef.current = null;
     rxRef.current = null;
     setPanelReady(false);
+    if (!lastTap.current || lastTap.current.sent) setPanelPage(null);
+  }
+
+  /** The panel said which page it shows; it also changes page by itself and by its own buttons. */
+  function followPage(page: number) {
+    if (page !== 0 && page !== 1 && page !== 2) return;
+    const tap = lastTap.current;
+    if (tap && tap.page !== page && (!tap.sent || Date.now() - tap.at < PAGE_SETTLE_MS)) return;
+    lastTap.current = null;
+    setPanelPage(page);
+    setSaved((s) => (s.page === page ? s : { ...s, page }));
   }
 
   function applyFromPanel(part: string) {
@@ -661,6 +679,7 @@ export function CabApp() {
       }
       if (typeof msg.loc === "string") setPanelLoc(msg.loc);
       else if (msg.loc && typeof msg.loc === "object") setPanelLoc(String((msg.loc as { name?: unknown }).name ?? ""));
+      if (typeof msg.page === "number") followPage(msg.page);
       if (typeof msg.feet !== "number" || typeof msg.inches !== "number") return;
       const said: Echo = { feet: msg.feet, inches: msg.inches, trailer: String(msg.trailer ?? "") };
       linkRef.current?.echo(said);
@@ -668,7 +687,6 @@ export function CabApp() {
       if (js && !matches(said, js.next) && Date.now() < js.until) return;
       justSent.current = null;
       // The panel says what it shows. That is "sent"; the height being edited is left alone.
-      // The panel's page is not copied: the panel switches pages by itself now, and the app tabs should not jump.
       const h = clampHeight(msg.feet, msg.inches);
       setSaved((s) => {
         const shown: Sent = {
@@ -1019,7 +1037,7 @@ export function CabApp() {
     return () => window.clearInterval(timer);
   }, [ready, linkStatus, saved.pair]);
 
-  const body = wireBody(payload);
+  const settings = settingsBody(saved);
 
   // After each (re)connect: send the weather place once, unless the panel already reports the same name.
   useEffect(() => {
@@ -1163,20 +1181,34 @@ export function CabApp() {
     }
   }
 
+  // Only a tap sends a page: opening the app or a new link leaves the panel on the page it shows.
   useEffect(() => {
-    if (linkStatus !== "on") return;
+    if (linkStatus !== "on" || !pageTap || pageTap.sent) return;
+    if (Date.now() - pageTap.at > PAGE_TAP_KEEP_MS) {
+      if (lastTap.current === pageTap) lastTap.current = null;
+      setPanelPage(null);
+      return;
+    }
     const timer = window.setTimeout(() => {
-      const sending = writePanel(PAGE_KIND, pageTap > tapSent.current ? tappedBody(body) : body).then((ok) => {
-        if (ok) tapSent.current = Math.max(tapSent.current, pageTap);
-      });
-      void sending.catch(() => {
-        dropLink();
-        setLinkStatus("off");
-        setLinkMsg("Link dropped. Tap any button to reconnect.");
-      });
+      writePanel(PAGE_KIND, pageBody(pageTap.page))
+        .then((ok) => {
+          if (!ok) return;
+          pageTap.sent = true;
+          pageTap.at = Date.now();
+        })
+        .catch(() => {
+          dropLink();
+          setLinkStatus("off");
+          setLinkMsg("Link dropped. Tap any button to reconnect.");
+        });
     }, PAGE_TAP_MS);
     return () => window.clearTimeout(timer);
-  }, [body, linkStatus, pageTap]);
+  }, [linkStatus, pageTap]);
+
+  useEffect(() => {
+    if (linkStatus !== "on" || !panelReady) return;
+    void writeOnce("settings", settings).catch(() => undefined);
+  }, [linkStatus, panelReady, settings]);
 
   useEffect(() => {
     if (linkStatus !== "on") return;
@@ -1191,14 +1223,16 @@ export function CabApp() {
   }, [linkStatus]);
 
   function openTab(next: "height" | "roads" | "weather" | "settings") {
-    // The panel can have left the page by itself or by its own buttons, so the same page is asked for again.
-    if (next !== "settings") setPageTap((n) => n + 1);
     void reconnectFromTap(true);
     setTab(next);
-    if (next === "height") setSaved((s) => ({ ...s, page: 0 }));
-    if (next === "roads") setSaved((s) => ({ ...s, page: 1 }));
+    if (next === "settings") return;
+    const page = next === "height" ? 0 : next === "roads" ? 1 : 2;
+    const tap: PageTap = { page, at: Date.now(), sent: false };
+    lastTap.current = tap;
+    setPageTap(tap);
+    setPanelPage(page);
+    setSaved((s) => ({ ...s, page }));
     if (next === "weather") {
-      setSaved((s) => ({ ...s, page: 2 }));
       // Opening the weather page also refreshes where the weather is for.
       if (!locBusy) void updateLocation();
     }
@@ -1334,6 +1368,8 @@ export function CabApp() {
             sub: `${picked.hits.length} event${picked.hits.length === 1 ? "" : "s"} on this route.${hiddenEvents.length ? ` ${hiddenEvents.length} hidden by you.` : ""} An empty list is not an all-clear.`,
           };
 
+  const lit = linkStatus === "on" ? panelPage : null;
+
   return (
     <main
       className="cab"
@@ -1414,7 +1450,7 @@ export function CabApp() {
               Panel: {heightText(sent)}. List: {sent.trailer} is {heightText(listed)}. Check it, then send again.
             </p>
           ) : null}
-          {tab === "weather" && !menuOpen && locFailed ? (
+          {lit === 2 && !menuOpen && locFailed ? (
             <p className="link-msg warn" role="alert">
               {locMsg}
             </p>
@@ -1422,13 +1458,13 @@ export function CabApp() {
           <div className="pages" role="tablist">
             {(
               [
-                ["height", "Height"],
-                ["roads", "Roads"],
-                ["weather", "Weather"],
+                ["height", "Height", 0],
+                ["roads", "Roads", 1],
+                ["weather", "Weather", 2],
               ] as const
-            ).map(([key, label]) => (
+            ).map(([key, label, page]) => (
               <div key={key} className="page-col">
-                <button type="button" role="tab" aria-selected={tab === key} className={tab === key ? `menu-tab ${key} on` : `menu-tab ${key}`} onClick={() => openTab(key)}>
+                <button type="button" role="tab" aria-selected={lit === page} className={lit === page ? `menu-tab ${key} on` : `menu-tab ${key}`} onClick={() => openTab(key)}>
                   {label}
                 </button>
                 <button

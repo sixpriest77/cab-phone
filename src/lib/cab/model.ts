@@ -283,14 +283,14 @@ export type PanelPayload = {
   updated: string;
 };
 
-/** Page and rotation settings for the panel. Never a height: that goes only with Send (heightBody). */
-export function wireBody(p: PanelPayload): string {
-  return JSON.stringify({ page: p.page, rotOn: p.rotOn ? 1 : 0, rotMain: p.rotMain, rotRoad: p.rotRoad, rotWeather: p.rotWeather });
+/** Rotation settings for the panel. No page and no height in it, so it changes nothing on the screen. */
+export function settingsBody(p: { rotOn: boolean; rotMain: number; rotRoad: number; rotWeather: number }): string {
+  return JSON.stringify({ rotOn: p.rotOn ? 1 : 0, rotMain: p.rotMain, rotRoad: p.rotRoad, rotWeather: p.rotWeather });
 }
 
-/** The same page message after a real tap: the panel (fw 3.9.6+) then shows the page even if it is the one asked for last. */
-export function tappedBody(body: string): string {
-  return JSON.stringify({ ...JSON.parse(body), tap: 1 });
+/** The driver tapped a page. With "tap" the panel (fw 3.9.6+) shows it even if it is the page asked for last. */
+export function pageBody(page: 0 | 1 | 2): string {
+  return JSON.stringify({ page, tap: 1 });
 }
 
 /** The Send message: height and trailer together, nothing else. */
