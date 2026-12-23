@@ -16,6 +16,7 @@ import {
   mergeRoadEvents,
   resolveShift,
   heightBody,
+  tappedBody,
   wireBody,
   fwAtLeast,
   FW_APP_FEED,
@@ -66,6 +67,8 @@ function picked2(p: Pick): Spec | null {
 const SETTLE_MS = 10_000;
 /** Two quick taps on the page keys become one message. */
 const PAGE_TAP_MS = 150;
+/** Longest wait for the panel's answers to be switched on before the first question goes out. */
+const ANSWERS_MS = 1000;
 /** An unchanged forecast goes out again after this, so the panel does not call it STALE (20 minutes there). */
 const WX_RESEND_MS = 9 * 60_000;
 function matches(e: Echo, s: Sent) {
@@ -155,15 +158,17 @@ type BleChar = {
   value?: DataView;
 };
 
+type BleService = {
+  getCharacteristic: (uuid: string) => Promise<BleChar>;
+};
+
 type BleDevice = {
   id: string;
   name?: string;
   gatt?: {
     connected?: boolean;
     connect: () => Promise<{
-      getPrimaryService: (uuid: string) => Promise<{
-        getCharacteristic: (uuid: string) => Promise<BleChar>;
-      }>;
+      getPrimaryService: (uuid: string) => Promise<BleService>;
     }>;
   };
   addEventListener?: (type: string, cb: () => void, opts?: { once?: boolean }) => void;
@@ -348,6 +353,10 @@ export function CabApp() {
   const [quickId, setQuickId] = useState("");
   /** The panel has answered once on this link, so its firmware and height are known. */
   const [panelReady, setPanelReady] = useState(false);
+  /** Counts page button taps, so that tapping the same page again also sends it. */
+  const [pageTap, setPageTap] = useState(0);
+  /** The last of those taps the panel got. A page sent only because of a reconnect is not a tap. */
+  const tapSent = useRef(0);
   /** Without the panel's answers nothing says the roads arrived, so opening the Roads page sends them again. */
   /** The roads went out on this link. While they still wait, sending them again would only put them last. */
   /** Kept, so the browser does not drop it together with its listener. */
@@ -680,30 +689,17 @@ export function CabApp() {
     }
   }
 
-  async function attach(device: BleDevice) {
-    setLinkStatus("connecting");
-    setLinkMsg("");
-    const server = await device.gatt?.connect();
-    if (!server) throw new Error("no gatt");
-    const service = await server.getPrimaryService(NORDIC_UART);
-    const rx = await service.getCharacteristic(NORDIC_RX);
-    dropLink();
-    rxRef.current = rx;
-    const link = new PanelLink(async (chunk) => {
-      if (!device.gatt?.connected) throw new Error("link dropped");
-      if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(chunk);
-      else if (rx.writeValue) await rx.writeValue(chunk);
-      else throw new Error("no write");
-    });
-    linkRef.current = link;
+  /** Listen to the panel's reports. The panel takes pages and heights without this too. */
+  async function switchOnAnswers(service: BleService, link: PanelLink) {
     try {
       const tx = await service.getCharacteristic(NORDIC_TX);
+      if (linkRef.current !== link) return;
       txRef.current = tx;
       answer.current = "";
       answerLen.current = 0;
       tx.addEventListener?.("characteristicvaluechanged", (ev) => {
         const view = (ev.target as BleChar | null)?.value;
-        if (!view) return;
+        if (!view || linkRef.current !== link) return;
         const text = new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
         if (text.length !== answerLen.current) {
           answerLen.current = text.length;
@@ -716,6 +712,38 @@ export function CabApp() {
       // The panel still takes pages and heights without its answers.
       diag(`Panel answers cannot be switched on: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  async function attach(device: BleDevice) {
+    setLinkStatus("connecting");
+    setLinkMsg("");
+    const server = await device.gatt?.connect();
+    if (!server) throw new Error("no gatt");
+    const service = await server.getPrimaryService(NORDIC_UART);
+    const rx = await service.getCharacteristic(NORDIC_RX);
+    dropLink();
+    rxRef.current = rx;
+    const link = new PanelLink(async (chunk) => {
+      for (;;) {
+        if (!device.gatt?.connected) throw new Error("link dropped");
+        try {
+          if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(chunk);
+          else if (rx.writeValue) await rx.writeValue(chunk);
+          else throw new Error("no write");
+          return;
+        } catch (err) {
+          // Android does one Bluetooth step at a time: while the answers are being switched on a write can be refused.
+          if (answersSet) throw err;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+    });
+    linkRef.current = link;
+    let answersSet = false;
+    // Once per connection and beside the link: pages and heights do not wait for this.
+    const answers = switchOnAnswers(service, link).finally(() => {
+      answersSet = true;
+    });
     const pair = { id: device.id, name: device.name || "Cab panel" };
     diag(`Connected to ${pair.name}.`);
     wantLink.current = true;
@@ -735,13 +763,15 @@ export function CabApp() {
     }
     // Ask first: the answer brings the firmware version and the height the panel shows. The app never
     // sends a height by itself, so another driver's phone cannot change it just by connecting.
-    void link
-      .send("ping", PING)
+    void Promise.race([answers, new Promise((r) => setTimeout(r, ANSWERS_MS))])
+      .then(() => link.send("ping", PING))
       .catch(() => false)
       .then(() => {
         if (linkRef.current !== link) return;
-        if (!answerLen.current) diag("No answer from the panel yet.");
         setPanelReady(true);
+        window.setTimeout(() => {
+          if (linkRef.current === link && !answerLen.current) diag("No answer from the panel yet.");
+        }, 3000);
       });
   }
 
@@ -1134,16 +1164,19 @@ export function CabApp() {
   }
 
   useEffect(() => {
-    if (linkStatus !== "on" || !panelReady) return;
+    if (linkStatus !== "on") return;
     const timer = window.setTimeout(() => {
-      void writePanel(PAGE_KIND, body).catch(() => {
+      const sending = writePanel(PAGE_KIND, pageTap > tapSent.current ? tappedBody(body) : body).then((ok) => {
+        if (ok) tapSent.current = Math.max(tapSent.current, pageTap);
+      });
+      void sending.catch(() => {
         dropLink();
         setLinkStatus("off");
         setLinkMsg("Link dropped. Tap any button to reconnect.");
       });
     }, PAGE_TAP_MS);
     return () => window.clearTimeout(timer);
-  }, [body, linkStatus, panelReady]);
+  }, [body, linkStatus, pageTap]);
 
   useEffect(() => {
     if (linkStatus !== "on") return;
@@ -1158,6 +1191,8 @@ export function CabApp() {
   }, [linkStatus]);
 
   function openTab(next: "height" | "roads" | "weather" | "settings") {
+    // The panel can have left the page by itself or by its own buttons, so the same page is asked for again.
+    if (next !== "settings") setPageTap((n) => n + 1);
     void reconnectFromTap(true);
     setTab(next);
     if (next === "height") setSaved((s) => ({ ...s, page: 0 }));

@@ -288,6 +288,11 @@ export function wireBody(p: PanelPayload): string {
   return JSON.stringify({ page: p.page, rotOn: p.rotOn ? 1 : 0, rotMain: p.rotMain, rotRoad: p.rotRoad, rotWeather: p.rotWeather });
 }
 
+/** The same page message after a real tap: the panel (fw 3.9.6+) then shows the page even if it is the one asked for last. */
+export function tappedBody(body: string): string {
+  return JSON.stringify({ ...JSON.parse(body), tap: 1 });
+}
+
 /** The Send message: height and trailer together, nothing else. */
 export function heightBody(h: { feet: number; inches: number; trailer: string; fromList: boolean }): string {
   return JSON.stringify({ feet: h.feet, inches: h.inches, trailer: h.trailer, fromList: h.fromList ? 1 : 0 });
