@@ -4,7 +4,7 @@ import { fetchNationalRoads } from "@/lib/cab/national";
 import { type Wx, fetchWx, wxWindows } from "@/lib/cab/weather";
 import { type Loc, cleanLoc, currentPosition, locMessage, metresBetween, placeName, SAME_PLACE_M } from "@/lib/cab/location";
 import { type Feed, kindLabel, linesFor } from "@/lib/cab/panel-feed";
-import { type Echo, PING, PanelLink } from "@/lib/cab/panel-link";
+import { type Echo, PAGE_KIND, PING, PanelLink } from "@/lib/cab/panel-link";
 import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
@@ -64,6 +64,8 @@ function picked2(p: Pick): Spec | null {
 
 /** Right after Send the panel may still report the height before it, until it has redrawn. */
 const SETTLE_MS = 10_000;
+/** Two quick taps on the page keys become one message. */
+const PAGE_TAP_MS = 150;
 /** An unchanged forecast goes out again after this, so the panel does not call it STALE (20 minutes there). */
 const WX_RESEND_MS = 9 * 60_000;
 function matches(e: Echo, s: Sent) {
@@ -347,9 +349,7 @@ export function CabApp() {
   /** The panel has answered once on this link, so its firmware and height are known. */
   const [panelReady, setPanelReady] = useState(false);
   /** Without the panel's answers nothing says the roads arrived, so opening the Roads page sends them again. */
-  const [roadOpens, setRoadOpens] = useState(0);
   /** The roads went out on this link. While they still wait, sending them again would only put them last. */
-  const roadsOut = useRef(false);
   /** Kept, so the browser does not drop it together with its listener. */
   const txRef = useRef<BleChar | null>(null);
   const answer = useRef("");
@@ -712,8 +712,9 @@ export function CabApp() {
         applyFromPanel(text);
       });
       await tx.startNotifications?.();
-    } catch {
-      /* the panel can still take pages if it has no notify characteristic */
+    } catch (err) {
+      // The panel still takes pages and heights without its answers.
+      diag(`Panel answers cannot be switched on: ${err instanceof Error ? err.message : String(err)}`);
     }
     const pair = { id: device.id, name: device.name || "Cab panel" };
     diag(`Connected to ${pair.name}.`);
@@ -738,7 +739,9 @@ export function CabApp() {
       .send("ping", PING)
       .catch(() => false)
       .then(() => {
-        if (linkRef.current === link) setPanelReady(true);
+        if (linkRef.current !== link) return;
+        if (!answerLen.current) diag("No answer from the panel yet.");
+        setPanelReady(true);
       });
   }
 
@@ -1042,20 +1045,10 @@ export function CabApp() {
   // The same forecast fetched again is not news, except when "in 1 hour" moves on to the next full hour.
   const wxSig = wx?.raw ? JSON.stringify([wx.raw, wx.place, wxWindows(wx).next?.time]) : "";
   useEffect(() => {
-    if (!appFeed) roadsOut.current = false;
     if (!appFeed || !feedBody) return;
-    const timer = window.setTimeout(
-      () =>
-        // A panel of unknown version may have lost the roads: opening the road page sends them again.
-        void writeOnce("feed", feedBody, `${roadOpens} ${feedBody}`)
-          .then((ok) => {
-            if (ok) roadsOut.current = true;
-          })
-          .catch(() => undefined),
-      1500,
-    );
+    const timer = window.setTimeout(() => void writeOnce("feed", feedBody).catch(() => undefined), 1500);
     return () => window.clearTimeout(timer);
-  }, [appFeed, feedBody, roadOpens]);
+  }, [appFeed, feedBody]);
   useEffect(() => {
     if (!appFeed || !wxBody) return;
     const timer = window.setTimeout(() => void writeOnce("wx", wxBody, wxSig, WX_RESEND_MS).catch(() => undefined), 2000);
@@ -1143,12 +1136,12 @@ export function CabApp() {
   useEffect(() => {
     if (linkStatus !== "on" || !panelReady) return;
     const timer = window.setTimeout(() => {
-      void writePanel("state", body).catch(() => {
+      void writePanel(PAGE_KIND, body).catch(() => {
         dropLink();
         setLinkStatus("off");
         setLinkMsg("Link dropped. Tap any button to reconnect.");
       });
-    }, 350);
+    }, PAGE_TAP_MS);
     return () => window.clearTimeout(timer);
   }, [body, linkStatus, panelReady]);
 
@@ -1168,10 +1161,7 @@ export function CabApp() {
     void reconnectFromTap(true);
     setTab(next);
     if (next === "height") setSaved((s) => ({ ...s, page: 0 }));
-    if (next === "roads") {
-      setSaved((s) => ({ ...s, page: 1 }));
-      if (!fw && roadsOut.current) setRoadOpens((n) => n + 1);
-    }
+    if (next === "roads") setSaved((s) => ({ ...s, page: 1 }));
     if (next === "weather") {
       setSaved((s) => ({ ...s, page: 2 }));
       // Opening the weather page also refreshes where the weather is for.
