@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, PanelDeck, clampHeight } from "@/components/cab/sign";
 import { fetchNationalRoads } from "@/lib/cab/national";
-import { type Wx, fetchWx } from "@/lib/cab/weather";
-import { type Loc, cleanLoc, currentPosition, locMessage, placeName } from "@/lib/cab/location";
+import { type Wx, fetchWx, wxWindows } from "@/lib/cab/weather";
+import { type Loc, cleanLoc, currentPosition, locMessage, metresBetween, placeName, SAME_PLACE_M } from "@/lib/cab/location";
 import { type Feed, kindLabel, linesFor } from "@/lib/cab/panel-feed";
 import { type Echo, PING, PanelLink } from "@/lib/cab/panel-link";
 import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
@@ -64,6 +64,8 @@ function picked2(p: Pick): Spec | null {
 
 /** Right after Send the panel may still report the height before it, until it has redrawn. */
 const SETTLE_MS = 10_000;
+/** An unchanged forecast goes out again after this, so the panel does not call it STALE (20 minutes there). */
+const WX_RESEND_MS = 9 * 60_000;
 function matches(e: Echo, s: Sent) {
   return e.feet === s.feet && e.inches === s.inches && e.trailer === s.trailer;
 }
@@ -609,7 +611,24 @@ export function CabApp() {
     if (!linkRef.current || !rxRef.current || !deviceRef.current?.gatt?.connected) return Promise.resolve(false);
     return linkRef.current.send(kind, body, accept);
   }
+  /** What this connection last got, by kind. A new connection starts empty, so the panel then gets everything once. */
+  const delivered = useRef(new Map<string, { sig: string; at: number }>());
+  /** Send, unless this connection already got the same content (sig) less than maxAge ago: every message can redraw the panel. */
+  async function writeOnce(kind: "loc" | "feed" | "wx", body: string, sig = body, maxAge = Infinity): Promise<boolean> {
+    const had = delivered.current.get(kind);
+    if (had && had.sig === sig && Date.now() - had.at < maxAge) return true;
+    const mark = { sig, at: Date.now() };
+    delivered.current.set(kind, mark);
+    let ok = false;
+    try {
+      ok = await writePanel(kind, body);
+      return ok;
+    } finally {
+      if (!ok && delivered.current.get(kind) === mark) delivered.current.delete(kind);
+    }
+  }
   function dropLink() {
+    delivered.current.clear();
     linkRef.current?.close();
     linkRef.current = null;
     rxRef.current = null;
@@ -970,28 +989,23 @@ export function CabApp() {
   const body = wireBody(payload);
 
   // After each (re)connect: send the weather place once, unless the panel already reports the same name.
-  const locSentForLink = useRef(false);
   useEffect(() => {
     if (linkStatus !== "on") {
-      locSentForLink.current = false;
       setPanelLoc(null);
       return;
     }
     const loc = saved.loc;
-    if (!loc || !panelReady || locSentForLink.current) return;
+    if (!loc || !panelReady) return;
     const timer = window.setTimeout(() => {
       if (panelLocRef.current === loc.name) return;
-      locSentForLink.current = true;
-      void writePanel("loc", locMessage(loc)).catch(() => {
-        locSentForLink.current = false;
-      });
+      void writeOnce("loc", locMessage(loc)).catch(() => undefined);
     }, 2500);
     return () => window.clearTimeout(timer);
   }, [linkStatus, panelReady, saved.loc]);
   const panelLocRef = useRef<string | null>(null);
   panelLocRef.current = panelLoc;
 
-  // Weather for the preview: when the place changes, when the weather page opens, then every 10 minutes.
+  // Weather: when the place changes, when the weather page opens (updateLocation), then every 10 minutes.
   const locKey = saved.loc ? `${saved.loc.lat},${saved.loc.lon}` : "";
   const wxLoad = useRef(async () => {});
   wxLoad.current = async () => {
@@ -1011,9 +1025,6 @@ export function CabApp() {
     const id = window.setInterval(() => void wxLoad.current(), 10 * 60_000);
     return () => window.clearInterval(id);
   }, [ready, locKey]);
-  useEffect(() => {
-    if (tab === "weather" && (!wx || Date.now() - wx.at > 60_000)) void wxLoad.current();
-  }, [tab]);
 
   // Firmware 3.7+: the panel no longer downloads on Wi-Fi; the app sends what it has.
   // {"feed"} has the same shape as the /api/panel answer, {"wx"} the same as the Open-Meteo answer,
@@ -1028,12 +1039,15 @@ export function CabApp() {
     return JSON.stringify({ feed: { ok, lines: lines.slice(0, 6), updated, serious } });
   }, [lines, updated, feed, report]);
   const wxBody = wx?.raw ? JSON.stringify({ wx: { ...wx.raw, name: wx.place || "", upd: wx.upd } }) : "";
+  // The same forecast fetched again is not news, except when "in 1 hour" moves on to the next full hour.
+  const wxSig = wx?.raw ? JSON.stringify([wx.raw, wx.place, wxWindows(wx).next?.time]) : "";
   useEffect(() => {
     if (!appFeed) roadsOut.current = false;
     if (!appFeed || !feedBody) return;
     const timer = window.setTimeout(
       () =>
-        void writePanel("feed", feedBody)
+        // A panel of unknown version may have lost the roads: opening the road page sends them again.
+        void writeOnce("feed", feedBody, `${roadOpens} ${feedBody}`)
           .then((ok) => {
             if (ok) roadsOut.current = true;
           })
@@ -1044,7 +1058,7 @@ export function CabApp() {
   }, [appFeed, feedBody, roadOpens]);
   useEffect(() => {
     if (!appFeed || !wxBody) return;
-    const timer = window.setTimeout(() => void writePanel("wx", wxBody).catch(() => undefined), 2000);
+    const timer = window.setTimeout(() => void writeOnce("wx", wxBody, wxSig, WX_RESEND_MS).catch(() => undefined), 2000);
     return () => window.clearTimeout(timer);
   }, [appFeed, wxBody]);
 
@@ -1093,19 +1107,32 @@ export function CabApp() {
     </div>
   );
 
+  function freshWx() {
+    if (!wx || Date.now() - wx.at > 60_000) void wxLoad.current();
+  }
+
   async function updateLocation() {
     setLocBusy(true);
     setLocFailed(false);
     setLocMsg("Finding where you are\u2026");
     try {
       const pos = await currentPosition();
+      const old = saved.loc;
+      if (old?.name && metresBetween(old, pos) < SAME_PLACE_M) {
+        setSaved((s) => (s.loc ? { ...s, loc: { ...s.loc, at: Date.now() } } : s));
+        setLocMsg(`Still at ${old.name}.`);
+        freshWx();
+        return;
+      }
       const name = await placeName(pos.lat, pos.lon);
       const loc: Loc = { ...pos, name, at: Date.now() };
+      // A new position loads its own weather (locKey).
+      if (old && old.lat === loc.lat && old.lon === loc.lon) freshWx();
       setSaved((s) => ({ ...s, loc }));
-      const sent = await writePanel("loc", locMessage(loc)).catch(() => false);
-      locSentForLink.current = sent;
+      const sent = await writeOnce("loc", locMessage(loc)).catch(() => false);
       setLocMsg(sent ? name ? `Sent to the panel: ${name}.` : "Position sent to the panel. No place name found nearby." : "Saved. It goes to the panel when it is linked.");
     } catch (err) {
+      freshWx();
       setLocFailed(true);
       setLocMsg(err instanceof Error ? err.message : "No location.");
     } finally {

@@ -6,6 +6,16 @@ export function round3(n: number) {
   return Math.round(n * 1000) / 1000;
 }
 
+/** Below this the phone has not really moved: the saved place stays, so nothing goes to the panel. */
+export const SAME_PLACE_M = 500;
+
+export function metresBetween(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
+  const M_PER_DEG = 111_320;
+  const dy = (a.lat - b.lat) * M_PER_DEG;
+  const dx = (a.lon - b.lon) * M_PER_DEG * Math.cos((a.lat * Math.PI) / 180);
+  return Math.hypot(dx, dy);
+}
+
 /** Short upper-case place name from postcodes.io (no key): the nearest postcode within 2 km, its largest radius
  * (the default is 100 m, too little on a motorway or in a big yard). Empty when it cannot be found. */
 export async function placeName(lat: number, lon: number): Promise<string> {
