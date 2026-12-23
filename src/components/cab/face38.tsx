@@ -95,20 +95,48 @@ function Head({ left, upd }: { left: string; upd: string }) {
   );
 }
 
+const TRAILER_CAP = 110; // 19.3 mm
+const TRAILER_W = 214;
+
+/** Digits and dashes, e.g. 62-7749: the dash is a bar the panel draws itself (its big font has none). */
+function TrailerNumber({ id }: { id: string }) {
+  const DASH = 100 / 226; // of the cap height
+  const parts = id.split(/(-)/).filter(Boolean);
+  const width = (part: string, cap: number) => (part === "-" ? DASH * cap : textWidth("anton", part, cap));
+  const natural1 = parts.reduce((sum, part) => sum + width(part, 1), 0);
+  // Largest cap that fits with at most 20 % narrowing.
+  const cap = Math.min(TRAILER_CAP, Math.floor(TRAILER_W / (natural1 * 0.8)));
+  const k = Math.min(1, TRAILER_W / (natural1 * cap));
+  const thick = cap * 0.16;
+  let x = 675 - (natural1 * cap * k) / 2;
+  return parts.map((part, i) => {
+    const at = x;
+    const w = width(part, cap) * k;
+    x += w;
+    return part === "-" ? (
+      <rect key={i} x={at + w * 0.18} y={157 - thick / 2} width={w * 0.64} height={thick} fill="#000" />
+    ) : (
+      <T key={i} s={part} x={at} y={157 + cap / 2} cap={cap} narrow={k} />
+    );
+  });
+}
+
+/** SOLO, or a number with letters: the panel stretches its 57 px letters upwards, the width stays. */
+function TrailerText({ s }: { s: string }) {
+  const cap = Math.min(TRAILER_CAP, Math.floor(TRAILER_W / (textWidth("anton", s, 1) * 0.8)));
+  const w = Math.min(TRAILER_W, textWidth("anton", s, Math.min(cap, 57)));
+  return <T s={s} x={675} y={157 + cap / 2} cap={cap} anchor="middle" narrow={w / textWidth("anton", s, cap)} />;
+}
+
 function MainPage({ p }: { p: PanelPayload }) {
-  const solo = !p.trailer && p.heightSet;
-  const id = p.trailer || (solo ? "SOLO" : "-");
-  // Largest cap that fits 214 px with at most 20 % narrowing, never above 110 px (19.3 mm).
-  const natural1 = textWidth("anton", id, 1);
-  const cap = solo ? 110 : Math.min(110, Math.floor(214 / (natural1 * 0.8)));
+  const id = p.trailer || (p.heightSet ? "SOLO" : "-");
   return (
     <>
       <T s={heightText(p)} x={281} y={19 + 234} cap={234} anchor="middle" maxW={538} />
       <rect x={559} y={0} width={2} height={H} fill="#000" />
-      <T s="TRAILER" x={p.fromList ? 659 : 675} y={39.5} cap={29} anchor="middle" />
+      <T s="TRAILER" x={660} y={39.5} cap={29} anchor="middle" />
       {p.fromList ? <polyline points="717,27 727,36 746,13" fill="none" stroke="#000" strokeWidth={4} /> : null}
-      {/* The panel draws SOLO with its 57 px letters stretched to 110 px. */}
-      <T s={id} x={675} y={157 + cap / 2} cap={cap} anchor="middle" {...(solo ? { narrow: 57 / 110 } : { maxW: 214 })} />
+      {/^[\d-]*\d[\d-]*$/.test(id) ? <TrailerNumber id={id} /> : <TrailerText s={id} />}
     </>
   );
 }
