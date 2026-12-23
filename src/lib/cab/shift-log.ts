@@ -4,10 +4,13 @@
  *  again after the app was closed, over midnight and through a clock change.
  *
  *  Rules, from GOV.UK "Drivers' hours and tachographs: goods vehicles" (section 1 and annex 2)
- *  and the Road Transport (Working Time) Regulations 2005. Driving time is not known here. */
+ *  and the Road Transport (Working Time) Regulations 2005. Driving time is what the driver reads off the tacho. */
 
-export type Break = { from: number; to: number | null };
-export type Shift = { id: string; start: number; end: number | null; plan: number | null; breaks: Break[]; note: string };
+/** Driving time read off the tacho when the break or the end of the shift came: since the last break that
+ *  counts, or of the whole shift, whichever the tacho shows. */
+export type Drove = { ms: number; whole: boolean };
+export type Break = { from: number; to: number | null; drove?: Drove };
+export type Shift = { id: string; start: number; end: number | null; plan: number | null; breaks: Break[]; note: string; drove?: Drove };
 /** A height that went out with Send. It belongs to the shift it falls in, whatever is corrected later. */
 export type SentHeight = { at: number; trailer: string; feet: number; inches: number };
 export type Log = { shifts: Shift[]; sends: SentHeight[] };
@@ -23,6 +26,11 @@ const MAX_SENDS = 5000;
 export const WEEK_MAX = 60 * HOUR;
 export const AVERAGE_MAX = 48 * HOUR;
 export const SHORT_RESTS_MAX = 3;
+export const DRIVE_MAX = 4.5 * HOUR;
+export const DAY_DRIVE = 9 * HOUR;
+export const LONG_DAY_DRIVE = 10 * HOUR;
+export const WEEK_DRIVE = 56 * HOUR;
+export const TWO_WEEKS_DRIVE = 90 * HOUR;
 
 /* ---------- time ---------- */
 
@@ -142,6 +150,104 @@ export function restAfter(log: Log, s: Shift): number | null {
   return next && s.end !== null ? next.start - s.end : null;
 }
 
+/* ---------- driving ---------- */
+
+export type Driving = {
+  /** Driven in the shift, as of `at`. null: nothing was typed in. */
+  total: number | null;
+  at: number;
+  /** A stretch was not typed in, so the total can be too low. */
+  gap: boolean;
+  /** The earliest moment 4.5 h of driving can be full, if the driver drove without a stop. null: not known. */
+  limit: number | null;
+  /** What the running or last break still needs to start the 4.5 h again: 45 min, or 30 after one of 15. */
+  need: number;
+  /** Driving time by the break or end it was typed in for. */
+  parts: { at: number; ms: number }[];
+  problem: string;
+};
+
+/** Adds up the readings. 4.5 h starts again after a 45 min break, or one of 15 and then one of 30. */
+export function driving(s: Shift, now: number): Driving {
+  const out: Driving = { total: null, at: s.start, gap: false, limit: null, need: 45 * MIN, parts: [], problem: "" };
+  let total = 0;
+  // Driven since the 4.5 h last started again, and from when it can grow. null: not known.
+  let since: number | null = 0;
+  let from = s.start;
+  let base = 0;
+  let split = false;
+  let pause = 0;
+  let restPause = 0;
+  const read = (d: Drove, at: number) => {
+    const sum: number = d.whole ? d.ms : base + d.ms;
+    if (sum < total) out.problem = `The driving time at ${clock(at)} is less than before it.`;
+    else if (sum - total > at - restPause - out.at + MIN || sum > at - s.start - pause + MIN) out.problem = `The driving time at ${clock(at)} is longer than the time worked.`;
+    since = !d.whole ? d.ms : out.gap ? null : sum - base;
+    out.parts.push({ at, ms: sum - total });
+    if (d.whole) out.gap = false;
+    total = sum;
+    out.total = sum;
+    out.at = at;
+    restPause = 0;
+  };
+  for (const b of s.breaks) {
+    if (b.drove) read(b.drove, b.from);
+    const len = Math.max(0, (b.to ?? Math.max(now, b.from)) - b.from);
+    out.need = split ? 30 * MIN : 45 * MIN;
+    if (len >= out.need) {
+      if (!b.drove) out.gap = true;
+      base = total;
+      since = 0;
+      from = b.from + len;
+      split = false;
+    } else {
+      if (len >= MIN_BREAK) split = true;
+      // Known again from here; without a reading only this break is left out of the possible driving.
+      from = b.drove ? b.from + len : from + len;
+    }
+    pause += len;
+    restPause += len;
+  }
+  if (s.end !== null) {
+    if (s.drove) read(s.drove, s.end);
+    else out.gap = true;
+  }
+  if (out.total !== null && s.end === null && since !== null) out.limit = from + DRIVE_MAX - since;
+  return out;
+}
+
+/** Driving in a fixed week. A stretch counts for the moment it was typed in for. null: nothing typed in. */
+export function weekDriven(log: Log, monday: number, now: number): { ms: number | null; gap: boolean } {
+  const next = weekStart(monday, 1);
+  const shifts = log.shifts.filter((s) => s.start < next && (s.end ?? now) > monday);
+  let ms: number | null = null;
+  let gap = false;
+  for (const s of shifts) {
+    const d = driving(s, now);
+    if (d.gap || (s.end !== null && d.total === null)) gap = true;
+    for (const p of d.parts) if (p.at >= monday && p.at < next) ms = (ms ?? 0) + p.ms;
+  }
+  return { ms, gap };
+}
+
+/** 9 h of driving a day; 10 h if the day is over 9 h already. More than two such days in a week is too many. */
+export function dayDriveMax(log: Log, s: Shift, now: number): { max: number; hot: boolean } {
+  const total = driving(s, now).total ?? 0;
+  if (total <= DAY_DRIVE) return { max: DAY_DRIVE, hot: false };
+  const monday = weekStart(s.start);
+  const long = log.shifts.filter((x) => x.id !== s.id && weekStart(x.start) === monday && (driving(x, now).total ?? 0) > DAY_DRIVE).length;
+  return { max: LONG_DAY_DRIVE, hot: long >= 2 || total > LONG_DAY_DRIVE };
+}
+
+/** "350", "3:50" and "0350" are 3 h 50; two digits are minutes. */
+export function readDrive(text: string): number | null {
+  const d = text.replace(/\D/g, "");
+  if (!d || d.length > 4) return null;
+  const m = Number(d.slice(-2));
+  if (m > 59) return null;
+  return (Number(d.slice(0, -2) || 0) * 60 + m) * MIN;
+}
+
 /* ---------- what comes next ---------- */
 
 export type Next = { label: string; at: number; tone: "" | "hot" | "ok" };
@@ -169,6 +275,9 @@ export function nextUp(s: Shift, now: number, shortLeft: boolean): Next {
     const before = breakTime({ ...s, breaks: s.breaks.filter((b) => b !== on) }, now);
     const lens = [30 * MIN - before, 45 * MIN - before].filter((l) => l > 0).map((l) => Math.max(MIN_BREAK, l));
     if (!lens.length) lens.push(MIN_BREAK);
+    // Someone who types in the driving time is also told when the 4.5 h starts again.
+    if (driving(s, now).total !== null) lens.push(driving({ ...s, breaks: s.breaks.map((b) => (b === on ? { ...b, to: b.from } : b)) }, now).need);
+    lens.sort((a, b) => a - b);
     const len = lens.find((l) => on.from + l > now);
     if (len) return { label: `${len / MIN} min break until`, at: on.from + len, tone: "ok" };
     return { label: "Break done since", at: on.from + lens[lens.length - 1], tone: "ok" };
@@ -179,6 +288,8 @@ export function nextUp(s: Shift, now: number, shortLeft: boolean): Next {
   if (due.at <= now) return { label: `${due.need / MIN} min break was due`, at: due.at, tone: "hot" };
   const all: Next[] = [{ label: `${due.need / MIN} min break by`, at: due.at, tone: "" }];
   if (s.plan) all.push({ label: "Planned end", at: s.plan, tone: "" });
+  const drive = driving(s, now).limit;
+  if (drive) all.push({ label: "4\u00bd h driving, earliest", at: drive, tone: "" });
   all.push({ label: "13 h ends", at: s.start + 13 * HOUR, tone: "" });
   if (shortLeft) all.push({ label: "15 h ends", at: end, tone: "" });
   return all.filter((n) => n.at > now).reduce((a, b) => (b.at <= a.at ? b : a));
@@ -224,12 +335,12 @@ export function toggleBreak(s: Shift, now: number): Shift {
     return { ...s, breaks: [...s.breaks, { from: Math.max(ceilMin(now), after), to: null }] };
   }
   const to = floorMin(now);
-  return { ...s, breaks: s.breaks.flatMap((b) => (b !== on ? [b] : to > b.from ? [{ from: b.from, to }] : [])) };
+  return { ...s, breaks: s.breaks.flatMap((b) => (b !== on ? [b] : to > b.from ? [{ ...b, to }] : [])) };
 }
 
 export function endShift(s: Shift, now: number): Shift {
   const end = Math.max(ceilMin(now), s.start + MIN);
-  return { ...s, end, breaks: s.breaks.flatMap((b) => (b.to !== null ? [b] : b.from < end ? [{ from: b.from, to: end }] : [])) };
+  return { ...s, end, breaks: s.breaks.flatMap((b) => (b.to !== null ? [b] : b.from < end ? [{ ...b, to: end }] : [])) };
 }
 
 /** What is wrong with a shift after a correction, or "". */
@@ -248,6 +359,8 @@ export function problem(log: Log, s: Shift, now: number): string {
     if (b.from < s.start || b.from > end + MIN || to > end + MIN) return `The break at ${clock(b.from)} is outside the shift.`;
     if (i && b.from < (breaks[i - 1].to ?? Infinity)) return `The break at ${clock(b.from)} overlaps another one.`;
   }
+  const drive = driving({ ...s, breaks }, now).problem;
+  if (drive) return drive;
   const other = log.shifts.find((x) => x.id !== s.id && x.start < end && (x.end ?? now) > s.start);
   if (other) return `It overlaps the shift that started at ${clock(other.start)}.`;
   if (s.end === null && log.shifts.some((x) => x.id !== s.id && x.start > s.start)) return "A later shift has already started. Set the end.";
@@ -274,6 +387,11 @@ export function sendsIn(log: Log, s: Shift, now: number): SentHeight[] {
 
 const time = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 1e12 && v < 1e13 ? v : null);
 
+function cleanDrove(v: unknown): { drove?: Drove } {
+  const d = v as Partial<Drove> | null | undefined;
+  return d && typeof d.ms === "number" && d.ms >= 0 && d.ms < DAY ? { drove: { ms: d.ms, whole: d.whole === true } } : {};
+}
+
 function cleanShift(v: unknown): Shift | null {
   const s = v as Partial<Shift> | null;
   if (!s || typeof s !== "object") return null;
@@ -284,7 +402,7 @@ function cleanShift(v: unknown): Shift | null {
     const from = time(b?.from);
     const to = time(b?.to);
     if (from === null || (to !== null && to <= from) || (to === null && end !== null)) return [];
-    return [{ from, to }];
+    return [{ from, to, ...cleanDrove(b?.drove) }];
   });
   return {
     id: typeof s.id === "string" && s.id ? s.id.slice(0, 40) : newShift(start).id,
@@ -293,6 +411,7 @@ function cleanShift(v: unknown): Shift | null {
     plan: time(s.plan),
     breaks: breaks.sort((a, b) => a.from - b.from),
     note: typeof s.note === "string" ? s.note.slice(0, 300) : "",
+    ...cleanDrove(s.drove),
   };
 }
 

@@ -891,6 +891,17 @@ label.ghost {
 .facts .time-card { padding: 0.55rem 0.6rem; }
 .facts .time-card span { margin: 0; white-space: nowrap; font-size: 0.74rem; }
 .facts .time-card b { font-size: 1.45rem; }
+.facts.two { grid-template-columns: 1fr 1fr; }
+.drive-card { border: 1px solid var(--color-line); border-radius: 0.9rem; background: var(--color-bg); padding: 0.6rem 0.7rem; margin: 0.6rem 0; }
+.drive-card > div:first-child { display: flex; align-items: center; gap: 0.6rem; }
+.drive-card span { flex: 1; line-height: 1.2; }
+.drive-card .solid { min-height: 3.2rem; background: #ddd0ea; border-color: #ddd0ea; color: #23182e; }
+.drive-input { width: 6.2rem; min-height: 3.2rem; padding: 0 0.4rem; text-align: center; font-family: var(--font-display); font-weight: 700; font-size: 2rem; border-color: #ddd0ea; }
+.drive-kind { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; margin-top: 0.5rem; }
+.drive-kind .chip.on { background: #ddd0ea; border-color: #ddd0ea; color: #23182e; }
+.drive-edit { margin: 0.5rem 0 0.7rem; }
+.drive-edit label { display: flex; align-items: center; justify-content: space-between; }
+.drive-edit .drive-input { width: 6.2rem; }
 .time-buttons { display: grid; gap: 0.5rem; }
 .time-buttons > div { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
 .time-buttons button { min-height: 3.6rem; font-size: 1.12rem; }
