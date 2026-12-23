@@ -335,6 +335,7 @@ export function CabApp() {
       if (!files) return;
       setSharedCard(files);
       setTab("time");
+      setMenuOpen(true);
     });
     navigator.serviceWorker?.register("/sw.js").catch(() => undefined);
   }, []);
