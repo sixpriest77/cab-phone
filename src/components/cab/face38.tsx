@@ -209,10 +209,18 @@ const WX_CAP = 98; // 17.2 mm
 function WeatherWindow({ x, title, right, w }: { x: number; title: string; right: string; w: WxWindow }) {
   const mid = (a: number, b: number, width: number) => a + (b - a - width) / 2;
   const tempText = w.temp == null ? "-" : String(Math.abs(w.temp));
-  const minus = w.temp != null && w.temp < 0 ? 22 : 0;
-  const tempW = textWidth("anton", tempText, WX_CAP);
-  const R = 11;
-  const tx = mid(x + 95, x + 241, tempW + (minus ? minus + 4 : 0) + 4 + 2 * R) + (minus ? minus + 4 : 0);
+  // From -10 the signs get narrower, so the number keeps clear of the icon.
+  const tight = w.temp != null && w.temp <= -10;
+  const minus = w.temp == null || w.temp >= 0 ? 0 : tight ? 14 : 22;
+  const minusGap = minus ? (tight ? 3 : 4) : 0;
+  const gap = tight ? 2 : 4;
+  const R = tight ? 9 : 11;
+  const ring = tight ? 4 : 5;
+  const left = x + (tight ? 103 : 95);
+  const end = x + (tight ? 239 : 241);
+  const signs = minus + minusGap + gap + 2 * R;
+  const tempW = Math.min(textWidth("anton", tempText, WX_CAP), end - left - signs);
+  const tx = mid(left, end, tempW + signs) + minus + minusGap;
   const gustText = w.gust == null ? "-" : String(w.gust);
   const hot = w.gust != null && w.gust >= HOT_MPH;
   const gustW = textWidth("anton", gustText, WX_CAP);
@@ -224,9 +232,9 @@ function WeatherWindow({ x, title, right, w }: { x: number; title: string; right
       <T s={title} x={x + 10} y={27} cap={18} font="fira" fill={PAPER} />
       <T s={right} x={x + 233} y={27} cap={18} font="fira" anchor="end" fill={PAPER} />
       <WxGlyph icon={w.icon} box={{ x: x + 7, y: 45, size: 86 }} />
-      {minus ? <rect x={tx - minus - 4} y={83} width={minus} height={12} fill="#000" /> : null}
-      <T s={tempText} x={tx} y={40 + WX_CAP} cap={WX_CAP} />
-      {w.temp == null ? null : <circle cx={tx + tempW + 4 + R} cy={40 + R} r={R - 2.5} fill="none" stroke="#000" strokeWidth={5} />}
+      {minus ? <rect x={tx - minus - minusGap} y={83} width={minus} height={12} fill="#000" /> : null}
+      <T s={tempText} x={tx} y={40 + WX_CAP} cap={WX_CAP} maxW={tempW} />
+      {w.temp == null ? null : <circle cx={tx + tempW + gap + R} cy={40 + R} r={R - ring / 2} fill="none" stroke="#000" strokeWidth={ring} />}
       <rect x={x + 16} y={148} width={210} height={2} fill="#000" />
       {hot ? <rect x={gx} y={156} width={gustW + 12} height={WX_CAP + 8} rx={9} fill="#000" /> : null}
       <T s={gustText} x={gx + 6} y={160 + WX_CAP} cap={WX_CAP} fill={hot ? PAPER : "#000"} />
