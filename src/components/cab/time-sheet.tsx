@@ -328,7 +328,7 @@ function DriveFacts({ log, s, now }: { log: Log; s: Shift; now: number }) {
   const { max, hot } = dayDriveMax(log, s, now);
   return (
     <>
-      <Fact label={s.end === null ? `Driven, at ${clock(d.at)}` : "Driven"} value={`${span(d.total)}${d.gap ? "+" : ""}`} hot={hot} />
+      <Fact label={`Driven, at ${clock(d.at)}`} value={`${span(d.total)}${d.gap ? "+" : ""}`} hot={hot} />
       <Fact label={`Left of ${max / HOUR} h`} value={d.gap ? "--" : span(max - d.total)} hot={hot} />
     </>
   );
@@ -352,6 +352,7 @@ function NowView({ log, change, now, onTimes }: { log: Log; change: Change; now:
     change((l) => startShift(l, Date.now()));
   };
   if (!s) {
+    const lastDriven = last ? driving(last, now) : { total: null, gap: false };
     const full = last?.end ? last.end + 11 * HOUR : 0;
     const short = last?.end ? last.end + 9 * HOUR : 0;
     return (
@@ -367,18 +368,14 @@ function NowView({ log, change, now, onTimes }: { log: Log; change: Change; now:
           </div>
         )}
         {last?.end ? (
-          <div className="facts">
-            <Fact label="Last worked" value={span(worked(last, now))} />
+          <div className="facts two">
+            <Fact label="Last shift, worked" value={span(worked(last, now))} />
+            <Fact label="Last shift, driven" value={lastDriven.total === null ? "--" : `${span(lastDriven.total)}${lastDriven.gap ? "+" : ""}`} />
             <Fact label="9 h rest until" value={clock(short)} />
             <Fact label="Short rests" value={`${shortRests(log, now)} / ${SHORT_RESTS_MAX}`} hot={shortRests(log, now) > SHORT_RESTS_MAX} />
           </div>
         ) : null}
         {last?.end && !last.drove && now - last.end < 9 * HOUR ? <DriveCard key={last.id} onSave={(d) => saveIn(log, change, { ...last, drove: d }, now)} /> : null}
-        {last?.drove ? (
-          <div className="facts two">
-            <DriveFacts log={log} s={last} now={now} />
-          </div>
-        ) : null}
         <div className="time-buttons">
           <button type="button" className="solid" onClick={start}>
             Start shift
