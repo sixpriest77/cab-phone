@@ -863,9 +863,13 @@ label.ghost {
 .link-badge.connecting { color: var(--color-amber); animation: link-pulse 1s ease-in-out infinite; }
 .link-badge.off { color: #e0624a; border-color: #8a3a2c; }
 @keyframes link-pulse { 50% { opacity: 0.45; } }
-.link-badge.corner { display: none; }
+.link-badge.corner, .search-toggle.corner { display: none; }
+.wordmark .link-badge { margin-left: auto; }
+.search-toggle { display: inline-flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; margin: -0.4rem -0.4rem -0.4rem -0.6rem; padding: 0; border: 0; background: none; }
+.search-toggle svg { width: 1.75rem; height: 1.75rem; }
 @media (orientation: landscape) and (max-height: 600px) {
   .link-badge.corner { display: inline-flex; position: fixed; top: 0.25rem; left: 0.25rem; z-index: 5; height: 1.9rem; min-width: 1.9rem; padding: 0 0.3rem; }
+  .search-toggle.corner { display: inline-flex; position: fixed; top: 2.15rem; left: 0; z-index: 5; width: 2.4rem; height: 2.4rem; margin: 0; }
 }
 
 /* Working time */

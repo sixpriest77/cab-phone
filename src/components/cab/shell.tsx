@@ -173,6 +173,7 @@ type BleDevice = {
     connect: () => Promise<{
       getPrimaryService: (uuid: string) => Promise<BleService>;
     }>;
+    disconnect?: () => void;
   };
   addEventListener?: (type: string, cb: () => void, opts?: { once?: boolean }) => void;
   watchAdvertisements?: (opts?: { signal?: AbortSignal }) => Promise<void>;
@@ -390,6 +391,18 @@ export function CabApp() {
   const connecting = useRef(false);
   const forceChooser = useRef(false);
   const linkGen = useRef(0);
+  /** The driver stopped the search. Not saved: the app always searches when it opens. */
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  /** No connection may come up now. While paused only a Send lifts this, for one try. */
+  const blocked = useRef(false);
+  const advertStop = useRef<AbortController | null>(null);
+  const attaching = useRef<BleDevice | null>(null);
+  function pauseSearch(on: boolean) {
+    pausedRef.current = on;
+    blocked.current = on;
+    setPaused(on);
+  }
   const listened = useRef(new WeakSet<BleDevice>());
   const [fw, setFw] = useState("");
   /** The weather place name the panel says it has (from its notify), null until it says. */
@@ -597,7 +610,7 @@ export function CabApp() {
       if (row) return `${id} is already on the shared list: ${heightText(row)}. Check it, then send again.`;
     }
     // The quick window never opens the Bluetooth list; the Send button on the Height page still may.
-    if (!deviceRef.current?.gatt?.connected || !rxRef.current) await reconnectFromTap(!over);
+    if (!deviceRef.current?.gatt?.connected || !rxRef.current) await reconnectFromTap(!over, true);
     const next: Sent = { feet: spec.feet, inches: spec.inches, trailer: id, fromList: isKnown };
     justSent.current = { next, until: Date.now() + SETTLE_MS };
     const ok = await writePanel("height", heightBody(next), (e) => matches(e, next)).catch(() => false);
@@ -732,10 +745,17 @@ export function CabApp() {
   async function attach(device: BleDevice) {
     setLinkStatus("connecting");
     setLinkMsg("");
+    attaching.current = device;
     const server = await device.gatt?.connect();
     if (!server) throw new Error("no gatt");
     const service = await server.getPrimaryService(NORDIC_UART);
     const rx = await service.getCharacteristic(NORDIC_RX);
+    if (blocked.current) {
+      device.gatt?.disconnect?.();
+      throw new Error("search stopped");
+    }
+    // Connected: if the link drops later, the app looks for the panel again.
+    pauseSearch(false);
     dropLink();
     rxRef.current = rx;
     const link = new PanelLink(async (chunk) => {
@@ -811,17 +831,22 @@ export function CabApp() {
   function waitForAdvert(device: BleDevice, ms: number) {
     if (!device.watchAdvertisements || !device.addEventListener) return Promise.resolve();
     const stop = new AbortController();
+    advertStop.current = stop;
     return new Promise<void>((resolve, reject) => {
       const timer = window.setTimeout(() => {
-        stop.abort();
         reject(new Error("panel not heard (is it on and near?)"));
+        stop.abort();
       }, ms);
+      stop.signal.addEventListener("abort", () => {
+        window.clearTimeout(timer);
+        reject(new Error("search stopped"));
+      });
       device.addEventListener!(
         "advertisementreceived",
         () => {
           window.clearTimeout(timer);
-          stop.abort();
           resolve();
+          stop.abort();
         },
         { once: true },
       );
@@ -832,8 +857,29 @@ export function CabApp() {
     });
   }
 
+  /** The small icon beside the Bluetooth icon: stop looking for a panel that is off or far away. */
+  function stopSearch() {
+    pauseSearch(true);
+    wantLink.current = false;
+    forceChooser.current = false;
+    linkGen.current++;
+    connecting.current = false;
+    advertStop.current?.abort();
+    if (!attaching.current?.gatt?.connected || !rxRef.current) attaching.current?.gatt?.disconnect?.();
+    diag("Search stopped by you.");
+    setLinkStatus("off");
+    setLinkMsg("Search stopped. Tap the Bluetooth icon to search again.");
+  }
+
+  function startSearch(gesture: boolean) {
+    pauseSearch(false);
+    void reconnectFromTap(gesture);
+  }
+
   const device0HasAdverts = useRef(true);
-  async function reconnectFromTap(gesture: boolean) {
+  /** While the search is stopped only a Send may try (once); the icons start it again with startSearch. */
+  async function reconnectFromTap(gesture: boolean, sending = false) {
+    if (pausedRef.current && !sending) return;
     const api = bluetooth();
     if (!api) {
       setLinkMsg("Bluetooth needs Chrome on the phone.");
@@ -849,6 +895,7 @@ export function CabApp() {
     let remembered = false;
     connecting.current = true;
     wantLink.current = true;
+    blocked.current = false;
     setLinkStatus("connecting");
     setLinkMsg("Connecting…");
     try {
@@ -862,6 +909,7 @@ export function CabApp() {
       let device = deviceRef.current ?? undefined;
       if ((!device || !device.gatt) && api.getDevices && saved.pair?.id) {
         const devices = await api.getDevices();
+        if (gen !== linkGen.current) return;
         device = devices.find((item) => item.id === saved.pair!.id);
         diag(`Chrome remembers ${devices.length} device(s); saved panel ${device ? "found" : "NOT found"}.`);
       } else if (!device && !api.getDevices) {
@@ -875,6 +923,7 @@ export function CabApp() {
         if (!device.gatt?.connected) {
           setLinkMsg("Looking for the panel\u2026");
           await waitForAdvert(device, 15000);
+          if (gen !== linkGen.current) return;
           diag("Panel heard, connecting.");
         }
         await withTimeout(attach(device), 8000);
@@ -898,13 +947,20 @@ export function CabApp() {
         // (the only tap that may open Chrome's list now) picks it from the list instead.
         if (!device0HasAdverts.current) diag("This Chrome cannot watch for the panel (no watchAdvertisements): turn on chrome://flags Experimental Web Platform features.");
         forceChooser.current = true;
-        setLinkMsg("Panel not answering. Trying again\u2026 or tap the Bluetooth icon.");
+        setLinkMsg(pausedRef.current ? "Panel not answering. Tap the Bluetooth icon to search again." : "Panel not answering. Trying again\u2026 or tap the Bluetooth icon.");
         return;
       }
       forceChooser.current = true;
       setLinkMsg("Not connected. Tap any button again and choose Cab Card.");
     } finally {
-      if (gen === linkGen.current) connecting.current = false;
+      if (gen === linkGen.current) {
+        connecting.current = false;
+        if (pausedRef.current) {
+          // That was the one try of a Send. The search stays stopped.
+          wantLink.current = false;
+          blocked.current = true;
+        }
+      }
     }
   }
 
@@ -916,6 +972,7 @@ export function CabApp() {
     }
     try {
       const device = await api.requestDevice({ acceptAllDevices: true, optionalServices: [NORDIC_UART] });
+      blocked.current = false;
       await attach(device);
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
@@ -926,6 +983,7 @@ export function CabApp() {
   }
 
   function forgetPanel() {
+    pauseSearch(false);
     wantLink.current = false;
     forceChooser.current = false;
     deviceRef.current = null;
@@ -1361,6 +1419,24 @@ export function CabApp() {
 
   const lit = linkStatus === "on" ? panelPage : null;
 
+  const badge = paused && linkStatus === "off" ? "paused" : linkStatus;
+  /** Shows what a tap does: crossed out = stop searching, blue = search again. Nothing to stop once connected. */
+  const searchToggle = (where: "" | " corner") =>
+    saved.pair && linkStatus !== "on" ? (
+      <button
+        type="button"
+        className={`search-toggle${where}`}
+        aria-label={paused ? "Search for the panel again" : "Stop searching for the panel"}
+        onClick={() => (paused ? startSearch(false) : stopSearch())}
+      >
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          {paused ? <circle cx="16" cy="16" r="15" fill="#1f6fe0" /> : null}
+          <path d="M7 7l10 10-5 4V3l5 4L7 17" transform={paused ? "translate(5.2 5.2) scale(.9)" : "translate(6.4 6.4) scale(.8)"} fill="none" stroke={paused ? "#fff" : "#f3efe4"} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          {paused ? null : <path d="M6.5 6.5l19 19M29.5 16a13.5 13.5 0 1 1-27 0a13.5 13.5 0 1 1 27 0" fill="none" stroke="#e0463a" strokeWidth="3" />}
+        </svg>
+      </button>
+    ) : null;
+
   return (
     <main
       className="cab"
@@ -1382,35 +1458,37 @@ export function CabApp() {
             </div>
             <button
               type="button"
-              className={`link-badge ${linkStatus}`}
-              aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : "Panel not connected, tap to connect"}
+              className={`link-badge ${badge}`}
+              aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : paused ? "Search stopped, tap to search again" : "Panel not connected, tap to connect"}
               title={linkMsg || undefined}
               onClick={() => {
                 if (linkStatus === "on") return;
-                void reconnectFromTap(true);
+                startSearch(true);
               }}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              <span>{linkStatus === "on" ? "" : linkStatus === "connecting" ? "\u2026" : "!"}</span>
+              <span>{badge === "on" || badge === "paused" ? "" : badge === "connecting" ? "\u2026" : "!"}</span>
             </button>
+            {searchToggle("")}
           </div>
           <button
             type="button"
-            className={`link-badge corner ${linkStatus}`}
-            aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : "Panel not connected, tap to connect"}
+            className={`link-badge corner ${badge}`}
+            aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : paused ? "Search stopped, tap to search again" : "Panel not connected, tap to connect"}
             title={linkMsg || undefined}
             onClick={() => {
               if (linkStatus === "on") return;
-              void reconnectFromTap(true);
+              startSearch(true);
             }}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span>{linkStatus === "on" ? "" : linkStatus === "connecting" ? "\u2026" : "!"}</span>
+            <span>{badge === "on" || badge === "paused" ? "" : badge === "connecting" ? "\u2026" : "!"}</span>
           </button>
+          {searchToggle(" corner")}
           <PanelDeck
             payload={payload}
             onPage={(page) => openTab(page === 0 ? "height" : page === 1 ? "roads" : "weather")}
@@ -1946,7 +2024,7 @@ export function CabApp() {
                 </p>
               ) : null}
               <div className="status-line">
-                <button type="button" className="solid" onClick={() => void (saved.pair && linkStatus !== "on" ? reconnectFromTap(true) : pairNew())}>
+                <button type="button" className="solid" onClick={() => (saved.pair && linkStatus !== "on" ? startSearch(true) : void pairNew())}>
                   {linkStatus === "connecting" ? "Connecting…" : saved.pair && linkStatus !== "on" ? "Connect saved" : saved.pair ? "Choose another" : "Pair panel"}
                 </button>
                 {saved.pair ? (
@@ -1957,7 +2035,7 @@ export function CabApp() {
               </div>
               {saved.pair && linkStatus !== "on" ? (
                 <div className="status-line">
-                  <button type="button" className="ghost" onClick={() => void reconnectFromTap(true)}>
+                  <button type="button" className="ghost" onClick={() => startSearch(true)}>
                     Connect saved
                   </button>
                 </div>
