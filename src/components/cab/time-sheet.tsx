@@ -648,7 +648,7 @@ function DayView({ log, change, now, day, onDay, onNow }: { log: Log; change: Ch
           </button>
         </div>
       ) : null}
-      {adding ? null : alone.map((c) => <CardPage key={c.id} c={c} onWrite={() => setAdding(true)} />)}
+      {adding ? null : alone.map((c) => <CardPage key={c.id} log={log} c={c} onWrite={() => setAdding(true)} />)}
       {!own.length && !alone.length && !adding ? <p className="fine">No shift on this day.</p> : null}
       {adding ? (
         <NewShift

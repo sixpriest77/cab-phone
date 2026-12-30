@@ -624,13 +624,17 @@ export function addSend(log: Log, sent: SentHeight): Log {
   return { ...log, sends: [...log.sends, sent].slice(-MAX_SENDS) };
 }
 
-/** The heights sent in a shift, and the one the shift began with if it went out shortly before the start. */
-export function sendsIn(log: Log, s: Shift, now: number): SentHeight[] {
-  const inside = log.sends.filter((x) => x.at >= s.start && x.at <= (s.end ?? now) + MIN);
+/** The heights sent in a shift, and the one the shift began with if it went out shortly before the start. The card knows
+ *  the hours of a shift that was started late or not at all, but comes out of the tacho a little before the end. */
+export function sendsIn(log: Log, s: Shift, now: number, card: CardShift | null): SentHeight[] {
   const all = allShifts(log);
   const index = all.findIndex((x) => x.id === s.id);
-  const from = Math.max(s.start - 2 * HOUR, index > 0 ? (all[index - 1].end ?? 0) : 0);
-  const before = log.sends.filter((x) => x.at >= from && x.at < s.start).slice(-1);
+  const free = index > 0 ? (all[index - 1].end ?? 0) : 0;
+  const next = all[index + 1]?.start ?? Infinity;
+  const start = Math.max(free, Math.min(s.start, card?.start ?? Infinity));
+  const end = s.end === null ? now + MIN : Math.min(next - 1, Math.max(s.end + MIN, card ? (card.end as number) + 30 * MIN : 0));
+  const inside = log.sends.filter((x) => x.at >= start && x.at <= end);
+  const before = log.sends.filter((x) => x.at >= Math.max(start - 2 * HOUR, free) && x.at < start).slice(-1);
   return [...before, ...inside];
 }
 

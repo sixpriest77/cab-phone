@@ -8,6 +8,7 @@ import {
   type LineKind,
   type Log,
   MIN,
+  type SentHeight,
   type Shift,
   type CardDrive,
   type UnitUse,
@@ -118,7 +119,7 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
     ...(card?.breaks ?? [])
       .filter((c) => ![...pairs.values()].includes(c) && c.from < (s.end ?? now))
       .map((c): Row => ({ t: c.from, text: `Break ${minutes((c.to as number) - c.from)}`, words: "only on the card", card: { text: clock(c.from), off: true }, only: true })),
-    ...sendsIn(log, s, now).map((x): Row => ({ t: x.at, edit: { kind: "sent", key: String(x.at) }, text: x.trailer ? `Trailer ${x.trailer}` : "No trailer", words: `${x.feet}'${x.inches}"`, quiet: "sent" })),
+    ...sendsIn(log, s, now, card).map((x): Row => ({ t: x.at, edit: { kind: "sent", key: String(x.at) }, ...sentText(x), quiet: "sent" })),
   ].sort((a, b) => a.t - b.t || Number(b.edit?.kind === "start") - Number(a.edit?.kind === "start"));
   if (s.end !== null)
     rows.push({
@@ -211,6 +212,7 @@ function unitAt(uses: UnitUse[], t: number): string | null {
   return reg;
 }
 
+const sentText = (x: SentHeight) => ({ text: x.trailer ? `Trailer ${x.trailer}` : "No trailer", words: `${x.feet}'${x.inches}"` });
 const driveText = (d: CardDrive) => `${span(d.ms)} to ${clock(d.to)}`;
 
 /** Each drive line with the card's stretch that starts nearest, half an hour away at most. */
@@ -242,14 +244,15 @@ function pairBreaks(s: Shift, card: CardShift | null): Map<Break, Break> {
 }
 
 /** A shift that is only on the card. */
-export function CardPage({ c, onWrite }: { c: CardShift; onWrite: () => void }) {
-  const rows: { t: number; text: string; words?: string }[] = [
+export function CardPage({ log, c, onWrite }: { log: Log; c: CardShift; onWrite: () => void }) {
+  const rows: { t: number; text: string; words?: string; sent?: boolean }[] = [
     { t: c.start, text: "Start" },
     ...(c.units ?? []).map((u) => ({ t: u.at, text: `Unit ${showReg(u.reg)}` })),
     ...c.breaks.map((b) => ({ t: b.from, text: `Break ${minutes((b.to as number) - b.from)}` })),
     ...(c.drives ?? []).map((d) => ({ t: d.from, text: `Drive ${span(d.ms)}`, words: `to ${clock(d.to)}` })),
+    { t: c.end as number, text: "End" },
+    ...sendsIn(log, c, 0, c).map((x) => ({ t: x.at, ...sentText(x), sent: true })),
   ].sort((a, b) => a.t - b.t);
-  rows.push({ t: c.end as number, text: "End" });
   return (
     <>
       <div className="facts">
@@ -259,12 +262,13 @@ export function CardPage({ c, onWrite }: { c: CardShift; onWrite: () => void }) 
       </div>
       <div className="lines">
         {rows.map((r, i) => (
-          <div key={i} className="line from-card">
+          <div key={i} className={r.sent ? "line" : "line from-card"}>
             <b>{clock(r.t)}</b>
             <span>
               {r.text}
               {r.words ? <small>{r.words}</small> : null}
             </span>
+            {r.sent ? <i>sent</i> : null}
           </div>
         ))}
         <Moves c={c} />
@@ -320,7 +324,7 @@ function LineForm({ log, change, now, s, edit, keep, onClose }: { log: Log; chan
   function save(): string {
     if (!kind) return "Choose what it is.";
     // Unchanged text keeps its exact moment. A start can move both ways, everything else lies after it.
-    const at = old !== null && clock(old) === time ? old : kind === "start" ? nearClock(s.start, time) : nextClock(kind === "end" || kind === "plan" ? s.start + MIN : s.start, time);
+    const at = old !== null && clock(old) === time ? old : kind === "start" ? nearClock(s.start, time) : sent ? nearClock(sent.at, time) : nextClock(kind === "end" || kind === "plan" ? s.start + MIN : s.start, time);
     if (at === null) return "Set the time.";
     const words = text.trim();
     const ms = readsTacho && drove ? readDrive(drove) : undefined;
