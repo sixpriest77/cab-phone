@@ -4,10 +4,12 @@ import {
   type CardShift,
   type Drove,
   HOUR,
+  type Line,
   type LineKind,
   type Log,
   MIN,
   type Shift,
+  type CardDrive,
   type UnitUse,
   cardFor,
   clock,
@@ -75,6 +77,10 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
 
   /* what the card says about each line */
   const pairs = pairBreaks(s, card);
+  const drives = pairDrives(s, card);
+  /** The card's truck beside a unit line. */
+  const beside = (u: UnitUse) => card?.units?.filter((x) => x.at <= u.at + NEAR).pop() ?? card?.units?.[0];
+  const shown = (s.units ?? []).map(beside);
   const cell = (mine: number, theirs: number | undefined, ok = false) => (theirs === undefined ? undefined : { text: clock(theirs), off: !ok && Math.abs(mine - theirs) > NEAR });
 
   type Row = { t: number; edit?: Edit; text: string; words?: string; quiet?: string; card?: { text: string; off: boolean }; only?: boolean };
@@ -82,10 +88,19 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
   const rows: Row[] = [
     first,
     ...(s.units ?? []).map((u): Row => {
-      const theirs = card?.units && unitAt(card.units, u.at + NEAR);
+      const theirs = beside(u)?.reg;
       return { t: u.at, edit: { kind: "unit", key: String(u.at) }, text: `Unit ${showReg(u.reg)}`, words: u.text, card: theirs ? { text: theirs === u.reg ? "\u2713" : showReg(theirs), off: theirs !== u.reg } : undefined };
     }),
-    ...(s.lines ?? []).map((l): Row => ({ t: l.at, edit: { kind: l.what, key: l.id }, text: LABEL[l.what], words: l.text })),
+    ...(card?.units ?? [])
+      .filter((u) => !shown.includes(u) && u.at < (s.end ?? now) && (!s.units || unitAt(s.units, u.at + NEAR) !== u.reg))
+      .map((u): Row => ({ t: Math.max(u.at, s.start), text: `Unit ${showReg(u.reg)}`, words: "card", card: { text: clock(u.at), off: !!s.units }, only: true })),
+    ...(s.lines ?? []).map((l): Row => {
+      const d = drives.get(l);
+      return { t: l.at, edit: { kind: l.what, key: l.id }, text: LABEL[l.what], words: l.text, quiet: d && driveText(d), card: d && cell(l.at, d.from) };
+    }),
+    ...(card?.drives ?? [])
+      .filter((d) => ![...drives.values()].includes(d) && d.from < (s.end ?? now))
+      .map((d): Row => ({ t: Math.max(d.from, s.start), text: `Drive ${span(d.ms)}`, words: `to ${clock(d.to)}`, card: { text: clock(d.from), off: false }, only: true })),
     ...s.breaks.map((b, i): Row => {
       const len = (b.to ?? Math.max(now, b.from)) - b.from;
       const c = pairs.get(b);
@@ -137,7 +152,7 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
           edit && r.edit && edit.kind === r.edit.kind && edit.key === r.edit.key ? (
             <LineForm key="edit" log={log} change={change} now={now} s={s} edit={edit} keep={keep} onClose={close} />
           ) : (
-            <button key={`${r.edit?.kind ?? "card"}${r.edit?.key ?? r.t}`} type="button" className="line" disabled={!r.edit} onClick={() => (onWrite(false), setEdit(r.edit ?? null))}>
+            <button key={r.edit ? `${r.edit.kind}${r.edit.key}` : `card${r.text}${r.t}`} type="button" className="line" disabled={!r.edit} onClick={() => (onWrite(false), setEdit(r.edit ?? null))}>
               <b>{r.only ? "" : Number.isNaN(r.t) ? "--:--" : clock(r.t)}</b>
               <span>
                 {r.text}
@@ -148,6 +163,7 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
             </button>
           ),
         )}
+        {card ? <Moves c={card} /> : null}
         {card && cardDrove !== undefined ? (
           <div className="line">
             <span>Driven</span>
@@ -195,6 +211,28 @@ function unitAt(uses: UnitUse[], t: number): string | null {
   return reg;
 }
 
+const driveText = (d: CardDrive) => `${span(d.ms)} to ${clock(d.to)}`;
+
+/** Each drive line with the card's stretch that starts nearest, half an hour away at most. */
+function pairDrives(s: Shift, card: CardShift | null): Map<Line, CardDrive> {
+  const out = new Map<Line, CardDrive>();
+  const mine = (s.lines ?? []).filter((l) => l.what === "drive");
+  const all = mine.flatMap((l) => (card?.drives ?? []).map((d) => ({ l, d, far: Math.abs(l.at - d.from) }))).sort((x, y) => x.far - y.far);
+  for (const { l, d, far } of all) if (far <= HOUR / 2 && !out.has(l) && ![...out.values()].includes(d)) out.set(l, d);
+  return out;
+}
+
+/** The driving that is in none of the stretches. */
+function Moves({ c }: { c: CardShift }) {
+  const ms = c.drives && c.drove ? c.drove.ms - c.drives.reduce((n, d) => n + d.ms, 0) : 0;
+  return ms > 0 ? (
+    <div className="line">
+      <span>Short moves, under 5 min</span>
+      <i className="card">{span(ms)}</i>
+    </div>
+  ) : null;
+}
+
 /** Each break with the card's break that lies nearest, an hour away at most. */
 function pairBreaks(s: Shift, card: CardShift | null): Map<Break, Break> {
   const out = new Map<Break, Break>();
@@ -205,10 +243,11 @@ function pairBreaks(s: Shift, card: CardShift | null): Map<Break, Break> {
 
 /** A shift that is only on the card. */
 export function CardPage({ c, onWrite }: { c: CardShift; onWrite: () => void }) {
-  const rows = [
+  const rows: { t: number; text: string; words?: string }[] = [
     { t: c.start, text: "Start" },
     ...(c.units ?? []).map((u) => ({ t: u.at, text: `Unit ${showReg(u.reg)}` })),
     ...c.breaks.map((b) => ({ t: b.from, text: `Break ${minutes((b.to as number) - b.from)}` })),
+    ...(c.drives ?? []).map((d) => ({ t: d.from, text: `Drive ${span(d.ms)}`, words: `to ${clock(d.to)}` })),
   ].sort((a, b) => a.t - b.t);
   rows.push({ t: c.end as number, text: "End" });
   return (
@@ -222,11 +261,16 @@ export function CardPage({ c, onWrite }: { c: CardShift; onWrite: () => void }) 
         {rows.map((r, i) => (
           <div key={i} className="line from-card">
             <b>{clock(r.t)}</b>
-            <span>{r.text}</span>
+            <span>
+              {r.text}
+              {r.words ? <small>{r.words}</small> : null}
+            </span>
           </div>
         ))}
+        <Moves c={c} />
       </div>
       <p className="fine">From the driver card, read only. Nothing written by hand.{c.waits ? " The end can still change with the next file." : ""}</p>
+      {c.drives ? null : <p className="fine">Open the card file again to see each drive.</p>}
       {c.note ? <p className="fine">Note: {c.note}</p> : null}
       <div className="time-buttons small">
         <button type="button" className="ghost" onClick={onWrite}>
@@ -248,10 +292,10 @@ function shiftClock(hhmm: string, by: number): string {
   return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
 }
 
-/** Writes a new line (`edit` null) or changes one. */
 /** The form opens where the line is, which can be below the edge of the screen. */
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "center" });
 
+/** Writes a new line (`edit` null) or changes one. */
 function LineForm({ log, change, now, s, edit, keep, onClose }: { log: Log; change: Change; now: number; s: Shift; edit: Edit | null; keep: (next: Shift) => string; onClose: () => void }) {
   const line = s.lines?.find((l) => l.id === edit?.key);
   const brk = edit?.kind === "break" ? s.breaks[Number(edit.key)] : undefined;

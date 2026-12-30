@@ -40,7 +40,11 @@ export type CardShift = Shift & {
   about?: boolean;
   /** The end can still grow: the driver types the rest in when the next shift starts. */
   waits?: boolean;
+  /** Driving, stretch by stretch. Not there if the file was read before the app kept it. */
+  drives?: CardDrive[];
 };
+/** `ms` is the driving in it: short stops lie inside, but do not count. */
+export type CardDrive = { from: number; to: number; ms: number };
 /** A truck. `checked`: the day of its last 8-week inspection. `due`: the Monday of the week it is due, if set by hand. */
 export type Unit = { reg: string; checked: number | null; due: number | null; temp: boolean };
 /** A height that went out with Send. It belongs to the shift it falls in, whatever is corrected later. */
@@ -497,7 +501,10 @@ export function problem(log: Log, s: Shift, now: number): string {
 export type CardPlan = { fresh: CardShift[]; better: CardShift[]; same: number };
 
 const meets = (a: Shift, b: Shift) => a.start < (b.end ?? Infinity) && (a.end ?? Infinity) > b.start;
-const plain = (c: CardShift) => JSON.stringify([c.start, c.end, c.km, c.waits, c.about, c.breaks, c.units, c.poa]);
+const plain = (c: CardShift) => JSON.stringify([c.start, c.end, c.km, c.waits, c.about, c.breaks, c.units, c.poa, c.drives]);
+
+/** The older file has the driving stretches of a shift that was kept without them. */
+const fuller = (c: CardShift, x: CardShift) => !!c.drives && !x.drives && c.start === x.start && c.end === x.end && c.drove?.ms === x.drove?.ms;
 
 /** What a card file would add to the card side. A newer file corrects an older one, never the other way round. */
 export function planCard(log: Log, card: CardShift[], now: number): CardPlan {
@@ -506,7 +513,7 @@ export function planCard(log: Log, card: CardShift[], now: number): CardPlan {
     const had = log.card.filter((x) => meets(x, c));
     if ((c.end as number) > now + MIN) continue;
     if (!had.length) out.fresh.push(c);
-    else if (had.some((x) => x.seen > c.seen) || (had.length === 1 && plain(had[0]) === plain(c))) out.same++;
+    else if (had.some((x) => (x.seen > c.seen && !fuller(c, x)) || (x.seen === c.seen && x.drives && !c.drives)) || (had.length === 1 && plain(had[0]) === plain(c))) out.same++;
     else out.better.push(c);
   }
   return out;
@@ -518,7 +525,7 @@ export function applyCard(log: Log, card: CardShift[], km: Record<string, number
   for (const c of card) {
     const had = next.filter((x) => meets(x, c));
     const note = had.map((x) => x.note).filter(Boolean).join(" ");
-    next = [...next.filter((x) => !had.includes(x)), { ...c, id: had[0]?.id ?? c.id, note }];
+    next = [...next.filter((x) => !had.includes(x)), { ...c, id: had[0]?.id ?? c.id, note, seen: Math.max(c.seen, ...had.map((x) => x.seen)) }];
   }
   const days = { ...log.km };
   // The day the card was read on can still grow.
@@ -642,12 +649,17 @@ function cleanCard(v: unknown): CardShift | null {
   const s = cleanShift(v);
   const c = v as Partial<CardShift>;
   if (!s || s.end === null) return null;
+  const drives = (Array.isArray(c.drives) ? c.drives : []).flatMap((d: Partial<CardDrive> | null): CardDrive[] => {
+    const [from, to] = [time(d?.from), time(d?.to)];
+    return from !== null && to !== null && to > from && typeof d?.ms === "number" && d.ms > 0 ? [{ from, to, ms: d.ms }] : [];
+  });
   return {
     ...s,
     seen: typeof c.seen === "number" ? c.seen : 0,
     ...(typeof c.km === "number" && c.km >= 0 ? { km: c.km } : {}),
     ...(c.about === true ? { about: true } : {}),
     ...(c.waits === true ? { waits: true } : {}),
+    ...(Array.isArray(c.drives) ? { drives } : {}),
   };
 }
 
