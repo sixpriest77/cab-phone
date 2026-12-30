@@ -9,6 +9,7 @@ import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
 import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { takeShared } from "@/lib/cab/card-file";
 import { serviceSign } from "@/lib/cab/shift-log";
+import { GUIDE_STEPS, type GuideStep, PANEL_HASH, type Phone, SetupGuide, fromIcon, hasBluetooth, panelCode, thisPhone } from "@/components/cab/setup-guide";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
   NORDIC_RX,
@@ -122,6 +123,11 @@ type Saved = {
   onlySerious: boolean;
   /** Events the driver said are not theirs, with the time they come back. */
   muted: Record<string, number>;
+  /** false: this driver has no panel, the height shows on the phone only. null: not asked yet. */
+  hasPanel: boolean | null;
+  phone: Phone | null;
+  /** Where the setup guide stands. null: not decided yet, see firstGuide. */
+  guide: GuideStep | null;
 };
 
 const EXAMPLE = exampleJourney();
@@ -149,7 +155,24 @@ const DEFAULTS: Saved = {
   quick: "",
   onlySerious: false,
   muted: {},
+  hasPanel: null,
+  phone: null,
+  guide: null,
 };
+
+/** What the guide does when the app opens. Someone already using the app never sees it by itself. */
+function firstGuide(s: Saved): Saved {
+  // The link copied for Bluefy or Chrome: the questions are answered already.
+  const link = window.location.hash === PANEL_HASH;
+  if (link) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  if (s.pair) return s.guide ? s : { ...s, hasPanel: true, guide: "done" };
+  if (link) return { ...s, hasPanel: true, phone: thisPhone(), guide: hasBluetooth() ? "connect" : "browser" };
+  if (s.guide) return s;
+  if (s.sent || Object.keys(s.trailers).length) return { ...s, guide: "done" };
+  // The icon on an iPhone keeps its own data and never has Bluetooth: no panel, and nothing to install.
+  if (fromIcon() && thisPhone() === "iphone" && !hasBluetooth()) return { ...s, phone: "iphone", hasPanel: false, guide: "team" };
+  return { ...s, phone: thisPhone(), guide: "ask" };
+}
 
 
 type BleChar = {
@@ -180,9 +203,24 @@ type BleDevice = {
   watchAdvertisements?: (opts?: { signal?: AbortSignal }) => Promise<void>;
 };
 
+type ChooserOptions = {
+  acceptAllDevices?: boolean;
+  filters?: ({ services: string[] } | { name: string } | { namePrefix: string })[];
+  optionalServices?: string[];
+};
+
+/** What the phone's Bluetooth list shows: only this phone's own panel when its code is known, else every Cab Card. */
+function chooserFor(pair: Pair | null): ChooserOptions {
+  const own = pair && panelCode(pair.name);
+  return {
+    filters: own ? [{ name: pair.name }] : [{ services: [NORDIC_UART] }, { namePrefix: "Cab Card" }],
+    optionalServices: [NORDIC_UART],
+  };
+}
+
 type BluetoothApi = {
   getDevices?: () => Promise<BleDevice[]>;
-  requestDevice: (opts: { acceptAllDevices?: boolean; optionalServices?: string[] }) => Promise<BleDevice>;
+  requestDevice: (opts: ChooserOptions) => Promise<BleDevice>;
 };
 
 function bluetooth(): BluetoothApi | undefined {
@@ -315,6 +353,9 @@ function loadSaved(): Saved {
       quick: typeof parsed.quick === "string" ? parsed.quick.slice(0, 600) : "",
       onlySerious: parsed.onlySerious === true,
       muted: cleanMuted(parsed.muted),
+      hasPanel: typeof parsed.hasPanel === "boolean" ? parsed.hasPanel : null,
+      phone: parsed.phone === "iphone" || parsed.phone === "android" ? parsed.phone : null,
+      guide: GUIDE_STEPS.find((g) => g === parsed.guide) ?? null,
     };
   } catch {
     return DEFAULTS;
@@ -382,6 +423,7 @@ export function CabApp() {
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   const [listMsg, setListMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmChange, setConfirmChange] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmHide, setConfirmHide] = useState<string | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
@@ -406,6 +448,10 @@ export function CabApp() {
     setPaused(on);
   }
   const listened = useRef(new WeakSet<BleDevice>());
+  /** Counts "Change panel": whatever began before it (a connect, a Send) must not end up on the old panel. */
+  const panelChanges = useRef(0);
+  /** This phone cannot reach the saved panel by itself: the driver has to pick it from the list. */
+  const [needsTap, setNeedsTap] = useState(false);
   const [fw, setFw] = useState("");
   /** The weather place name the panel says it has (from its notify), null until it says. */
   const [panelLoc, setPanelLoc] = useState<string | null>(null);
@@ -430,7 +476,7 @@ export function CabApp() {
   const lastCheck = useRef(0);
 
   useEffect(() => {
-    setSaved(loadSaved());
+    setSaved(firstGuide(loadSaved()));
     setReady(true);
   }, []);
 
@@ -611,11 +657,14 @@ export function CabApp() {
       const row = await shared.lookup(id);
       if (row) return `${id} is already on the shared list: ${heightText(row)}. Check it, then send again.`;
     }
+    const noPanel = saved.hasPanel === false;
     // The quick window never opens the Bluetooth list; the Send button on the Height page still may.
-    if (!deviceRef.current?.gatt?.connected || !rxRef.current) await reconnectFromTap(!over, true);
+    if (!noPanel && (!deviceRef.current?.gatt?.connected || !rxRef.current)) await reconnectFromTap(!over, true);
     const next: Sent = { feet: spec.feet, inches: spec.inches, trailer: id, fromList: isKnown };
-    justSent.current = { next, until: Date.now() + SETTLE_MS };
-    const ok = await writePanel("height", heightBody(next), (e) => matches(e, next)).catch(() => false);
+    const changes = panelChanges.current;
+    if (!noPanel) justSent.current = { next, until: Date.now() + SETTLE_MS };
+    const ok = noPanel || (await writePanel("height", heightBody(next), (e) => matches(e, next)).catch(() => false));
+    if (changes !== panelChanges.current) return "NOT SENT: the panel was changed meanwhile. Check the panel, then send again.";
     if (!ok) {
       justSent.current = null;
       return "NOT SENT: the panel is not connected, so its height did not change. Tap the Bluetooth icon at the top, then send again.";
@@ -744,15 +793,20 @@ export function CabApp() {
     }
   }
 
-  async function attach(device: BleDevice) {
+  async function attach(device: BleDevice, mine = saved.pair) {
     setLinkStatus("connecting");
     setLinkMsg("");
     attaching.current = device;
+    const changes = panelChanges.current;
+    // Another panel than this phone's own never gets connected by a wrong pick; that takes Change panel.
+    const own = panelCode(mine?.name);
+    const other = panelCode(device.name);
+    if (own && other && own !== other) throw new Error(`That is panel ${other}, yours is ${own}. To switch, use Change panel in Settings.`);
     const server = await device.gatt?.connect();
     if (!server) throw new Error("no gatt");
     const service = await server.getPrimaryService(NORDIC_UART);
     const rx = await service.getCharacteristic(NORDIC_RX);
-    if (blocked.current) {
+    if (blocked.current || changes !== panelChanges.current) {
       device.gatt?.disconnect?.();
       throw new Error("search stopped");
     }
@@ -785,7 +839,8 @@ export function CabApp() {
     diag(`Connected to ${pair.name}.`);
     wantLink.current = true;
     deviceRef.current = device;
-    setSaved((s) => ({ ...s, pair }));
+    setNeedsTap(false);
+    setSaved((s) => ({ ...s, pair, hasPanel: true, guide: s.guide === "connect" || s.guide === "help" ? "mine" : s.guide }));
     setLinkStatus("on");
     setLinkMsg(`Linked to ${pair.name}. It stays linked while this page is open.`);
     if (!listened.current.has(device)) {
@@ -881,7 +936,7 @@ export function CabApp() {
   const device0HasAdverts = useRef(true);
   /** While the search is stopped only a Send may try (once); the icons start it again with startSearch. */
   async function reconnectFromTap(gesture: boolean, sending = false) {
-    if (pausedRef.current && !sending) return;
+    if ((pausedRef.current && !sending) || saved.hasPanel === false) return;
     const api = bluetooth();
     if (!api) {
       setLinkMsg("Bluetooth needs Chrome on the phone.");
@@ -890,6 +945,16 @@ export function CabApp() {
     if (deviceRef.current?.gatt?.connected && rxRef.current) {
       setLinkStatus("on");
       return;
+    }
+    if (!gesture && !deviceRef.current) {
+      if (!saved.pair?.id) return;
+      if (!api.getDevices) {
+        // Nothing to search with: this phone needs a tap and the list every time the app opens.
+        if (!needsTap) diag("This Chrome cannot remember devices (no getDevices).");
+        forceChooser.current = true;
+        setNeedsTap(true);
+        return;
+      }
     }
     // A connect already running: let it finish. A tap opens the list only when the panel is not remembered.
     if (connecting.current && !(gesture && forceChooser.current)) return;
@@ -903,7 +968,7 @@ export function CabApp() {
     try {
       if (gesture && forceChooser.current) {
         forceChooser.current = false;
-        const device = await api.requestDevice({ acceptAllDevices: true, optionalServices: [NORDIC_UART] });
+        const device = await api.requestDevice(chooserFor(saved.pair));
         if (gen !== linkGen.current) return;
         await attach(device);
         return;
@@ -924,7 +989,11 @@ export function CabApp() {
         device0HasAdverts.current = !!device.watchAdvertisements;
         if (!device.gatt?.connected) {
           setLinkMsg("Looking for the panel\u2026");
-          await waitForAdvert(device, 15000);
+          // Not proven yet that an iPhone browser reports the panel's adverts: then try to connect without one.
+          const apple = thisPhone() === "iphone";
+          await waitForAdvert(device, apple ? 5000 : 15000).catch((err) => {
+            if (!apple || gen !== linkGen.current) throw err;
+          });
           if (gen !== linkGen.current) return;
           diag("Panel heard, connecting.");
         }
@@ -932,6 +1001,7 @@ export function CabApp() {
         return;
       }
       forceChooser.current = true;
+      setNeedsTap(true);
       setLinkStatus("off");
       setLinkMsg("Tap again and choose Cab Card.");
     } catch (err) {
@@ -966,34 +1036,78 @@ export function CabApp() {
     }
   }
 
-  async function pairNew() {
+  /** Opens the phone's Bluetooth list at once. all: every device, for a panel the short list does not show. */
+  async function pairNew(all = false, pair = saved.pair) {
     const api = bluetooth();
     if (!api) {
-      setLinkMsg("Bluetooth needs Chrome on Android. The phone stays on the internet either way.");
+      setLinkMsg(thisPhone() === "iphone" ? "Bluetooth needs the Bluefy app on an iPhone." : "Bluetooth needs Chrome on Android.");
       return;
     }
+    // A quiet search still running gives way to this tap.
+    const gen = ++linkGen.current;
+    advertStop.current?.abort();
+    connecting.current = true;
+    pauseSearch(false);
+    wantLink.current = true;
+    setLinkStatus("connecting");
+    setLinkMsg("");
     try {
-      const device = await api.requestDevice({ acceptAllDevices: true, optionalServices: [NORDIC_UART] });
-      blocked.current = false;
-      await attach(device);
+      const device = await api.requestDevice(all ? { acceptAllDevices: true, optionalServices: [NORDIC_UART] } : chooserFor(pair));
+      if (gen !== linkGen.current) return;
+      await attach(device, pair);
     } catch (err) {
+      if (gen !== linkGen.current) return;
       const message = err instanceof Error ? err.message : "";
-      if (/cancel/i.test(message)) return;
+      diag(`Connect failed: ${message || String(err)}`);
+      wantLink.current = !!pair;
+      forceChooser.current = true;
+      setNeedsTap(true);
       setLinkStatus("off");
-      setLinkMsg("Could not pair. The panel needs the Nordic UART service.");
+      const closed = /cancel/i.test(message) || (err instanceof DOMException && err.name === "NotFoundError");
+      setLinkMsg(/^That is panel/.test(message) ? message : closed ? "No panel chosen." : "Could not connect. Check that the panel is on and near, then try again.");
+    } finally {
+      if (gen === linkGen.current) connecting.current = false;
     }
   }
 
-  function forgetPanel() {
+  /** Forget this panel and really hang up, so nothing more can reach it. The picture is empty until a height is known again. */
+  function leavePanel() {
+    panelChanges.current++;
+    linkGen.current++;
+    connecting.current = false;
+    advertStop.current?.abort();
     pauseSearch(false);
     wantLink.current = false;
     forceChooser.current = false;
+    justSent.current = null;
+    lastTap.current = null;
+    const old = [deviceRef.current, attaching.current];
     deviceRef.current = null;
+    attaching.current = null;
     dropLink();
+    for (const device of old) device?.gatt?.disconnect?.();
+    setPanelPage(null);
+    setNeedsTap(false);
     setFw("");
     setLinkStatus("off");
-    setSaved((s) => ({ ...s, pair: null }));
-    setLinkMsg("Forgotten. Pair a panel when you want a new one.");
+    setLinkMsg("");
+    setSaved((s) => ({ ...s, pair: null, sent: null }));
+  }
+
+  /** Needs a tap: the list for the new panel opens at once. Closed without a choice, no panel is connected. */
+  function changePanel() {
+    leavePanel();
+    void pairNew(false, null);
+  }
+
+  function setHasPanel(yes: boolean) {
+    if (yes !== (saved.hasPanel ?? true)) leavePanel();
+    setSaved((s) => ({ ...s, hasPanel: yes }));
+  }
+
+  function goGuide(guide: GuideStep) {
+    setLinkMsg("");
+    setSaved((s) => ({ ...s, guide }));
   }
 
   // Trailer list (Settings). Known trailers set the height by themselves on the Height page.
@@ -1024,7 +1138,7 @@ export function CabApp() {
 
   function changeTrailer(id: string, spec: Spec) {
     setSaved((s) => ({ ...s, trailers: { ...s.trailers, [id]: clampHeight(spec.feet, spec.inches) } }));
-    setListMsg(`${id} \u2192 ${heightText(spec)}. Press Send on the Height page to put it on the panel.`);
+    setListMsg(`${id} \u2192 ${heightText(spec)}. Press ${saved.hasPanel === false ? "Show on the Height page to see it" : "Send on the Height page to put it on the panel"}.`);
   }
 
   function dropTrailer(id: string) {
@@ -1280,7 +1394,8 @@ export function CabApp() {
   }, [linkStatus]);
 
   function openTab(next: "height" | "roads" | "weather" | "settings") {
-    void reconnectFromTap(true);
+    // Without a known panel a page button is no reason to open the Bluetooth list.
+    if (saved.pair) void reconnectFromTap(true);
     setTab(next);
     if (next === "settings") return;
     const page = next === "height" ? 0 : next === "roads" ? 1 : 2;
@@ -1419,7 +1534,15 @@ export function CabApp() {
             sub: `${picked.hits.length} event${picked.hits.length === 1 ? "" : "s"} on this route.${hiddenEvents.length ? ` ${hiddenEvents.length} hidden by you.` : ""} An empty list is not an all-clear.`,
           };
 
-  const lit = linkStatus === "on" ? panelPage : null;
+  const noPanel = saved.hasPanel === false;
+  const lit = noPanel ? saved.page : linkStatus === "on" ? panelPage : null;
+  const guide = ready && !menuOpen && saved.guide && saved.guide !== "done" ? saved.guide : null;
+  /** The panel's icon: a phone that never had a panel, or cannot remember it, gets the list with one tap. */
+  const tapLink = () => {
+    if (linkStatus === "on") return;
+    if (!saved.pair || needsTap) void pairNew();
+    else startSearch(true);
+  };
 
   const badge = paused && linkStatus === "off" ? "paused" : linkStatus;
   /** Shows what a tap does: crossed out = stop searching, blue = search again. Nothing to stop once connected. */
@@ -1450,7 +1573,7 @@ export function CabApp() {
         void reconnectFromTap(false);
       }}
     >
-      <div className={menuOpen ? "cab-wrap open" : "cab-wrap"}>
+      <div className={menuOpen || guide ? "cab-wrap open" : "cab-wrap"}>
         <section className="top">
           <div className="wordmark">
             <div>
@@ -1463,10 +1586,8 @@ export function CabApp() {
               className={`link-badge ${badge}`}
               aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : paused ? "Search stopped, tap to search again" : "Panel not connected, tap to connect"}
               title={linkMsg || undefined}
-              onClick={() => {
-                if (linkStatus === "on") return;
-                startSearch(true);
-              }}
+              hidden={noPanel}
+              onClick={tapLink}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
@@ -1480,10 +1601,8 @@ export function CabApp() {
             className={`link-badge corner ${badge}`}
             aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : paused ? "Search stopped, tap to search again" : "Panel not connected, tap to connect"}
             title={linkMsg || undefined}
-            onClick={() => {
-              if (linkStatus === "on") return;
-              startSearch(true);
-            }}
+            hidden={noPanel}
+            onClick={tapLink}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
@@ -1564,11 +1683,45 @@ export function CabApp() {
               ) : null}
             </button>
           </div>
+          {saved.pair && needsTap && linkStatus !== "on" && !menuOpen && !guide ? (
+            <button type="button" className="solid connect-now" onClick={tapLink}>
+              Connect to the panel
+            </button>
+          ) : null}
         </section>
+
+        {guide ? (
+          <section className="panel">
+            <SetupGuide
+              step={guide}
+              phone={saved.phone ?? thisPhone()}
+              hasPanel={saved.hasPanel}
+              code={panelCode(saved.pair?.name)}
+              connecting={linkStatus === "connecting"}
+              message={linkStatus === "off" ? linkMsg : ""}
+              joined={!!shared.view.code}
+              onPhone={(phone) => setSaved((s) => ({ ...s, phone }))}
+              onHasPanel={(yes) => {
+                setHasPanel(yes);
+                const iphone = (saved.phone ?? thisPhone()) === "iphone";
+                goGuide(yes ? (linkStatus === "on" ? "mine" : hasBluetooth() ? "connect" : "browser") : iphone && !fromIcon() ? "icon" : shared.view.code ? "ready" : "team");
+              }}
+              onStep={goGuide}
+              onConnect={(all) => void pairNew(all)}
+              onChange={() => {
+                goGuide("connect");
+                changePanel();
+              }}
+              onJoin={shared.join}
+              onTrailer={() => setQuickOpen(true)}
+            />
+          </section>
+        ) : null}
 
         {quickOpen ? (
           <QuickEntry
             start={sent?.trailer ?? ""}
+            sending={!noPanel}
             trailers={saved.trailers}
             tractor={saved.tractor}
             onId={setQuickId}
@@ -1639,12 +1792,12 @@ export function CabApp() {
               <div className="field send-bar">
                 <p className="send-preview">{draftLine}</p>
                 <p className="fine">
-                  On the panel now: {sent ? `${sent.trailer || "no trailer"} \u2192 ${heightText(sent)}${sent.fromList ? " (from list)" : ""}` : "not sent yet"}.
+                  {noPanel ? "Showing now" : "On the panel now"}: {sent ? `${sent.trailer || "no trailer"} \u2192 ${heightText(sent)}${sent.fromList ? " (from list)" : ""}` : noPanel ? "nothing yet" : "not sent yet"}.
                   {draftSame ? " Same as above." : ""}
                 </p>
                 <div className="shift-row">
                   <button type="button" className="solid" disabled={!draft} onClick={() => void sendNow().then(setSendMsg)}>
-                    Send
+                    {noPanel ? "Show" : "Send"}
                   </button>
                 </div>
                 {sendMsg ? <p className="link-msg">{sendMsg}</p> : null}
@@ -2017,8 +2170,8 @@ export function CabApp() {
                 <summary>Panel</summary>
                 <div className="group-body">
               <p className="fine">
-                {saved.pair ? `Saved panel: ${saved.pair.name}.` : "No panel saved yet."}{" "}
-                {linkStatus === "on" ? "Connected." : linkStatus === "connecting" ? "Connecting…" : "Not connected."}
+                {noPanel ? "Used without a panel." : saved.pair ? `Saved panel: ${saved.pair.name}.` : "No panel saved yet."}{" "}
+                {noPanel ? "" : linkStatus === "on" ? "Connected." : linkStatus === "connecting" ? "Connecting…" : "Not connected."}
               </p>
               {bleDiag.length ? (
                 <p className="fine ble-diag">
@@ -2031,22 +2184,67 @@ export function CabApp() {
                 </p>
               ) : null}
               <div className="status-line">
-                <button type="button" className="solid" onClick={() => (saved.pair && linkStatus !== "on" ? startSearch(true) : void pairNew())}>
-                  {linkStatus === "connecting" ? "Connecting…" : saved.pair && linkStatus !== "on" ? "Connect saved" : saved.pair ? "Choose another" : "Pair panel"}
-                </button>
-                {saved.pair ? (
-                  <button type="button" className="ghost" onClick={forgetPanel}>
-                    Forget
+                {noPanel ? (
+                  <button
+                    type="button"
+                    className="solid"
+                    onClick={() => {
+                      setHasPanel(true);
+                      goGuide(hasBluetooth() ? "connect" : "browser");
+                      setMenuOpen(false);
+                    }}
+                  >
+                    I have a panel now
+                  </button>
+                ) : saved.pair ? (
+                  <>
+                    {linkStatus !== "on" ? (
+                      <button type="button" className="solid" onClick={tapLink}>
+                        {linkStatus === "connecting" ? "Connecting\u2026" : "Connect saved"}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => {
+                        if (!confirmChange) {
+                          setConfirmChange(true);
+                          window.setTimeout(() => setConfirmChange(false), 4000);
+                          return;
+                        }
+                        setConfirmChange(false);
+                        changePanel();
+                      }}
+                    >
+                      {confirmChange ? "Tap again to forget this panel" : "Change panel"}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="solid" onClick={() => void pairNew()}>
+                    {linkStatus === "connecting" ? "Connecting\u2026" : "Connect a panel"}
+                  </button>
+                )}
+                {!noPanel && linkStatus !== "on" && hasBluetooth() ? (
+                  <button type="button" className="ghost" onClick={() => void pairNew(true)}>
+                    Show all Bluetooth devices
                   </button>
                 ) : null}
-              </div>
-              {saved.pair && linkStatus !== "on" ? (
-                <div className="status-line">
-                  <button type="button" className="ghost" onClick={() => startSearch(true)}>
-                    Connect saved
+                {!noPanel && !saved.pair ? (
+                  <button type="button" className="ghost" onClick={() => setHasPanel(false)}>
+                    Use without a panel
                   </button>
-                </div>
-              ) : null}
+                ) : null}
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    goGuide("ask");
+                    setMenuOpen(false);
+                  }}
+                >
+                  Setup guide
+                </button>
+              </div>
               <p className="fine">
                 
                 {fw ? ` Panel software ${fw}.` : ""}
@@ -2178,6 +2376,7 @@ export function CabApp() {
  *  Empty: no trailer (truck only). Closing without OK changes nothing. */
 function QuickEntry({
   start,
+  sending,
   trailers,
   tractor,
   onId,
@@ -2185,6 +2384,8 @@ function QuickEntry({
   onClose,
 }: {
   start: string;
+  /** false without a panel: the height only shows on the phone. */
+  sending: boolean;
   trailers: Record<string, Spec>;
   tractor: Spec;
   /** The number being typed, so an unknown one is looked up on the shared list. */
@@ -2214,7 +2415,7 @@ function QuickEntry({
       return;
     }
     setBusy(true);
-    setMsg("Sending\u2026");
+    setMsg(sending ? "Sending\u2026" : "One moment\u2026");
     const wrong = await onOk({ id, spec: shown, fromList: !!known });
     setBusy(false);
     if (wrong) setMsg(wrong);
