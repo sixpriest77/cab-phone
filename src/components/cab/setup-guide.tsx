@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 /**
- * Leads a new driver through the setup, one card at a time, under the page buttons. It never covers the panel
- * picture or the buttons, so the height can be entered at any time. Every card can be skipped, and Settings opens it again.
+ * Leads a new driver through the setup, one card at a time, at the top of Settings. It never covers the panel
+ * picture or the page buttons. A new driver gets Settings opened on it; anyone else finds it under Settings > Panel.
  */
 export type Phone = "iphone" | "android";
 export type GuideStep = "ask" | "browser" | "connect" | "help" | "mine" | "icon" | "team" | "ready" | "done";
@@ -102,6 +102,11 @@ export function SetupGuide({
   const [name, setName] = useState("");
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
   const install = useInstall();
+  // Opened from further down in Settings: bring it into view.
+  const top = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (top.current && top.current.getBoundingClientRect().top < 0) top.current.scrollIntoView();
+  }, [step]);
   const link = `${SITE}${PANEL_HASH}`;
   const copy = () =>
     navigator.clipboard.writeText(link).then(
@@ -126,6 +131,7 @@ export function SetupGuide({
   if (step === "ask")
     return (
       <section className="guide" aria-label="Setup guide">
+        <span ref={top} />
         <h2>Welcome</h2>
         <p>Your phone</p>
         <div className="guide-two">
@@ -151,6 +157,7 @@ export function SetupGuide({
   if (step === "browser")
     return (
       <section className="guide" aria-label="Setup guide">
+        <span ref={top} />
         <h2>{phone === "iphone" ? "Get the Bluefy app" : "Open this in Chrome"}</h2>
         <p>{phone === "iphone" ? "Safari cannot use Bluetooth. Bluefy is a free browser that can." : "This browser cannot use Bluetooth. Chrome can."}</p>
         <ol>
@@ -179,6 +186,7 @@ export function SetupGuide({
   if (step === "connect")
     return (
       <section className="guide" aria-label="Setup guide">
+        <span ref={top} />
         <h2>Connect your panel</h2>
         <ol>
           <Item n={1}>Plug the panel in and stay near it.</Item>
@@ -205,6 +213,7 @@ export function SetupGuide({
   if (step === "help")
     return (
       <section className="guide" aria-label="Setup guide">
+        <span ref={top} />
         <h2>Cab Card not in the list?</h2>
         <ol>
           <Item n={1}>Is the panel plugged in?</Item>
@@ -226,6 +235,7 @@ export function SetupGuide({
   if (step === "mine")
     return (
       <section className="guide" aria-label="Setup guide">
+        <span ref={top} />
         <h2>
           Panel {code ? <em>{code}</em> : null} connected
         </h2>
@@ -240,6 +250,7 @@ export function SetupGuide({
   if (step === "icon")
     return (
       <section className="guide" aria-label="Setup guide">
+        <span ref={top} />
         <h2>Add to Home Screen</h2>
         {phone === "android" && install ? (
           <>
@@ -268,6 +279,7 @@ export function SetupGuide({
   if (step === "team")
     return (
       <section className="guide" aria-label="Setup guide">
+        <span ref={top} />
         <h2>Shared trailer list</h2>
         <p>With the team code you get every trailer height the other drivers saved.</p>
         <input value={team} aria-label="Team code" placeholder="Team code" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={40} onChange={(e) => setTeam(e.target.value)} />
@@ -287,6 +299,7 @@ export function SetupGuide({
   if (step === "ready")
     return (
       <section className="guide" aria-label="Setup guide">
+        <span ref={top} />
         <h2>{hasPanel ? "Ready" : "No panel"}</h2>
         <p>
           {hasPanel
