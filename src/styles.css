@@ -1004,7 +1004,7 @@ label.ghost {
 }
 
 /* Setup guide: under the page buttons, beside them in landscape. */
-.guide { font-size: 1.08rem; line-height: 1.4; }
+.guide { font-size: 1.08rem; line-height: 1.4; margin-bottom: 1.2rem; }
 .guide h2 { font-family: var(--font-display); font-weight: 700; font-size: 1.9rem; line-height: 1.1; margin: 0 0 0.6rem; }
 .guide h2 em { font-style: normal; color: var(--color-amber); letter-spacing: 0.06em; }
 .guide p { margin: 0 0 0.8rem; }
@@ -1034,4 +1034,8 @@ label.ghost {
 @media (orientation: landscape) and (max-height: 600px) {
   .invite { flex-direction: row; gap: 1.5rem; }
   .invite > svg { width: auto; height: calc(100dvh - 2rem); max-height: none; aspect-ratio: 1; }
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  /* No room beside the picture; the Bluetooth icon in the corner does the same with one tap. */
+  .connect-now { display: none; }
 }

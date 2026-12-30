@@ -166,10 +166,11 @@ const DEFAULTS: Saved = {
 function firstGuide(s: Saved, invite: Invite | null): Saved {
   // The link copied for Bluefy or Chrome: the questions are answered already.
   const link = invite?.panel === true;
-  if (s.pair) return s.guide ? s : { ...s, hasPanel: true, guide: "done" };
+  // Opened from Settings and left half way: it does not come back by itself.
+  if (s.pair) return { ...s, hasPanel: true, guide: "done" };
   if (link) return { ...s, hasPanel: true, phone: thisPhone(), guide: hasBluetooth() ? "connect" : "browser" };
-  if (s.guide) return s;
   if (s.sent || Object.keys(s.trailers).length) return { ...s, guide: "done" };
+  if (s.guide) return s;
   // The icon on an iPhone keeps its own data and never has Bluetooth: no panel, and nothing to install.
   if (fromIcon() && thisPhone() === "iphone" && !hasBluetooth()) return { ...s, phone: "iphone", hasPanel: false, guide: "team" };
   return { ...s, phone: thisPhone(), guide: "ask" };
@@ -483,7 +484,13 @@ export function CabApp() {
     // Out of the address bar at once, with the team code in it.
     if (invite) window.history.replaceState(null, "", window.location.pathname + window.location.search);
     setInvitedTeam(invite?.team ?? "");
-    setSaved(firstGuide(loadSaved(), invite));
+    const first = firstGuide(loadSaved(), invite);
+    setSaved(first);
+    // Only a new driver is led to the guide; for everyone else it waits in Settings.
+    if (first.guide !== "done") {
+      setTab("settings");
+      setMenuOpen(true);
+    }
     setReady(true);
     // The same address with another # does not load the page again by itself.
     const onHash = () => {
@@ -1125,8 +1132,11 @@ export function CabApp() {
     setSaved((s) => ({ ...s, hasPanel: yes }));
   }
 
+  /** The guide is part of Settings; when it ends, the main page is free again. */
   function goGuide(guide: GuideStep) {
     setLinkMsg("");
+    setTab("settings");
+    setMenuOpen(guide !== "done");
     setSaved((s) => ({ ...s, guide }));
   }
 
@@ -1556,7 +1566,12 @@ export function CabApp() {
 
   const noPanel = saved.hasPanel === false;
   const lit = noPanel ? saved.page : linkStatus === "on" ? panelPage : null;
-  const guide = ready && !menuOpen && saved.guide && saved.guide !== "done" ? saved.guide : null;
+  const guide = ready && saved.guide && saved.guide !== "done" ? saved.guide : null;
+  // Someone who already uses the app and leaves Settings is done with the guide; the next time Settings is just Settings.
+  const guideLeft = !!guide && !(menuOpen && tab === "settings") && (!!saved.pair || !!sent || Object.keys(saved.trailers).length > 0);
+  useEffect(() => {
+    if (guideLeft) setSaved((s) => ({ ...s, guide: "done" }));
+  }, [guideLeft]);
   /** The panel's icon: a phone that never had a panel, or cannot remember it, gets the list with one tap. */
   const tapLink = () => {
     if (linkStatus === "on") return;
@@ -1567,7 +1582,7 @@ export function CabApp() {
   const badge = paused && linkStatus === "off" ? "paused" : linkStatus;
   /** Shows what a tap does: crossed out = stop searching, blue = search again. Nothing to stop once connected. */
   const searchToggle = (where: "" | " corner") =>
-    saved.pair && linkStatus !== "on" ? (
+    saved.pair && !needsTap && linkStatus !== "on" ? (
       <button
         type="button"
         className={`search-toggle${where}`}
@@ -1593,7 +1608,7 @@ export function CabApp() {
         void reconnectFromTap(false);
       }}
     >
-      <div className={menuOpen || guide ? "cab-wrap open" : "cab-wrap"}>
+      <div className={menuOpen ? "cab-wrap open" : "cab-wrap"}>
         <section className="top">
           <div className="wordmark">
             <div>
@@ -1703,41 +1718,12 @@ export function CabApp() {
               ) : null}
             </button>
           </div>
-          {saved.pair && needsTap && linkStatus !== "on" && !menuOpen && !guide ? (
+          {saved.pair && needsTap && linkStatus !== "on" && !menuOpen ? (
             <button type="button" className="solid connect-now" onClick={tapLink}>
               Connect to the panel
             </button>
           ) : null}
         </section>
-
-        {guide ? (
-          <section className="panel">
-            <SetupGuide
-              step={guide}
-              phone={saved.phone ?? thisPhone()}
-              hasPanel={saved.hasPanel}
-              code={panelCode(saved.pair?.name)}
-              connecting={linkStatus === "connecting"}
-              message={linkStatus === "off" ? linkMsg : ""}
-              teamCode={shared.view.code}
-              named={!!shared.view.name}
-              onPhone={(phone) => setSaved((s) => ({ ...s, phone }))}
-              onHasPanel={(yes) => {
-                setHasPanel(yes);
-                const iphone = (saved.phone ?? thisPhone()) === "iphone";
-                goGuide(yes ? (linkStatus === "on" ? "mine" : hasBluetooth() ? "connect" : "browser") : iphone && !fromIcon() ? "icon" : shared.view.code && shared.view.name ? "ready" : "team");
-              }}
-              onStep={goGuide}
-              onConnect={(all) => void pairNew(all)}
-              onChange={() => {
-                goGuide("connect");
-                changePanel();
-              }}
-              onJoin={shared.join}
-              onTrailer={() => setQuickOpen(true)}
-            />
-          </section>
-        ) : null}
 
         {qrOpen ? <InviteQr team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setQrOpen(false)} /> : null}
         {quickOpen ? (
@@ -2017,6 +2003,32 @@ export function CabApp() {
 
           {tab === "settings" && (
             <div className="sheet settings">
+              {guide ? (
+                <SetupGuide
+                  step={guide}
+                  phone={saved.phone ?? thisPhone()}
+                  hasPanel={saved.hasPanel}
+                  code={panelCode(saved.pair?.name)}
+                  connecting={linkStatus === "connecting"}
+                  message={linkStatus === "off" ? linkMsg : ""}
+                  teamCode={shared.view.code}
+                  named={!!shared.view.name}
+                  onPhone={(phone) => setSaved((s) => ({ ...s, phone }))}
+                  onHasPanel={(yes) => {
+                    setHasPanel(yes);
+                    const iphone = (saved.phone ?? thisPhone()) === "iphone";
+                    goGuide(yes ? (linkStatus === "on" ? "mine" : hasBluetooth() ? "connect" : "browser") : iphone && !fromIcon() ? "icon" : shared.view.code && shared.view.name ? "ready" : "team");
+                  }}
+                  onStep={goGuide}
+                  onConnect={(all) => void pairNew(all)}
+                  onChange={() => {
+                    goGuide("connect");
+                    changePanel();
+                  }}
+                  onJoin={shared.join}
+                  onTrailer={() => setQuickOpen(true)}
+                />
+              ) : null}
               <button type="button" className="solid invite-open" onClick={() => setQrOpen(true)}>
                 Show QR code for another driver
               </button>
@@ -2216,7 +2228,6 @@ export function CabApp() {
                     onClick={() => {
                       setHasPanel(true);
                       goGuide(hasBluetooth() ? "connect" : "browser");
-                      setMenuOpen(false);
                     }}
                   >
                     I have a panel now
@@ -2264,7 +2275,6 @@ export function CabApp() {
                   className="ghost"
                   onClick={() => {
                     goGuide("ask");
-                    setMenuOpen(false);
                   }}
                 >
                   Setup guide
