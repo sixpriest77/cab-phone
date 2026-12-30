@@ -17,7 +17,7 @@
     "method": "POST",
     "enctype": "multipart/form-data",
     "params": {
-      "files": [{ "name": "card", "accept": ["application/octet-stream", "application/zip", "application/x-zip-compressed", ".ddd", ".c1b", ".tgd", ".zip"] }]
+      "files": [{ "name": "card", "accept": ["*/*"] }]
     }
   }
 }
