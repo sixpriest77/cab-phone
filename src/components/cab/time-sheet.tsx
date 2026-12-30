@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AVERAGE_MAX,
-  type Break,
-  type Drove,
+  type CardShift,
   EMPTY_LOG,
   HOUR,
   LOG_KEY,
   type Log,
   MIN,
+  OLD_LOG_KEY,
   SHORT_RESTS_MAX,
   type Shift,
   TWO_WEEKS_DRIVE,
   WEEK_DRIVE,
   WEEK_MAX,
   addSend,
+  allShifts,
   applyCard,
   average,
   breakDue,
@@ -21,24 +22,24 @@ import {
   cleanLog,
   clock,
   currentShift,
-  dayDriveMax,
   dayStart,
   driving,
-  dropShift,
   endShift,
+  floorMin,
   goodBreaks,
+  hasDriveLines,
+  kmBetween,
   mergeLog,
-  nearClock,
+  miles,
+  newLine,
   newShift,
   nextClock,
   nextUp,
-  planCard,
   openBreak,
+  planCard,
   problem,
+  putLine,
   putShift,
-  readDrive,
-  restAfter,
-  sendsIn,
   shortRests,
   span,
   startShift,
@@ -48,6 +49,9 @@ import {
   weekWorked,
   worked,
 } from "@/lib/cab/shift-log";
+import { DriveCard, DriveFacts, Fact, Sure, dayName } from "@/components/cab/time-parts";
+import { CardPage, ShiftPage } from "@/components/cab/time-page";
+import { UnitBox, UnitView } from "@/components/cab/time-unit";
 import { type CardRead, readCardFiles } from "@/lib/cab/card-file";
 
 type Change = (change: (log: Log) => Log) => void;
@@ -70,7 +74,8 @@ export function useShiftLog(): ShiftLog {
       }
     };
     try {
-      load(localStorage.getItem(LOG_KEY));
+      // The older log is read once and left as it is, so nothing is lost if an older version has to come back.
+      load(localStorage.getItem(LOG_KEY) ?? localStorage.getItem(OLD_LOG_KEY));
     } catch {
       setFailed(true);
     }
@@ -87,7 +92,7 @@ export function useShiftLog(): ShiftLog {
     if (!ready) return;
     try {
       const text = JSON.stringify(log);
-      if (localStorage.getItem(LOG_KEY) !== text && (log.shifts.length || log.sends.length || localStorage.getItem(LOG_KEY))) localStorage.setItem(LOG_KEY, text);
+      if (localStorage.getItem(LOG_KEY) !== text && (text !== JSON.stringify(EMPTY_LOG) || localStorage.getItem(LOG_KEY))) localStorage.setItem(LOG_KEY, text);
       setFailed(false);
     } catch {
       setFailed(true);
@@ -113,44 +118,23 @@ function useNow(): number {
   return now;
 }
 
-/** A button that asks for a second tap. */
-function Sure({ label, ask, className, onYes }: { label: string; ask: string; className: string; onYes: () => void }) {
-  const [sure, setSure] = useState(false);
-  useEffect(() => {
-    if (!sure) return;
-    const id = window.setTimeout(() => setSure(false), 4000);
-    return () => window.clearTimeout(id);
-  }, [sure]);
-  return (
-    <button type="button" className={sure ? `${className} sure` : className} onClick={() => (sure ? (setSure(false), onYes()) : setSure(true))}>
-      {sure ? ask : label}
-    </button>
-  );
-}
 
-function Fact({ label, value, hot }: { label: string; value: string; hot?: boolean }) {
-  return (
-    <div className={hot ? "time-card hot" : "time-card"}>
-      <span className="fine">{label}</span>
-      <b>{value}</b>
-    </div>
-  );
-}
-
-const dayName = (t: number) => new Date(t).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 
 export function TimeSheet({ data, shared, onSharedDone }: { data: ShiftLog; shared: Blob[] | null; onSharedDone: () => void }) {
   const now = useNow();
   const [view, setView] = useState<"now" | "calendar" | "rules">(shared ? "calendar" : "now");
   const [day, setDay] = useState<number | null>(null);
   const [card, setCard] = useState<CardRead | "reading" | null>(null);
-  /** The shifts as they were before the card file, until the page is left. */
-  const [undo, setUndo] = useState<Shift[] | null>(null);
+  /** The card side as it was before the file, until the page is left. */
+  const [undo, setUndo] = useState<Pick<Log, "card" | "km"> | null>(null);
+  /** The truck page: the registration to open, "" for a new one. */
+  const [unit, setUnit] = useState<string | null>(null);
   const [cardMsg, setCardMsg] = useState("");
   const { log, change, failed } = data;
   const openCard = async (files: Blob[]) => {
     setView("calendar");
     setDay(null);
+    setUnit(null);
     setCardMsg("");
     setUndo(null);
     setCard("reading");
@@ -163,6 +147,7 @@ export function TimeSheet({ data, shared, onSharedDone }: { data: ShiftLog; shar
   }, [shared]);
   const show = (next: typeof view) => {
     setDay(null);
+    setUnit(null);
     setCard(null);
     setUndo(null);
     setCardMsg("");
@@ -182,10 +167,12 @@ export function TimeSheet({ data, shared, onSharedDone }: { data: ShiftLog; shar
           The phone could not save the log. Free up some space.
         </p>
       ) : null}
-      {day !== null ? (
-        <DayView log={log} change={change} now={now} day={day} onBack={() => setDay(null)} />
+      {unit !== null ? (
+        <UnitView key={unit} log={log} change={change} now={now} start={unit} onDone={() => setUnit(null)} />
+      ) : day !== null ? (
+        <DayView key={day} log={log} change={change} now={now} day={day} onDay={setDay} onNow={() => show("now")} />
       ) : view === "now" ? (
-        <NowView log={log} change={change} now={now} onTimes={(s) => setDay(dayStart(s.start))} />
+        <NowView log={log} change={change} now={now} onDay={setDay} onUnit={setUnit} />
       ) : view === "calendar" ? (
         card ? (
           <CardView
@@ -193,10 +180,10 @@ export function TimeSheet({ data, shared, onSharedDone }: { data: ShiftLog; shar
             read={card}
             now={now}
             onCancel={() => setCard(null)}
-            onAdd={(shifts) => {
+            onAdd={(shifts, km) => {
               void navigator.storage?.persist?.().catch(() => undefined);
-              setUndo(log.shifts);
-              change((l) => applyCard(l, shifts));
+              setUndo({ card: log.card, km: log.km });
+              change((l) => applyCard(l, shifts, km));
               setCardMsg(`${shifts.length} shift${shifts.length === 1 ? "" : "s"} put in from the card.`);
               setCard(null);
             }}
@@ -211,7 +198,7 @@ export function TimeSheet({ data, shared, onSharedDone }: { data: ShiftLog; shar
                   type="button"
                   className="ghost"
                   onClick={() => {
-                    change((l) => ({ ...l, shifts: undo }));
+                    change((l) => ({ ...l, ...undo }));
                     setUndo(null);
                     setCardMsg("Taken out again.");
                   }}
@@ -229,111 +216,6 @@ export function TimeSheet({ data, shared, onSharedDone }: { data: ShiftLog; shar
   );
 }
 
-/* ---------- Driving time ---------- */
-
-/** What was chosen last time: does the tacho show the time since the last break, or of the whole shift? */
-const WHOLE_KEY = "cab-drive-whole";
-
-function wholeShift(): boolean {
-  try {
-    return localStorage.getItem(WHOLE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function DriveKind({ whole, onChange }: { whole: boolean; onChange: (whole: boolean) => void }) {
-  return (
-    <div className="drive-kind">
-      {[false, true].map((w) => (
-        <button
-          key={String(w)}
-          type="button"
-          className={w === whole ? "chip on" : "chip"}
-          onClick={() => {
-            try {
-              localStorage.setItem(WHOLE_KEY, w ? "1" : "0");
-            } catch {
-              /* only the choice is not remembered */
-            }
-            onChange(w);
-          }}
-        >
-          {w ? "Whole shift" : "Since break"}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Puts the colon in while typing: 350 becomes 3:50. */
-function driveText(text: string): string {
-  const d = text.replace(/\D/g, "").replace(/^0+(?=\d{3})/, "").slice(0, 4);
-  return d.length > 2 ? `${d.slice(0, -2)}:${d.slice(-2)}` : d;
-}
-
-function DriveInput({ value, onChange, onEnter }: { value: string; onChange: (v: string) => void; onEnter?: () => void }) {
-  return (
-    <input
-      className="drive-input"
-      inputMode="numeric"
-      autoComplete="off"
-      enterKeyHint="done"
-      placeholder="0:00"
-      aria-label="Driving time on the tacho"
-      value={value}
-      onChange={(e) => onChange(driveText(e.target.value))}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") onEnter?.();
-      }}
-    />
-  );
-}
-
-/** One number off the tacho, at a break or after the shift. Leaving it empty is fine. */
-function DriveCard({ onSave }: { onSave: (d: Drove) => string }) {
-  const [text, setText] = useState("");
-  const [whole, setWhole] = useState(wholeShift);
-  const [msg, setMsg] = useState("");
-  const save = () => {
-    const ms = readDrive(text);
-    setMsg(ms === null ? "Type it like 3:50." : onSave({ ms, whole }));
-  };
-  return (
-    <div className="drive-card">
-      <div>
-        <span>Driving on the tacho</span>
-        <DriveInput
-          value={text}
-          onChange={(v) => {
-            setMsg("");
-            setText(v);
-          }}
-          onEnter={save}
-        />
-        <button type="button" className="solid" disabled={!text} onClick={save}>
-          OK
-        </button>
-      </div>
-      <DriveKind whole={whole} onChange={setWhole} />
-      {msg ? <p className="link-msg warn">{msg}</p> : null}
-    </div>
-  );
-}
-
-/** Driven so far and what is left of the day. */
-function DriveFacts({ log, s, now }: { log: Log; s: Shift; now: number }) {
-  const d = driving(s, now);
-  if (d.total === null) return null;
-  const { max, hot } = dayDriveMax(log, s, now);
-  return (
-    <>
-      <Fact label={`Driven, at ${clock(d.at)}`} value={`${span(d.total)}${d.gap ? "+" : ""}`} hot={hot} />
-      <Fact label={`Left of ${max / HOUR} h`} value={d.gap ? "--" : span(max - d.total)} hot={hot} />
-    </>
-  );
-}
-
 /* ---------- Now ---------- */
 
 /** Saves a changed shift, or says what is wrong with it. */
@@ -343,20 +225,44 @@ function saveIn(log: Log, change: Change, next: Shift, now: number): string {
   return wrong;
 }
 
-function NowView({ log, change, now, onTimes }: { log: Log; change: Change; now: number; onTimes: (s: Shift) => void }) {
+/** Turns the pages of the log. */
+function PageHead({ log, day, until = day, onDay, onNow }: { log: Log; day: number; /** The page before is the last one that starts before this. */ until?: number; onDay: (day: number) => void; onNow?: () => void }) {
+  const days = allShifts(log).map((s) => dayStart(s.start));
+  const before = days.filter((d) => d < until).pop();
+  const after = days.find((d) => d > day);
+  return (
+    <div className="month">
+      <button type="button" className="ghost" aria-label="Page before" disabled={before === undefined} onClick={() => before !== undefined && onDay(before)}>
+        {"\u2039"}
+      </button>
+      <b>{dayName(day)}</b>
+      <button type="button" className="ghost" aria-label="Page after" disabled={!onNow} onClick={() => (after !== undefined ? onDay(after) : onNow?.())}>
+        {"\u203a"}
+      </button>
+    </div>
+  );
+}
+
+function NowView({ log, change, now, onDay, onUnit }: { log: Log; change: Change; now: number; onDay: (day: number) => void; onUnit: (reg: string) => void }) {
+  const [writing, setWriting] = useState(false);
   const s = currentShift(log);
-  const last = log.shifts[log.shifts.length - 1];
   const start = () => {
     // Asks the browser not to clear the log when the phone runs low on space.
     void navigator.storage?.persist?.().catch(() => undefined);
     change((l) => startShift(l, Date.now()));
   };
   if (!s) {
+    const all = allShifts(log);
+    const last = all[all.length - 1];
+    const mine = log.shifts[log.shifts.length - 1] === last;
     const lastDriven = last ? driving(last, now) : { total: null, gap: false };
     const full = last?.end ? last.end + 11 * HOUR : 0;
     const short = last?.end ? last.end + 9 * HOUR : 0;
+    const rests = shortRests(all, now);
     return (
       <>
+        <PageHead log={log} day={dayStart(now)} until={now} onDay={onDay} />
+        <UnitBox log={log} now={now} onOpen={onUnit} />
         {last?.end ? (
           <div className="next-up">
             <span>{now < full ? "11 h rest until" : "Rested 11 h"}</span>
@@ -372,70 +278,99 @@ function NowView({ log, change, now, onTimes }: { log: Log; change: Change; now:
             <Fact label="Last shift, worked" value={span(worked(last, now))} />
             <Fact label="Last shift, driven" value={lastDriven.total === null ? "--" : `${span(lastDriven.total)}${lastDriven.gap ? "+" : ""}`} />
             <Fact label="9 h rest until" value={clock(short)} />
-            <Fact label="Short rests" value={`${shortRests(log, now)} / ${SHORT_RESTS_MAX}`} hot={shortRests(log, now) > SHORT_RESTS_MAX} />
+            <Fact label="Short rests" value={`${rests} / ${SHORT_RESTS_MAX}`} hot={rests > SHORT_RESTS_MAX} />
           </div>
         ) : null}
-        {last?.end && !last.drove && now - last.end < 9 * HOUR ? <DriveCard key={last.id} onSave={(d) => saveIn(log, change, { ...last, drove: d }, now)} /> : null}
+        {mine && last?.end && !last.drove && !hasDriveLines(last) && now - last.end < 9 * HOUR ? <DriveCard key={last.id} onSave={(d) => saveIn(log, change, { ...last, drove: d }, now)} /> : null}
         <div className="time-buttons">
           <button type="button" className="solid" onClick={start}>
             Start shift
           </button>
-          {last?.end && now - last.start < 24 * HOUR ? (
+          {mine && last?.end && now - last.start < 24 * HOUR ? (
             <div>
-              <button type="button" className="ghost" onClick={() => onTimes(last)}>
-                Change times
+              <button type="button" className="ghost" onClick={() => onDay(dayStart(last.start))}>
+                Last page
               </button>
-              <Sure label="Undo end" ask="Tap again: undo" className="ghost" onYes={() => change((l) => putShift(l, { ...last, end: null, card: undefined }))} />
+              <Sure label="Undo end" ask="Tap again: undo" className="ghost" onYes={() => change((l) => putShift(l, { ...last, end: null }))} />
             </div>
           ) : null}
         </div>
       </>
     );
   }
-  const shortLeft = shortRests({ ...log, shifts: log.shifts.filter((x) => x !== s) }, s.start) < SHORT_RESTS_MAX;
+  const shortLeft =
+    shortRests(
+      allShifts(log).filter((x) => x !== s),
+      s.start,
+    ) < SHORT_RESTS_MAX;
   const next = nextUp(s, now, shortLeft);
   const on = openBreak(s);
+  const byLines = hasDriveLines(s);
   const driven = driving(s, now).total !== null;
   const limit = s.start + 13 * HOUR;
-  const tap = () => change((l) => (currentShift(l) ? putShift(l, toggleBreak(currentShift(l)!, Date.now())) : l));
+  const onShift = (f: (s: Shift) => Shift) => change((l) => (currentShift(l) ? putShift(l, f(currentShift(l)!)) : l));
+  const goOn = (what: "drive" | "work") => onShift((x) => putLine(x, newLine(Math.max(floorMin(Date.now()), (openBreak(x)?.from ?? x.start) + MIN), what, "")));
   return (
     <>
+      <PageHead log={log} day={dayStart(s.start)} onDay={onDay} />
+      <UnitBox log={log} now={now} onOpen={onUnit} />
       <div className="next-up">
         <span>{next.label}</span>
         <b className={next.tone}>{clock(next.at)}</b>
       </div>
       <Bar s={s} now={now} />
-      {on && !on.drove ? (
+      {on && !on.drove && !byLines ? (
         <DriveCard key={on.from} onSave={(d) => saveIn(log, change, { ...s, breaks: s.breaks.map((b) => (b === on ? { ...b, drove: d } : b)) }, now)} />
       ) : null}
-      {driven && (!on || on.drove) ? (
+      {driven && (!on || on.drove || byLines) ? (
         <div className="facts two">
           <DriveFacts log={log} s={s} now={now} />
         </div>
       ) : null}
-      {!on || on.drove ? (
+      {!on || on.drove || byLines ? (
         <div className="facts">
           <Fact label="Worked" value={span(worked(s, now))} />
-          {s.plan ? <Fact label="Planned end" value={clock(s.plan)} /> : <Fact label="Breaks" value={span(breakTime(s, now))} />}
+          <Fact label="Breaks" value={span(breakTime(s, now))} />
           {now < limit ? <Fact label="13 h ends" value={clock(limit)} /> : <Fact label="15 h ends" value={clock(limit + 2 * HOUR)} hot />}
         </div>
       ) : null}
-      <div className="time-buttons">
-        <button type="button" className={on ? "solid stop" : "solid"} onClick={tap}>
-          {on ? "End break" : "Start break"}
-        </button>
-        <div>
-          <button type="button" className="ghost" onClick={() => onTimes(s)}>
-            Change times
-          </button>
-          <Sure
-            label="End shift"
-            ask="Tap again: end"
-            className="ghost"
-            onYes={() => change((l) => (currentShift(l) ? putShift(l, endShift(currentShift(l)!, Date.now())) : l))}
-          />
+      <ShiftPage key={s.id} log={log} change={change} now={now} s={s} writing={writing} onWrite={setWriting} />
+      {writing ? null : (
+        <div className="time-buttons stay">
+          {on ? (
+            byLines ? (
+              <div>
+                <button type="button" className="solid stop" onClick={() => goOn("drive")}>
+                  Drive
+                </button>
+                <button type="button" className="solid stop" onClick={() => goOn("work")}>
+                  Work
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="solid stop" onClick={() => onShift((x) => toggleBreak(x, Date.now()))}>
+                End break
+              </button>
+            )
+          ) : (
+            <button type="button" className="solid" onClick={() => setWriting(true)}>
+              Write a line
+            </button>
+          )}
+          <div>
+            {on ? (
+              <button type="button" className="ghost" onClick={() => setWriting(true)}>
+                Write a line
+              </button>
+            ) : (
+              <button type="button" className="ghost" onClick={() => onShift((x) => toggleBreak(x, Date.now()))}>
+                Start break
+              </button>
+            )}
+            <Sure label="End shift" ask="Tap again: end" className="ghost" onYes={() => onShift((x) => endShift(x, Date.now()))} />
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }
@@ -500,7 +435,7 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
   const weeks: number[] = [];
   for (let w = weekStart(month); w < nextMonth; w = weekStart(w, 1)) weeks.push(w);
   const avg = average(log, now);
-  const rests = shortRests(log, now);
+  const rests = shortRests(allShifts(log), now);
   const thisWeek = weekWorked(log, weekStart(now), now);
   const driven = weekDriven(log, weekStart(now), now);
   const before = weekDriven(log, weekStart(now, -1), now);
@@ -508,7 +443,7 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
   const more = driven.gap || before.gap;
 
   function save() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ cabCardShifts: 1, ...log }, null, 1)], { type: "application/json" }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ cabCardShifts: 2, ...log }, null, 1)], { type: "application/json" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `cab-card-shifts-${new Date(now).toLocaleDateString("sv")}.json`;
@@ -516,7 +451,7 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setMsg(`${log.shifts.length} shift${log.shifts.length === 1 ? "" : "s"} saved to a file.`);
+    setMsg(`${many(allShifts(log).length, "shift")} saved to a file.`);
   }
 
   async function open(f: File | undefined) {
@@ -551,25 +486,38 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
         ))}
         {weeks.map((w) => {
           const sum = weekWorked(log, w, now);
+          const weekKm = kmBetween(log, w, weekStart(w, 1));
           return [
             ...[0, 1, 2, 3, 4, 5, 6].map((i) => {
               const d = dayStart(w, i);
               const next = dayStart(w, i + 1);
-              const own = log.shifts.filter((s) => s.start >= d && s.start < next);
-              const cls = ["day", own.length ? "has" : "", d === today ? "today" : "", d < month || d >= nextMonth ? "out" : ""].join(" ");
+              const sum = (all: Shift[]) => {
+                const own = all.filter((s) => s.start >= d && s.start < next);
+                return own.length ? span(own.reduce((a, s) => a + worked(s, now), 0)) : "";
+              };
+              const mine = sum(log.shifts);
+              const card = sum(log.card);
+              const cls = ["day", mine || card ? "has" : "", d === today ? "today" : "", d < month || d >= nextMonth ? "out" : ""].join(" ");
               return (
                 <button key={d} type="button" className={cls} disabled={d > today} aria-label={dayName(d)} onClick={() => onDay(d)}>
                   <i>{new Date(d).getDate()}</i>
-                  <b>{own.length ? span(own.reduce((a, s) => a + worked(s, now), 0)) : ""}</b>
+                  <b>{mine}</b>
+                  {log.card.length ? <b className="card">{card}</b> : null}
                 </button>
               );
             }),
             <b key={`w${w}`} className={sum > WEEK_MAX ? "week hot" : "week"}>
               {sum ? span(sum) : ""}
+              {weekKm ? <small>{miles(weekKm).toLocaleString("en-GB")} mi</small> : null}
             </b>,
           ];
         })}
       </div>
+      {log.card.length ? (
+        <p className="fine legend">
+          <b>10:05</b> my log <b className="card">10:05</b> card, read only
+        </p>
+      ) : null}
       <div className="facts">
         <Fact label="Week, max 60" value={span(thisWeek)} hot={thisWeek > WEEK_MAX} />
         <Fact label={avg ? `Avg ${avg.weeks} wk, max 48` : "Avg, max 48"} value={avg ? span(avg.ms) : "--"} hot={!!avg && avg.ms > AVERAGE_MAX} />
@@ -584,12 +532,19 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
           {more ? <p className="fine">+ some driving was not typed in.</p> : null}
         </>
       ) : null}
+      {Object.keys(log.km).length ? (
+        <div className="facts">
+          <Fact label="Miles, this week" value={mi(kmBetween(log, weekStart(now), weekStart(now, 1)))} />
+          <Fact label={`Miles, ${m.toLocaleDateString("en-GB", { month: "long" })}`} value={mi(kmBetween(log, month, nextMonth))} />
+          <Fact label="Miles, all" value={mi(kmBetween(log, -Infinity, Infinity))} />
+        </div>
+      ) : null}
       <div className="time-buttons small">
         <button type="button" className="ghost" onClick={() => card.current?.click()}>
           Open card file
         </button>
         <div>
-          <button type="button" className="ghost" disabled={!log.shifts.length} onClick={save}>
+          <button type="button" className="ghost" disabled={!log.shifts.length && !log.card.length && !log.units.length} onClick={save}>
             Save to file
           </button>
           <button type="button" className="ghost" onClick={() => file.current?.click()}>
@@ -626,21 +581,22 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
 
 /* ---------- Card file ---------- */
 
+const mi = (km: number | null) => (km === null ? "--" : miles(km).toLocaleString("en-GB"));
 const shortDay = (t: number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" });
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** What is in the card file, before anything is saved. */
-function CardView({ log, read, now, onCancel, onAdd }: { log: Log; read: CardRead | "reading"; now: number; onCancel: () => void; onAdd: (shifts: Shift[]) => void }) {
-  const [useCard, setUseCard] = useState(false);
+function CardView({ log, read, now, onCancel, onAdd }: { log: Log; read: CardRead | "reading"; now: number; onCancel: () => void; onAdd: (shifts: CardShift[], km: Record<string, number>) => void }) {
   if (read === "reading")
     return (
       <div className="next-up">
         <span>Reading the card file</span>
       </div>
     );
-  const { shifts, bad, cut, gaps } = read;
+  const { shifts, km, bad, cut, gaps } = read;
   const plan = planCard(log, shifts, now);
-  const add = useCard ? [...plan.fresh, ...plan.mine] : plan.fresh;
+  const add = [...plan.fresh, ...plan.better];
+  const newKm = Object.entries(km).some(([day, n]) => n > (log.km[day] ?? -1));
   return (
     <>
       <div className="next-up">
@@ -650,32 +606,20 @@ function CardView({ log, read, now, onCancel, onAdd }: { log: Log; read: CardRea
       {shifts.length ? (
         <div className="facts">
           <Fact label="New" value={String(plan.fresh.length)} />
+          <Fact label="Corrected" value={String(plan.better.length)} />
           <Fact label="Already here" value={String(plan.same)} />
-          <Fact label="Typed in by you" value={String(plan.mine.length)} />
         </div>
       ) : null}
-      {plan.mine.length ? (
-        <div className="drive-card">
-          <p>{many(plan.mine.length, "shift")} typed in by you {plan.mine.length === 1 ? "is" : "are"} on the card too.</p>
-          <div className="drive-kind">
-            <button type="button" className={useCard ? "chip" : "chip on"} onClick={() => setUseCard(false)}>
-              Keep mine
-            </button>
-            <button type="button" className={useCard ? "chip on" : "chip"} onClick={() => setUseCard(true)}>
-              Use card
-            </button>
-          </div>
-        </div>
-      ) : null}
+      <p className="fine">This goes beside your own log. What you wrote stays as it is.</p>
       {bad ? <p className="fine">{many(bad, "file")} left out: not a driver card file.</p> : null}
       {cut ? <p className="fine">{many(cut, "shift")} left out: only partly in the file.</p> : null}
-      {gaps ? <p className="fine">Card out inside a shift {gaps === 1 ? "once" : `${gaps} times`}: counted as work. You can correct it in the day.</p> : null}
+      {gaps ? <p className="fine">Card out inside a shift {gaps === 1 ? "once" : `${gaps} times`}: counted as work.</p> : null}
       <div className="time-buttons">
-        <button type="button" className="solid" disabled={!add.length} onClick={() => onAdd(add)}>
-          {add.length ? `Add ${many(add.length, "shift")}` : "Nothing to add"}
+        <button type="button" className="solid" disabled={!add.length && !newKm} onClick={() => onAdd(add, km)}>
+          {add.length ? `Add ${many(add.length, "shift")}` : newKm ? "Add miles" : "Nothing to add"}
         </button>
         <button type="button" className="ghost" onClick={onCancel}>
-          {add.length ? "Cancel" : "Back"}
+          {add.length || newKm ? "Cancel" : "Back"}
         </button>
       </div>
     </>
@@ -684,28 +628,32 @@ function CardView({ log, read, now, onCancel, onAdd }: { log: Log; read: CardRea
 
 /* ---------- One day ---------- */
 
-function DayView({ log, change, now, day, onBack }: { log: Log; change: Change; now: number; day: number; onBack: () => void }) {
+function DayView({ log, change, now, day, onDay, onNow }: { log: Log; change: Change; now: number; day: number; onDay: (day: number) => void; onNow: () => void }) {
   const next = dayStart(day, 1);
   const own = log.shifts.filter((s) => s.start >= day && s.start < next);
+  // The card alone, where nothing was written by hand.
+  const alone = log.card.filter((c) => c.start >= day && c.start < next && allShifts(log).includes(c));
   const [adding, setAdding] = useState(false);
+  const [writing, setWriting] = useState<string | null>(null);
   return (
     <>
-      <div className="month left">
-        <button type="button" className="ghost" aria-label="Back" onClick={onBack}>
-          {"\u2039"}
-        </button>
-        <b>{dayName(day)}</b>
-      </div>
+      <PageHead log={log} day={day} onDay={onDay} onNow={onNow} />
       {own.map((s) => (
-        <ShiftLines key={s.id} log={log} change={change} now={now} s={s} />
+        <ShiftPage key={s.id} log={log} change={change} now={now} s={s} writing={writing === s.id} onWrite={(on) => setWriting(on ? s.id : null)} />
       ))}
-      {!own.length && !adding ? <p className="fine">No shift on this day.</p> : null}
+      {own.some((s) => s.end === null) ? (
+        <div className="time-buttons small">
+          <button type="button" className="solid" onClick={() => setWriting(own.find((s) => s.end === null)!.id)}>
+            Write a line
+          </button>
+        </div>
+      ) : null}
+      {adding ? null : alone.map((c) => <CardPage key={c.id} c={c} onWrite={() => setAdding(true)} />)}
+      {!own.length && !alone.length && !adding ? <p className="fine">No shift on this day.</p> : null}
       {adding ? (
-        <Times
-          fields={["Start", "End"]}
-          values={["", ""]}
+        <NewShift
           onCancel={() => setAdding(false)}
-          onSave={([a, b]) => {
+          onSave={(a, b) => {
             const start = nextClock(day, a);
             const end = start === null ? null : nextClock(start + MIN, b);
             if (start === null || end === null) return "Set both times.";
@@ -717,7 +665,7 @@ function DayView({ log, change, now, day, onBack }: { log: Log; change: Change; 
             return "";
           }}
         />
-      ) : own.length ? null : (
+      ) : own.length || alone.length ? null : (
         <div className="time-buttons small">
           <button type="button" className="ghost" onClick={() => setAdding(true)}>
             Add shift
@@ -728,205 +676,14 @@ function DayView({ log, change, now, day, onBack }: { log: Log; change: Change; 
   );
 }
 
-function ShiftLines({ log, change, now, s }: { log: Log; change: Change; now: number; s: Shift }) {
-  /** What is being changed: "start", "plan", "end", "new" break, or the break's number. */
-  const [edit, setEdit] = useState<string | number | null>(null);
-  const [note, setNote] = useState(s.note);
-  const rest = restAfter(log, s);
-  const save = (changed: Shift): string => {
-    // Corrected by hand: from now on a card file asks before it changes this shift.
-    const next: Shift = { ...changed, card: undefined, poa: s.poa?.filter(([a, b]) => !changed.breaks.some((x) => x.from < b && (x.to ?? Infinity) > a)) };
-    const wrong = problem(log, next, now);
-    if (wrong) return wrong;
-    change((l) => putShift(l, next));
-    setEdit(null);
-    return "";
-  };
-  const cancel = () => setEdit(null);
-  const drive = driving(s, now);
-  const drove = (t: number) => {
-    const part = drive.parts.find((x) => x.at === t);
-    return part ? `drove ${span(part.ms)}` : undefined;
-  };
-  /** Unchanged text keeps its exact moment. */
-  const at = (hhmm: string, old: number | null, find: () => number | null) => (old !== null && clock(old) === hhmm ? old : find());
-  const setBreak = (index: number | null, [a, b]: string[], d?: DroveText): string => {
-    const old: Break | null = index === null ? null : s.breaks[index];
-    const from = at(a, old?.from ?? null, () => nextClock(s.start, a));
-    if (from === null) return "Set the start of the break.";
-    const to = !b && old && old.to === null ? null : b ? at(b, old?.to ?? null, () => nextClock(from + MIN, b)) : undefined;
-    if (to === undefined) return "Set both times.";
-    const breaks = s.breaks.filter((_, i) => i !== index);
-    const next: Break = { from, to };
-    const drove = droveOf(d, old?.drove);
-    if (drove === null) return "Type the driving like 3:50.";
-    if (drove) next.drove = drove;
-    return save({ ...s, breaks: [...breaks, next] });
-  };
-
-  type Line = { t: number; key: string; text: string; quiet?: string; edit?: string | number };
-  const lines: Line[] = [
-    { t: s.start, key: "start", text: "Start", edit: "start" },
-    ...s.breaks.map((b, i) => {
-      const len = (b.to ?? Math.max(now, b.from)) - b.from;
-      const short = b.to !== null && len < 15 * MIN;
-      return { t: b.from, key: `b${b.from}`, text: b.to === null ? "Break, running" : `Break ${Math.floor(len / MIN)} min`, quiet: short ? "under 15" : drove(b.from), edit: i };
-    }),
-    ...sendsIn(log, s, now).map((x) => ({ t: x.at, key: `h${x.at}`, text: `${x.trailer ? `Trailer ${x.trailer}` : "No trailer"} \u00b7 ${x.feet}'${x.inches}"`, quiet: "sent" })),
-  ].sort((a, b) => a.t - b.t);
-  if (s.end !== null) lines.push({ t: s.end, key: "end", text: "End", quiet: drove(s.end), edit: "end" });
-
-  return (
-    <>
-      <div className="facts">
-        <Fact label="Worked" value={span(worked(s, now))} />
-        {drive.total !== null ? <Fact label="Driven" value={`${span(drive.total)}${drive.gap ? "+" : ""}`} hot={dayDriveMax(log, s, now).hot} /> : <Fact label="Breaks" value={span(breakTime(s, now))} />}
-        {rest !== null ? (
-          <Fact label="Rest after" value={rest > 99 * HOUR ? "99+ h" : span(rest)} hot={rest < 9 * HOUR} />
-        ) : (
-          <Fact label={s.end === null ? "Shift" : "Length"} value={span((s.end ?? now) - s.start)} />
-        )}
-      </div>
-      <div className="lines">
-        {lines.map((l) =>
-          l.edit !== undefined && l.edit === edit ? (
-            typeof l.edit === "number" ? (
-              <Times
-                key={l.key}
-                fields={["Break from", "To"]}
-                values={[clock(s.breaks[l.edit].from), s.breaks[l.edit].to === null ? "" : clock(s.breaks[l.edit].to!)]}
-                onCancel={cancel}
-                drove={droveText(s.breaks[l.edit].drove)}
-                onSave={(v, d) => setBreak(l.edit as number, v, d)}
-                onDelete={() => save({ ...s, breaks: s.breaks.filter((_, i) => i !== l.edit) })}
-              />
-            ) : (
-              <Times
-                key={l.key}
-                fields={[l.text]}
-                values={[clock(l.t)]}
-                onCancel={cancel}
-                drove={l.edit === "end" ? droveText(s.drove) : undefined}
-                onSave={([v], d) => {
-                  const t = at(v, l.t, () => (l.edit === "start" ? nearClock(s.start, v) : nextClock(s.start + MIN, v)));
-                  if (t === null) return "Set the time.";
-                  if (l.edit === "start") return save({ ...s, start: t });
-                  const drove = droveOf(d, s.drove);
-                  return drove === null ? "Type the driving like 3:50." : save({ ...s, end: t, drove });
-                }}
-              />
-            )
-          ) : (
-            <button key={l.key} type="button" className="line" disabled={l.edit === undefined} onClick={() => setEdit(l.edit ?? null)}>
-              <b>{clock(l.t)}</b>
-              <span>{l.text}</span>
-              <i>{l.quiet ?? ""}</i>
-              {l.edit !== undefined ? <em aria-hidden="true">{"\u270e"}</em> : null}
-            </button>
-          ),
-        )}
-        {s.end === null ? (
-          edit === "plan" ? (
-            <Times
-              fields={["Planned end"]}
-              values={[s.plan ? clock(s.plan) : ""]}
-              onCancel={cancel}
-              onSave={([v]) => (v ? save({ ...s, plan: nextClock(s.start + MIN, v) }) : "Set the time.")}
-              onDelete={s.plan ? () => save({ ...s, plan: null }) : undefined}
-            />
-          ) : (
-            <button type="button" className="line" onClick={() => setEdit("plan")}>
-              <b>{s.plan ? clock(s.plan) : "--:--"}</b>
-              <span>Planned end</span>
-              <i />
-              <em aria-hidden="true">{"\u270e"}</em>
-            </button>
-          )
-        ) : null}
-        {s.end === null && edit === "end" ? (
-          <Times
-            fields={["Shift ended at"]}
-            values={[""]}
-            onCancel={cancel}
-            onSave={([v]) => {
-              const t = nextClock(s.start + MIN, v);
-              if (t === null) return "Set the time.";
-              return save({ ...endShift({ ...s, breaks: s.breaks.filter((b) => b.from < t) }, t) });
-            }}
-          />
-        ) : null}
-        {edit === "new" ? <Times fields={["Break from", "To"]} values={["", ""]} drove={droveText(undefined)} onCancel={cancel} onSave={(v, d) => setBreak(null, v, d)} /> : null}
-      </div>
-      {s.poa?.length ? <p className="fine">Availability {span(s.poa.reduce((sum, [a, b]) => sum + b - a, 0))}, not counted as work.</p> : null}
-      {s.card ? <p className="fine">From the driver card.</p> : null}
-      <textarea
-        className="note"
-        rows={2}
-        maxLength={300}
-        placeholder="Note"
-        aria-label="Note"
-        value={note}
-        onChange={(e) => {
-          const text = e.target.value;
-          setNote(text);
-          change((l) => ({ ...l, shifts: l.shifts.map((x) => (x.id === s.id ? { ...x, note: text } : x)) }));
-        }}
-      />
-      <div className="time-buttons small">
-        <div>
-          <button type="button" className="ghost" onClick={() => setEdit("new")}>
-            Add break
-          </button>
-          {s.end === null ? (
-            <button type="button" className="ghost" onClick={() => setEdit("end")}>
-              Ended earlier
-            </button>
-          ) : (
-            <Sure label="Delete shift" ask="Tap again: delete" className="ghost" onYes={() => change((l) => dropShift(l, s.id))} />
-          )}
-        </div>
-      </div>
-    </>
-  );
-}
-
-/** The driving time while it is being edited. */
-type DroveText = { text: string; whole: boolean };
-
-const droveText = (d: Drove | undefined): DroveText => (d ? { text: span(d.ms), whole: d.whole } : { text: "", whole: wholeShift() });
-
-/** undefined: none. null: it cannot be read. */
-function droveOf(d: DroveText | undefined, old: Drove | undefined): Drove | undefined | null {
-  if (!d) return old;
-  if (!d.text) return undefined;
-  const ms = readDrive(d.text);
-  return ms === null ? null : { ms, whole: d.whole };
-}
-
-function Times({
-  fields,
-  values,
-  drove,
-  onSave,
-  onCancel,
-  onDelete,
-}: {
-  fields: string[];
-  values: string[];
-  /** Given: the driving time can be changed here too. */
-  drove?: DroveText;
-  /** Gives back what is wrong, or "". */
-  onSave: (values: string[], drove?: DroveText) => string;
-  onCancel: () => void;
-  onDelete?: () => void;
-}) {
-  const [v, setV] = useState(values);
-  const [d, setD] = useState(drove);
+/** Start and end of a shift written afterwards. */
+function NewShift({ onSave, onCancel }: { onSave: (start: string, end: string) => string; onCancel: () => void }) {
+  const [v, setV] = useState(["", ""]);
   const [msg, setMsg] = useState("");
   return (
     <div className="edit-times">
       <div className="time-inputs">
-        {fields.map((f, i) => (
+        {["Start", "End"].map((f, i) => (
           <label key={f}>
             <span className="fine">{f}</span>
             <input
@@ -940,32 +697,12 @@ function Times({
           </label>
         ))}
       </div>
-      {d ? (
-        <div className="drive-edit">
-          <label>
-            <span className="fine">Driving</span>
-            <DriveInput
-              value={d.text}
-              onChange={(text) => {
-                setMsg("");
-                setD({ ...d, text });
-              }}
-            />
-          </label>
-          <DriveKind whole={d.whole} onChange={(whole) => setD({ ...d, whole })} />
-        </div>
-      ) : null}
       {msg ? <p className="link-msg warn">{msg}</p> : null}
       <div className="time-inputs">
         <button type="button" className="ghost" onClick={onCancel}>
           Cancel
         </button>
-        {onDelete ? (
-          <button type="button" className="ghost" onClick={onDelete}>
-            Delete
-          </button>
-        ) : null}
-        <button type="button" className="solid" onClick={() => setMsg(onSave(v, d))}>
+        <button type="button" className="solid" onClick={() => setMsg(onSave(v[0], v[1]))}>
           Save
         </button>
       </div>

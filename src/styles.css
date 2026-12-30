@@ -938,6 +938,52 @@ label.ghost {
 .time-inputs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.5rem; }
 .time-inputs input { width: 100%; min-height: 3.2rem; font-size: 1.5rem; color-scheme: dark; }
 .time-inputs button { min-height: 3rem; }
+.line span small { margin-left: 0.5rem; color: var(--color-muted); font-size: 0.88rem; overflow-wrap: anywhere; }
+.line .card, .calendar .day b.card, .legend b.card { color: #8fc7ff; }
+.line i.card { flex: none; min-width: 3.2rem; text-align: right; font-family: var(--font-display); font-weight: 600; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.line i.card.amiss { color: #f0a030; }
+.line.heads { min-height: 1.8rem; border: 0; color: var(--color-muted); font-size: 0.9rem; }
+.line.heads i.card { font-family: inherit; font-weight: 400; font-size: 0.9rem; }
+.line.from-card b { color: #8fc7ff; }
+.line b.wide { width: auto; }
+.line-form { gap: 0.6rem; }
+.line-time { display: grid; grid-template-columns: 3.6rem 1fr 3.6rem; gap: 0.5rem; }
+.line-time input { width: 100%; min-height: 3.6rem; font-size: 1.9rem; text-align: center; color-scheme: dark; }
+.line-time button { min-height: 3.6rem; padding: 0; }
+.line-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr)); gap: 0.4rem; }
+.line-kinds .chip { min-height: 2.8rem; padding: 0; }
+.line-kinds .chip.on { background: #ddd0ea; border-color: #ddd0ea; color: #23182e; }
+.line-what { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 1.3rem; }
+.line-until { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.line-until input { width: 9rem; min-height: 3rem; font-size: 1.3rem; color-scheme: dark; }
+.words, .unit-form input { width: 100%; min-height: 3rem; color-scheme: dark; }
+.reg-input { width: 100%; min-height: 3.4rem; font-family: var(--font-display); font-weight: 700; font-size: 1.7rem; text-transform: uppercase; }
+.time-buttons.stay { position: sticky; bottom: 0; z-index: 2; padding: 0.5rem 0 0.3rem; background: var(--color-surface); }
+.unit-box { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.2rem 0.6rem; border: 1px solid var(--color-line); border-radius: 0.9rem; padding: 0.4rem 0.5rem 0.4rem 0.8rem; margin: 0.4rem 0 0.6rem; }
+.unit-box > .fine { margin: 0; }
+.unit-box .ghost { min-height: 2.6rem; padding: 0 0.9rem; }
+.unit-reg { border: 0; background: none; padding: 0; min-height: 2.6rem; text-align: left; color: var(--color-fg); }
+.unit-reg b { display: block; font-family: var(--font-display); font-size: 1.5rem; line-height: 1.1; }
+.unit-reg .fine { display: block; margin: 0; }
+.unit-box p { grid-column: 1 / -1; margin: 0; font-size: 0.95rem; }
+.unit-box p b { display: block; font-family: var(--font-display); font-size: 1.4rem; text-transform: uppercase; }
+.unit-box.soon { border-color: var(--color-muted); }
+.unit-box.now { border-color: #f0a030; }
+.unit-box.now p b { color: #f0a030; }
+.unit-form { display: grid; gap: 0.7rem; margin-bottom: 0.8rem; }
+.unit-form .fine { margin: 0 0 0.2rem; }
+.unit-from { display: grid; grid-template-columns: 1fr 1.4fr; gap: 0.5rem; }
+.due-week { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.due-week p { margin: 0; text-align: center; }
+.due-week p b { display: block; font-family: var(--font-display); font-size: 1.4rem; }
+.due-week button { width: 3rem; min-height: 3rem; padding: 0; font-size: 1.3rem; }
+.unit-list { margin-top: 0.9rem; }
+.menu-tab.time { position: relative; }
+.service-sign { position: absolute; top: 0.3rem; right: 0.35rem; display: grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: 50%; background: #d9480f; color: #fff; font-style: normal; font-weight: 700; font-size: 1rem; line-height: 1; }
+.service-sign.soon { background: transparent; border: 2px solid #8a4a1c; color: #8a4a1c; }
+.calendar .week small { display: block; font-size: 0.72rem; font-weight: 600; color: #8fc7ff; }
+.legend b { font-family: var(--font-display); color: var(--color-fg); margin-left: 0.4rem; }
+.calendar:has(.day b.card) .day { height: 3.8rem; }
 .note { width: 100%; margin-bottom: 0.6rem; border-radius: 0.8rem; border: 1px solid var(--color-line); background: var(--color-bg); color: var(--color-fg); padding: 0.6rem 0.8rem; font: inherit; }
 @media (orientation: landscape) and (max-height: 600px) {
   .panel:has(.sheet.time) { padding: 0.5rem 0.8rem; }

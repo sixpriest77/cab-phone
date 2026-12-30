@@ -1,13 +1,15 @@
 /** Reads the driver card download (.ddd), alone or in a ZIP, on this phone only. Nothing is sent anywhere, and
- *  nothing but the times is taken out of it: no name, card number, truck or place.
+ *  only the times, distances and truck registrations are taken out of it: no name, card number or place.
  *
  *  Layout: Regulation (EU) 2016/799, Annex 1C, Appendix 7 (3.4, the file) and Appendix 1 (CardDriverActivity,
- *  ActivityChangeInfo). Times on the card are UTC. */
-import { type Break, HOUR, MIN, type Shift, newShift } from "./shift-log.ts";
+ *  ActivityChangeInfo, CardVehicleRecord, PlaceRecord). Times on the card are UTC, distances are km. */
+import { type Break, type CardShift, HOUR, MIN, type UnitUse, newShift, tidyReg } from "./shift-log.ts";
 
 const DAY_MIN = 1440;
-/** EF Driver_Activity_Data */
+/** Driver_Activity_Data, Vehicles_Used and Places */
 const ACTIVITY = 0x0504;
+const VEHICLES = 0x0505;
+const PLACES = 0x0506;
 const REST = 0;
 const AVAILABLE = 1;
 const DRIVING = 3;
@@ -19,10 +21,17 @@ const MIN_BREAK = 15 * MIN;
 const MAX_FILE = 5_000_000;
 
 /** One day on the card: what was going on in each minute, in UTC. `last`: the newest day in its file, so it may not be over. */
-type CardDay = { day: number; minutes: Uint8Array; changes: number; last: boolean; open: boolean };
+type CardDay = { day: number; minutes: Uint8Array; changes: number; last: boolean; open: boolean; km: number };
+/** One truck, from the first use on a day to the last. */
+type CardVehicle = { from: number; to: number; reg: string };
+/** The start or end place a driver enters, with the odometer. */
+type CardPlace = { at: number; begin: boolean; km: number };
+export type CardData = { days: CardDay[]; vehicles: CardVehicle[]; places: CardPlace[] };
 
 export type CardRead = {
-  shifts: Shift[];
+  shifts: CardShift[];
+  /** Distance by day number (days since 1970, UTC). */
+  km: Record<string, number>;
   /** Files that are not a driver card download. */
   bad: number;
   /** Shifts left out: the files do not hold them from start to end. */
@@ -49,7 +58,7 @@ function readDays(data: Uint8Array): CardDay[] {
     if (length < 12 || used + length > size) break;
     used += length;
     const r = at(pos, length);
-    const seconds = ((r[4] << 24) | (r[5] << 16) | (r[6] << 8) | r[7]) >>> 0;
+    const start = seconds(r, 4);
     const minutes = new Uint8Array(DAY_MIN).fill(UNKNOWN);
     let changes = 0;
     let open = false;
@@ -64,17 +73,43 @@ function readDays(data: Uint8Array): CardDay[] {
       open = !out;
       changes++;
     }
-    if (seconds && changes) days.push({ day: Math.floor(seconds / 86400), minutes, changes, last: pos === newest, open });
+    if (start && changes) days.push({ day: Math.floor(start / 86400), minutes, changes, last: pos === newest, open, km: u16(r, 10) });
     if (pos === newest) break;
     pos = (pos + length) % size;
   }
   return days;
 }
 
-/** The days in one download, or null if it is not from a driver card. */
-export function readCard(file: Uint8Array): CardDay[] | null {
+const u24 = (b: Uint8Array, i: number) => (b[i] << 16) | (b[i + 1] << 8) | b[i + 2];
+const seconds = (b: Uint8Array, i: number) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+const EMPTY_KM = 0xffffff;
+
+function readVehicles(data: Uint8Array, size: number): CardVehicle[] {
+  const out: CardVehicle[] = [];
+  for (let i = 2; i + size <= data.length; i += size) {
+    const from = seconds(data, i + 6) * 1000;
+    const to = seconds(data, i + 10) * 1000;
+    // Country, code page, then 13 letters.
+    const reg = tidyReg(String.fromCharCode(...data.subarray(i + 16, i + 29)));
+    if (from && to >= from && reg) out.push({ from, to: to + MIN, reg });
+  }
+  return out;
+}
+
+function readPlaces(data: Uint8Array, start: number, size: number): CardPlace[] {
+  const out: CardPlace[] = [];
+  for (let i = start; i + size <= data.length; i += size) {
+    const at = seconds(data, i) * 1000;
+    const km = u24(data, i + 7);
+    if (at && km && km !== EMPTY_KM && data[i + 4] < 6) out.push({ at, begin: data[i + 4] % 2 === 0, km });
+  }
+  return out;
+}
+
+/** What one download holds, or null if it is not from a driver card. */
+export function readCard(file: Uint8Array): CardData | null {
   let i = file[0] === 0x76 && file[1] === 0x06 ? 2 : 0;
-  const days: CardDay[] = [];
+  const out: CardData = { days: [], vehicles: [], places: [] };
   let found = false;
   // Each block: file id (2), kind (1: 0 and 2 are data, 1 and 3 signatures), length (2), content.
   while (i + 5 <= file.length) {
@@ -82,13 +117,17 @@ export function readCard(file: Uint8Array): CardDay[] | null {
     const kind = file[i + 2];
     const length = (file[i + 3] << 8) | file[i + 4];
     if (kind > 3 || i + 5 + length > file.length) break;
-    if (id === ACTIVITY && kind % 2 === 0) {
-      found = true;
-      days.push(...readDays(file.subarray(i + 5, i + 5 + length)));
+    if (kind % 2 === 0) {
+      const data = file.subarray(i + 5, i + 5 + length);
+      if (id === ACTIVITY) {
+        found = true;
+        out.days.push(...readDays(data));
+      } else if (id === VEHICLES) out.vehicles.push(...readVehicles(data, kind ? 48 : 31));
+      else if (id === PLACES) out.places.push(...(kind ? readPlaces(data, 2, 21) : readPlaces(data, 1, 10)));
     }
     i += 5 + length;
   }
-  return found ? days : null;
+  return found ? out : null;
 }
 
 /* ---------- days to shifts ---------- */
@@ -105,8 +144,21 @@ function pickDays(all: CardDay[]): CardDay[] {
   return [...best.values()].sort((a, b) => a.day - b.day);
 }
 
-export function cardShifts(all: CardDay[]): Omit<CardRead, "bad"> {
-  const days = pickDays(all);
+/** The odometer at the start or end of a shift, if the driver entered the place there. */
+function odometer(places: CardPlace[], at: number, begin: boolean): number | null {
+  const near = places.filter((p) => p.begin === begin && Math.abs(p.at - at) <= 30 * MIN);
+  return near.length ? near.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a)).km : null;
+}
+
+function unitsIn(vehicles: CardVehicle[], from: number, to: number): UnitUse[] {
+  const out: UnitUse[] = [];
+  for (const v of vehicles.filter((x) => x.from < to && x.to > from).sort((a, b) => a.from - b.from))
+    if (out[out.length - 1]?.reg !== v.reg) out.push({ at: Math.max(from, v.from), reg: v.reg });
+  return out;
+}
+
+export function cardShifts(all: CardData): Omit<CardRead, "bad"> {
+  const days = pickDays(all.days);
   const pieces: Piece[] = [];
   /** Moments the record starts or stops in the middle of something. */
   const edges = new Set<number>();
@@ -151,7 +203,23 @@ export function cardShifts(all: CardDay[]): Omit<CardRead, "bad"> {
     } else if (groups.length) groups[groups.length - 1].push(p);
   }
 
-  const out: Omit<CardRead, "bad"> = { shifts: [], cut: 0, gaps: 0 };
+  const out: Omit<CardRead, "bad"> = { shifts: [], km: {}, cut: 0, gaps: 0 };
+  const seen = days.length ? days[days.length - 1].day : 0;
+  const byDay = new Map(days.map((d) => [d.day, d]));
+  for (const d of days) out.km[d.day] = d.km;
+  /** Minutes driven by day, in one shift. */
+  const drivenIn = (g: Piece[]) => {
+    const sum = new Map<number, number>();
+    for (const p of g)
+      if (p.kind === DRIVING)
+        for (let a = p.from; a < p.to; ) {
+          const day = Math.floor(a / (DAY_MIN * MIN));
+          const b = Math.min(p.to, (day + 1) * DAY_MIN * MIN);
+          sum.set(day, (sum.get(day) ?? 0) + (b - a) / MIN);
+          a = b;
+        }
+    return sum;
+  };
   for (const g of groups) {
     while (!busy(g[g.length - 1])) g.pop();
     const s = newShift(g[0].from, g[g.length - 1].to);
@@ -168,8 +236,39 @@ export function cardShifts(all: CardDay[]): Omit<CardRead, "bad"> {
       else if (p.kind === REST && p.to - p.from >= MIN_BREAK) breaks.push({ from: p.from, to: p.to, drove: { ms: drove, whole: true } });
       else if (p.kind === UNKNOWN && p.to - p.from >= MIN_BREAK) out.gaps++;
     }
-    out.shifts.push({ ...s, breaks, drove: { ms: drove, whole: true }, card: true, ...(poa.length ? { poa } : {}) });
+    const units = unitsIn(all.vehicles, s.start, s.end as number);
+    // The card keeps the distance by day, and a night shift shares its days with its neighbours. The odometer entered
+    // with the start and end place settles it; without that, the day is shared out by the time driven.
+    let km = 0;
+    let about = false;
+    for (const [day, minutes] of drivenIn(g)) {
+      const d = byDay.get(day);
+      const whole = d ? d.minutes.reduce((n, k) => n + (k === DRIVING ? 1 : 0), 0) : 0;
+      if (d && whole) km += (d.km * minutes) / whole;
+      if (minutes !== whole) about = true;
+    }
+    if (about && units.length === 1) {
+      const a = odometer(all.places, s.start, true);
+      const b = odometer(all.places, s.end as number, false);
+      if (a !== null && b !== null && b >= a && Math.abs(b - a - km) <= Math.max(60, km)) {
+        km = b - a;
+        about = false;
+      }
+    }
+    out.shifts.push({
+      ...s,
+      breaks,
+      drove: { ms: drove, whole: true },
+      seen,
+      km: Math.round(km),
+      ...(about ? { about: true } : {}),
+      ...(units.length ? { units } : {}),
+      ...(poa.length ? { poa } : {}),
+    });
   }
+  // The driver types the rest of the last shift into the tacho only when the next one starts.
+  const last = out.shifts[out.shifts.length - 1];
+  if (last && last.end === end) last.waits = true;
   return out;
 }
 
@@ -222,7 +321,7 @@ const isZip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b;
 
 /** Reads the chosen files together: each day counts once, however many files it is in. */
 export async function readCardFiles(files: Blob[]): Promise<CardRead> {
-  const days: CardDay[] = [];
+  const all: CardData = { days: [], vehicles: [], places: [] };
   let bad = 0;
   for (const f of files) {
     let inside: (Uint8Array | null)[];
@@ -234,11 +333,14 @@ export async function readCardFiles(files: Blob[]): Promise<CardRead> {
     }
     for (const b of inside) {
       const got = b && readCard(b);
-      if (got) days.push(...got);
-      else bad++;
+      if (got) {
+        all.days.push(...got.days);
+        all.vehicles.push(...got.vehicles);
+        all.places.push(...got.places);
+      } else bad++;
     }
   }
-  return { ...cardShifts(days), bad };
+  return { ...cardShifts(all), bad };
 }
 
 /* ---------- from the Share list ---------- */

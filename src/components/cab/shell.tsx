@@ -8,6 +8,7 @@ import { type Echo, PAGE_KIND, PING, PanelLink } from "@/lib/cab/panel-link";
 import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
 import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { takeShared } from "@/lib/cab/card-file";
+import { serviceSign } from "@/lib/cab/shift-log";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
   NORDIC_RX,
@@ -329,6 +330,7 @@ export function CabApp() {
   const [menuOpen, setMenuOpen] = useState(false);
   /** Working time log. Kept on this phone; nothing of it goes to the panel or the shared list. */
   const shiftLog = useShiftLog();
+  const service = serviceSign(shiftLog.log, Date.now());
   /** Card files that came through the phone's Share list. */
   const [sharedCard, setSharedCard] = useState<Blob[] | null>(null);
   useEffect(() => {
@@ -1555,6 +1557,11 @@ export function CabApp() {
               }}
             >
               Time
+              {service ? (
+                <i className={service === "soon" ? "service-sign soon" : "service-sign"} role="img" aria-label="Unit service due">
+                  !
+                </i>
+              ) : null}
             </button>
           </div>
         </section>

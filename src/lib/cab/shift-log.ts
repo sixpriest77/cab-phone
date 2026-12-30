@@ -9,7 +9,12 @@
 /** Driving time read off the tacho when the break or the end of the shift came: since the last break that
  *  counts, or of the whole shift, whichever the tacho shows. */
 export type Drove = { ms: number; whole: boolean };
-export type Break = { from: number; to: number | null; drove?: Drove };
+export type Break = { from: number; to: number | null; drove?: Drove; text?: string };
+/** A line written by hand. Drive, work and wait go on until the next one; note and trailer are only words. */
+export type LineKind = "drive" | "work" | "wait" | "note" | "trailer";
+export type Line = { id: string; at: number; what: LineKind; text: string };
+/** The truck from this moment on. */
+export type UnitUse = { at: number; reg: string; text?: string };
 export type Shift = {
   id: string;
   start: number;
@@ -18,17 +23,44 @@ export type Shift = {
   breaks: Break[];
   note: string;
   drove?: Drove;
-  /** Read from the driver card, and not changed by hand since. */
-  card?: boolean;
-  /** Periods of availability on the card: neither work nor break. */
+  /** Periods of availability: neither work nor break. */
   poa?: [number, number][];
+  lines?: Line[];
+  units?: UnitUse[];
+  /** Words written beside the start and the end. */
+  startText?: string;
+  endText?: string;
 };
+/** A shift as the driver card has it. Read only; kept apart from the log written by hand. */
+export type CardShift = Shift & {
+  /** The newest day in the file it came from: a newer file knows better. */
+  seen: number;
+  km?: number;
+  /** The distance is shared out by the time driven, not read off the odometer. */
+  about?: boolean;
+  /** The end can still grow: the driver types the rest in when the next shift starts. */
+  waits?: boolean;
+};
+/** A truck. `checked`: the day of its last 8-week inspection. `due`: the Monday of the week it is due, if set by hand. */
+export type Unit = { reg: string; checked: number | null; due: number | null; temp: boolean };
 /** A height that went out with Send. It belongs to the shift it falls in, whatever is corrected later. */
 export type SentHeight = { at: number; trailer: string; feet: number; inches: number };
-export type Log = { shifts: Shift[]; sends: SentHeight[] };
+export type Log = {
+  /** Written by hand. */
+  shifts: Shift[];
+  sends: SentHeight[];
+  card: CardShift[];
+  /** Distance from the card, km by day number (days since 1970, UTC). */
+  km: Record<string, number>;
+  /** Every truck so far; `unit` is the one in use. */
+  units: Unit[];
+  unit: string;
+};
 
-export const LOG_KEY = "cab-shifts-v1";
-export const EMPTY_LOG: Log = { shifts: [], sends: [] };
+export const LOG_KEY = "cab-log-v2";
+/** The log before the card was kept apart. Read once, then left as it is. */
+export const OLD_LOG_KEY = "cab-shifts-v1";
+export const EMPTY_LOG: Log = { shifts: [], sends: [], card: [], km: {}, units: [], unit: "" };
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -105,6 +137,44 @@ export function weekStart(t: number, addWeeks = 0): number {
 
 /* ---------- sums ---------- */
 
+const merged = new WeakMap<Log, Shift[]>();
+
+/** The shifts to count: what was written by hand, and the card's where nothing was written. */
+export function allShifts(log: Log): Shift[] {
+  let all = merged.get(log);
+  if (!all) {
+    const free = log.card.filter((c) => !log.shifts.some((s) => s.start < (c.end as number) && (s.end ?? Infinity) > c.start));
+    all = free.length ? sorted([...log.shifts, ...free]) : log.shifts;
+    merged.set(log, all);
+  }
+  return all;
+}
+
+type Stretch = { from: number; to: number; what: LineKind | "break" | "" };
+
+/** The shift cut up by its breaks and lines. "": nothing written yet. */
+function stretches(s: Shift, now: number): Stretch[] {
+  const end = s.end ?? Math.max(s.start, now);
+  const marks: { at: number; what: Stretch["what"] }[] = [{ at: s.start, what: "" }];
+  for (const l of s.lines ?? []) if (l.what === "drive" || l.what === "work" || l.what === "wait") marks.push({ at: l.at, what: l.what });
+  for (const b of s.breaks) {
+    marks.push({ at: b.from, what: "break" });
+    // A line written at the end of a break goes on from there.
+    if (b.to !== null && !marks.some((m) => m.at === b.to && m.what !== "break")) marks.push({ at: b.to, what: "" });
+  }
+  marks.sort((a, b) => a.at - b.at);
+  return marks.flatMap((m, i) => {
+    const to = Math.min(end, marks[i + 1]?.at ?? end);
+    return to > m.at ? [{ from: m.at, to, what: m.what }] : [];
+  });
+}
+
+export const hasDriveLines = (s: Shift) => !!s.lines?.some((l) => l.what === "drive");
+
+function waits(s: Shift, now: number): [number, number][] {
+  return s.lines?.some((l) => l.what === "wait") ? stretches(s, now).flatMap((x) => (x.what === "wait" ? [[x.from, x.to] as [number, number]] : [])) : [];
+}
+
 const overlap = (a: number, b: number, from: number, to: number) => Math.max(0, Math.min(b, to) - Math.max(a, from));
 
 /** Breaks that count: 15 minutes or more. */
@@ -117,23 +187,24 @@ export function breakTime(s: Shift, now: number): number {
 }
 
 /** Working time between two moments. Everything in the shift counts except breaks of 15 minutes or more
- *  and the periods of availability read from the card. */
+ *  and waiting (periods of availability). */
 export function worked(s: Shift, now: number, from = -Infinity, to = Infinity): number {
   const end = s.end ?? Math.max(s.start, now);
-  const off = [...goodBreaks(s, now).map((b) => [b.from, b.to]), ...(s.poa ?? [])];
+  const off = [...goodBreaks(s, now).map((b) => [b.from, b.to]), ...(s.poa ?? []), ...waits(s, now)];
   return overlap(s.start, end, from, to) - off.reduce((sum, [a, b]) => sum + overlap(a, b, from, to), 0);
 }
 
 export function weekWorked(log: Log, monday: number, now: number): number {
   const next = weekStart(monday, 1);
-  return log.shifts.reduce((sum, s) => sum + worked(s, now, monday, next), 0);
+  return allShifts(log).reduce((sum, s) => sum + worked(s, now, monday, next), 0);
 }
 
 /** Average over the last full weeks in the log, 17 at most. A week without a shift is left out (it may be
  *  leave, which counts as 48 h), and so is the first week if the log began after its Monday. */
 export function average(log: Log, now: number): { ms: number; weeks: number } | null {
-  if (!log.shifts.length) return null;
-  const first = log.shifts[0].start;
+  const all = allShifts(log);
+  if (!all.length) return null;
+  const first = all[0].start;
   const began = weekStart(first);
   const sums: number[] = [];
   for (let k = 1; k <= 17; k++) {
@@ -147,10 +218,10 @@ export function average(log: Log, now: number): { ms: number; weeks: number } | 
 
 /** Daily rests under 11 h since the last weekly rest (24 h or more). The rest has to fit in the 24 h from the
  *  start of the shift, so a shift over 13 h makes it a short one as well. */
-export function shortRests(log: Log, now: number): number {
+export function shortRests(all: Shift[], now: number): number {
   let n = 0;
-  log.shifts.forEach((s, i) => {
-    const next = log.shifts[i + 1];
+  all.forEach((s, i) => {
+    const next = all[i + 1];
     const end = s.end ?? now;
     const rest = (next ? next.start : now) - end;
     if (s.end !== null && rest >= DAY) n = 0;
@@ -160,7 +231,8 @@ export function shortRests(log: Log, now: number): number {
 }
 
 export function restAfter(log: Log, s: Shift): number | null {
-  const next = log.shifts[log.shifts.findIndex((x) => x.id === s.id) + 1];
+  const all = allShifts(log);
+  const next = all[all.findIndex((x) => x.id === s.id) + 1];
   return next && s.end !== null ? next.start - s.end : null;
 }
 
@@ -181,8 +253,38 @@ export type Driving = {
   problem: string;
 };
 
+/** Driving from the lines, for a shift without a reading off the tacho. */
+function lineDriving(s: Shift, now: number): Driving {
+  const out: Driving = { total: 0, at: s.end ?? now, gap: false, limit: null, need: 45 * MIN, parts: [], problem: "" };
+  let total = 0;
+  let since = 0;
+  let part = 0;
+  let split = false;
+  for (const x of stretches(s, now)) {
+    const len = x.to - x.from;
+    if (x.what === "drive") {
+      total += len;
+      since += len;
+      part += len;
+    } else if (x.what === "break") {
+      out.parts.push({ at: x.from, ms: part });
+      part = 0;
+      out.need = split ? 30 * MIN : 45 * MIN;
+      if (len >= out.need) {
+        since = 0;
+        split = false;
+      } else if (len >= MIN_BREAK) split = true;
+    }
+  }
+  if (s.end !== null) out.parts.push({ at: s.end, ms: part });
+  else out.limit = now + DRIVE_MAX - since;
+  out.total = total;
+  return out;
+}
+
 /** Adds up the readings. 4.5 h starts again after a 45 min break, or one of 15 and then one of 30. */
 export function driving(s: Shift, now: number): Driving {
+  if (hasDriveLines(s) && !s.drove && !s.breaks.some((b) => b.drove)) return lineDriving(s, now);
   const out: Driving = { total: null, at: s.start, gap: false, limit: null, need: 45 * MIN, parts: [], problem: "" };
   let total = 0;
   // Driven since the 4.5 h last started again, and from when it can grow. null: not known.
@@ -233,7 +335,7 @@ export function driving(s: Shift, now: number): Driving {
 /** Driving in a fixed week. A stretch counts for the moment it was typed in for. null: nothing typed in. */
 export function weekDriven(log: Log, monday: number, now: number): { ms: number | null; gap: boolean } {
   const next = weekStart(monday, 1);
-  const shifts = log.shifts.filter((s) => s.start < next && (s.end ?? now) > monday);
+  const shifts = allShifts(log).filter((s) => s.start < next && (s.end ?? now) > monday);
   let ms: number | null = null;
   let gap = false;
   for (const s of shifts) {
@@ -249,7 +351,7 @@ export function dayDriveMax(log: Log, s: Shift, now: number): { max: number; hot
   const total = driving(s, now).total ?? 0;
   if (total <= DAY_DRIVE) return { max: DAY_DRIVE, hot: false };
   const monday = weekStart(s.start);
-  const long = log.shifts.filter((x) => x.id !== s.id && weekStart(x.start) === monday && (driving(x, now).total ?? 0) > DAY_DRIVE).length;
+  const long = allShifts(log).filter((x) => x.id !== s.id && weekStart(x.start) === monday && (driving(x, now).total ?? 0) > DAY_DRIVE).length;
   return { max: LONG_DAY_DRIVE, hot: long >= 2 || total > LONG_DAY_DRIVE };
 }
 
@@ -299,10 +401,12 @@ export function nextUp(s: Shift, now: number, shortLeft: boolean): Next {
   const end = s.start + (shortLeft ? 15 : 13) * HOUR;
   if (now >= end) return { label: `${shortLeft ? 15 : 13} h ended`, at: end, tone: "hot" };
   const due = breakDue(s, now);
+  const driven = driving(s, now).limit;
+  if (driven !== null && driven <= now && hasDriveLines(s)) return { label: "4\u00bd h driving was full", at: driven, tone: "hot" };
   if (due.at <= now) return { label: `${due.need / MIN} min break was due`, at: due.at, tone: "hot" };
   const all: Next[] = [{ label: `${due.need / MIN} min break by`, at: due.at, tone: "" }];
   if (s.plan) all.push({ label: "Planned end", at: s.plan, tone: "" });
-  const drive = driving(s, now).limit;
+  const drive = driven;
   if (drive) all.push({ label: "4\u00bd h driving, earliest", at: drive, tone: "" });
   all.push({ label: "13 h ends", at: s.start + 13 * HOUR, tone: "" });
   if (shortLeft) all.push({ label: "15 h ends", at: end, tone: "" });
@@ -336,8 +440,10 @@ export function startShift(log: Log, now: number): Log {
   if (currentShift(log)) return log;
   const before = log.shifts[log.shifts.length - 1];
   const start = Math.max(floorMin(now), before?.end ?? 0);
+  // The truck goes on from the last shift by itself.
   const s = newShift(start);
   const plan = before?.plan ? nextClock(start + MIN, clock(before.plan)) : null;
+  if (log.unit) s.units = [{ at: start, reg: log.unit }];
   s.plan = plan && plan - start <= 15 * HOUR ? plan : null;
   return putShift(log, s);
 }
@@ -353,7 +459,8 @@ export function toggleBreak(s: Shift, now: number): Shift {
 }
 
 export function endShift(s: Shift, now: number): Shift {
-  const end = Math.max(ceilMin(now), s.start + MIN);
+  const written = Math.max(s.start, ...(s.lines ?? []).map((l) => l.at), ...(s.units ?? []).map((u) => u.at));
+  const end = Math.max(ceilMin(now), s.start + MIN, written);
   return { ...s, end, breaks: s.breaks.flatMap((b) => (b.to !== null ? [b] : b.from < end ? [{ ...b, to: end }] : [])) };
 }
 
@@ -373,6 +480,10 @@ export function problem(log: Log, s: Shift, now: number): string {
     if (b.from < s.start || b.from > end + MIN || to > end + MIN) return `The break at ${clock(b.from)} is outside the shift.`;
     if (i && b.from < (breaks[i - 1].to ?? Infinity)) return `The break at ${clock(b.from)} overlaps another one.`;
   }
+  const out = [...(s.lines ?? []), ...(s.units ?? [])].find((l) => l.at < s.start || l.at > end + MIN);
+  if (out) return `The line at ${clock(out.at)} is outside the shift.`;
+  const inside = (s.lines ?? []).find((l) => l.what !== "note" && l.what !== "trailer" && breaks.some((b) => l.at >= b.from && (b.to === null || l.at < b.to)));
+  if (inside) return `There is a break at ${clock(inside.at)}. Change the break first.`;
   const drive = driving({ ...s, breaks }, now).problem;
   if (drive) return drive;
   const other = log.shifts.find((x) => x.id !== s.id && x.start < end && (x.end ?? now) > s.start);
@@ -381,40 +492,122 @@ export function problem(log: Log, s: Shift, now: number): string {
   return "";
 }
 
-/** What the card would change in the log. A shift that is still running is left alone. */
-export type CardPlan = {
-  /** Not in the log yet, or longer than what an earlier file held. */
-  fresh: Shift[];
-  /** Already in the log. */
-  same: number;
-  /** Shifts on the card that were put in by hand here. */
-  mine: Shift[];
-};
+/* ---------- the card, beside the log ---------- */
 
-const hits = (log: Log, c: Shift) => log.shifts.filter((x) => x.start < (c.end ?? Infinity) && (x.end ?? Infinity) > c.start);
+export type CardPlan = { fresh: CardShift[]; better: CardShift[]; same: number };
 
-export function planCard(log: Log, card: Shift[], now: number): CardPlan {
-  const out: CardPlan = { fresh: [], same: 0, mine: [] };
+const meets = (a: Shift, b: Shift) => a.start < (b.end ?? Infinity) && (a.end ?? Infinity) > b.start;
+const plain = (c: CardShift) => JSON.stringify([c.start, c.end, c.km, c.waits, c.about, c.breaks, c.units, c.poa]);
+
+/** What a card file would add to the card side. A newer file corrects an older one, never the other way round. */
+export function planCard(log: Log, card: CardShift[], now: number): CardPlan {
+  const out: CardPlan = { fresh: [], better: [], same: 0 };
   for (const c of card) {
-    const had = hits(log, c);
-    if ((c.end ?? now) > now + MIN || had.some((x) => x.end === null)) continue;
-    if (had.some((x) => !x.card)) out.mine.push(c);
-    else if (had.some((x) => x.start <= c.start && (x.end as number) >= (c.end as number))) out.same++;
-    else out.fresh.push(c);
+    const had = log.card.filter((x) => meets(x, c));
+    if ((c.end as number) > now + MIN) continue;
+    if (!had.length) out.fresh.push(c);
+    else if (had.some((x) => x.seen > c.seen) || (had.length === 1 && plain(had[0]) === plain(c))) out.same++;
+    else out.better.push(c);
   }
   return out;
 }
 
-/** Puts card shifts in the place of what they overlap. The note stays. */
-export function applyCard(log: Log, card: Shift[]): Log {
-  let shifts = log.shifts;
+/** Puts the file on the card side. The log written by hand is not touched. */
+export function applyCard(log: Log, card: CardShift[], km: Record<string, number>): Log {
+  let next = log.card;
   for (const c of card) {
-    const had = hits({ ...log, shifts }, c);
-    if (had.some((x) => x.end === null)) continue;
+    const had = next.filter((x) => meets(x, c));
     const note = had.map((x) => x.note).filter(Boolean).join(" ");
-    shifts = [...shifts.filter((x) => !had.includes(x)), { ...c, id: had[0]?.id ?? c.id, plan: had[0]?.plan ?? null, note }];
+    next = [...next.filter((x) => !had.includes(x)), { ...c, id: had[0]?.id ?? c.id, note }];
   }
-  return { ...log, shifts: sorted(shifts) };
+  const days = { ...log.km };
+  // The day the card was read on can still grow.
+  for (const [day, n] of Object.entries(km)) days[day] = Math.max(days[day] ?? 0, n);
+  return { ...log, card: next.sort((a, b) => a.start - b.start), km: days };
+}
+
+/** The card's shift that goes with one written by hand: the one they share the most time with. */
+export function cardFor(log: Log, s: Shift, now: number): CardShift | null {
+  const shared = (c: CardShift) => overlap(s.start, s.end ?? now, c.start, c.end as number);
+  const best = log.card.filter((c) => shared(c) > 0).sort((a, b) => shared(b) - shared(a))[0];
+  return best ?? null;
+}
+
+const MILE = 1.609344;
+export const miles = (km: number) => Math.round(km / MILE);
+
+/** Distance on the card between two moments, by whole days. null: the card has no day there. */
+export function kmBetween(log: Log, from: number, to: number): number | null {
+  let sum: number | null = null;
+  for (const [day, km] of Object.entries(log.km)) {
+    const noon = (Number(day) + 0.5) * DAY;
+    if (noon >= from && noon < to) sum = (sum ?? 0) + km;
+  }
+  return sum;
+}
+
+/* ---------- the truck ---------- */
+
+export const tidyReg = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+
+/** AB12CDE is shown as AB12 CDE. */
+export const showReg = (reg: string) => (/^[A-Z]{2}\d{2}[A-Z]{3}$/.test(reg) ? `${reg.slice(0, 4)} ${reg.slice(4)}` : reg);
+
+export const unitOf = (log: Log, reg: string): Unit | null => log.units.find((u) => u.reg === reg) ?? null;
+
+/** The Monday of the week the 8-week inspection is due: the week of the last one, plus eight. */
+export function serviceWeek(u: Unit): number | null {
+  if (u.temp) return null;
+  return u.due ?? (u.checked === null ? null : weekStart(u.checked, 8));
+}
+
+/** "now" in the week the truck in use is due and after it, "soon" in the week before. */
+export function serviceSign(log: Log, now: number): "" | "soon" | "now" {
+  const u = unitOf(log, log.unit);
+  const week = u && serviceWeek(u);
+  if (!week) return "";
+  return now >= week ? "now" : now >= weekStart(week, -1) ? "soon" : "";
+}
+
+export function putUnit(log: Log, u: Unit): Log {
+  return { ...log, units: [...log.units.filter((x) => x.reg !== u.reg), u] };
+}
+
+/** Takes over a truck from `at` on. In a running shift the time before keeps the old one. */
+export function takeUnit(log: Log, u: Unit, at: number, text = ""): Log {
+  const next = { ...putUnit(log, u), unit: u.reg };
+  const s = currentShift(next);
+  if (!s) return next;
+  const uses = s.units ?? [];
+  if (uses[uses.length - 1]?.reg === u.reg) return next;
+  const first = !uses.length;
+  return putShift(next, { ...s, units: tidyUses([...uses.filter((x) => x.at !== at), { at: first ? s.start : Math.max(s.start, at), reg: u.reg, ...(text ? { text } : {}) }]) });
+}
+
+/** In order of time, without a change to the truck that is there already. */
+export function tidyUses(uses: UnitUse[]): UnitUse[] {
+  return [...uses].sort((a, b) => a.at - b.at).filter((u, i, all) => !i || all[i - 1].reg !== u.reg);
+}
+
+/** After a correction in the newest shift, its last truck is the one in use. */
+export function followUnit(log: Log, s: Shift): Log {
+  const last = s.units?.[s.units.length - 1];
+  return last && log.shifts[log.shifts.length - 1]?.id === s.id ? { ...log, unit: last.reg } : log;
+}
+
+/* ---------- lines ---------- */
+
+export const newLine = (at: number, what: LineKind, text: string): Line => ({ id: `l${at.toString(36)}${Math.random().toString(36).slice(2, 6)}`, at, what, text });
+
+/** Writes a drive, work, wait, note or trailer line, new or changed. Drive, work and wait end the break they fall in. */
+export function putLine(s: Shift, l: Line): Shift {
+  const old = s.lines?.find((x) => x.id === l.id);
+  const goesOn = l.what !== "note" && l.what !== "trailer";
+  const breaks = s.breaks.map((b) => {
+    const wasEnd = !!old && b.to === old.at;
+    return goesOn && l.at > b.from && (b.to === null || l.at < b.to || wasEnd) ? { ...b, to: l.at } : b;
+  });
+  return { ...s, breaks, lines: [...(s.lines ?? []).filter((x) => x.id !== l.id), l].sort((a, b) => a.at - b.at) };
 }
 
 /** A height went out. The same one again right after is not a new line. */
@@ -427,8 +620,9 @@ export function addSend(log: Log, sent: SentHeight): Log {
 /** The heights sent in a shift, and the one the shift began with if it went out shortly before the start. */
 export function sendsIn(log: Log, s: Shift, now: number): SentHeight[] {
   const inside = log.sends.filter((x) => x.at >= s.start && x.at <= (s.end ?? now) + MIN);
-  const index = log.shifts.findIndex((x) => x.id === s.id);
-  const from = Math.max(s.start - 2 * HOUR, index > 0 ? (log.shifts[index - 1].end ?? 0) : 0);
+  const all = allShifts(log);
+  const index = all.findIndex((x) => x.id === s.id);
+  const from = Math.max(s.start - 2 * HOUR, index > 0 ? (all[index - 1].end ?? 0) : 0);
   const before = log.sends.filter((x) => x.at >= from && x.at < s.start).slice(-1);
   return [...before, ...inside];
 }
@@ -440,6 +634,21 @@ const time = (v: unknown): number | null => (typeof v === "number" && Number.isF
 function cleanDrove(v: unknown): { drove?: Drove } {
   const d = v as Partial<Drove> | null | undefined;
   return d && typeof d.ms === "number" && d.ms >= 0 && d.ms < DAY ? { drove: { ms: d.ms, whole: d.whole === true } } : {};
+}
+
+const words = <K extends string>(key: K, v: unknown) => (typeof v === "string" && v ? { [key]: v.slice(0, 200) } : {}) as { [k in K]?: string };
+
+function cleanCard(v: unknown): CardShift | null {
+  const s = cleanShift(v);
+  const c = v as Partial<CardShift>;
+  if (!s || s.end === null) return null;
+  return {
+    ...s,
+    seen: typeof c.seen === "number" ? c.seen : 0,
+    ...(typeof c.km === "number" && c.km >= 0 ? { km: c.km } : {}),
+    ...(c.about === true ? { about: true } : {}),
+    ...(c.waits === true ? { waits: true } : {}),
+  };
 }
 
 function cleanPoa(v: unknown): { poa?: [number, number][] } {
@@ -460,7 +669,17 @@ function cleanShift(v: unknown): Shift | null {
     const from = time(b?.from);
     const to = time(b?.to);
     if (from === null || (to !== null && to <= from) || (to === null && end !== null)) return [];
-    return [{ from, to, ...cleanDrove(b?.drove) }];
+    return [{ from, to, ...cleanDrove(b?.drove), ...words("text", b?.text) }];
+  });
+  const lines = (Array.isArray(s.lines) ? s.lines : []).flatMap((l: Partial<Line> | null): Line[] => {
+    const at = time(l?.at);
+    if (!l || at === null || !["drive", "work", "wait", "note", "trailer"].includes(l.what as string)) return [];
+    return [{ id: String(l.id ?? "") || newLine(at, "note", "").id, at, what: l.what as LineKind, text: String(l.text ?? "").slice(0, 200) }];
+  });
+  const units = (Array.isArray(s.units) ? s.units : []).flatMap((u: Partial<UnitUse> | null): UnitUse[] => {
+    const at = time(u?.at);
+    const reg = tidyReg(String(u?.reg ?? ""));
+    return at !== null && reg ? [{ at, reg, ...words("text", u?.text) }] : [];
   });
   return {
     id: typeof s.id === "string" && s.id ? s.id.slice(0, 40) : newShift(start).id,
@@ -470,20 +689,34 @@ function cleanShift(v: unknown): Shift | null {
     breaks: breaks.sort((a, b) => a.from - b.from),
     note: typeof s.note === "string" ? s.note.slice(0, 300) : "",
     ...cleanDrove(s.drove),
-    ...(s.card === true ? { card: true } : {}),
     ...cleanPoa(s.poa),
+    ...(lines.length ? { lines: lines.sort((a, b) => a.at - b.at) } : {}),
+    ...(units.length ? { units: tidyUses(units) } : {}),
+    ...words("startText", s.startText),
+    ...words("endText", s.endText),
   };
 }
 
 export function cleanLog(v: unknown): Log {
-  const raw = v as { shifts?: unknown; sends?: unknown } | null;
-  const shifts = Array.isArray(raw?.shifts) ? raw.shifts.flatMap((s) => cleanShift(s) ?? []) : [];
+  const raw = v as { [k in keyof Log]?: unknown } | null;
+  const list = Array.isArray(raw?.shifts) ? raw.shifts : [];
+  // Before the card was kept apart, its shifts were in the same list with a mark.
+  const old = (s: unknown) => (s as { card?: unknown } | null)?.card === true;
+  const shifts = list.filter((s) => !old(s)).flatMap((s) => cleanShift(s) ?? []);
+  const card = [...(Array.isArray(raw?.card) ? raw.card : []), ...list.filter(old)].flatMap((s) => cleanCard(s) ?? []);
+  const km: Record<string, number> = {};
+  for (const [day, n] of Object.entries((raw?.km as object | null) ?? {})) if (/^\d{4,6}$/.test(day) && typeof n === "number" && n >= 0) km[day] = n;
+  const units = (Array.isArray(raw?.units) ? raw.units : []).flatMap((u: Partial<Unit> | null): Unit[] => {
+    const reg = tidyReg(String(u?.reg ?? ""));
+    return u && reg ? [{ reg, checked: time(u.checked), due: time(u.due), temp: u.temp === true }] : [];
+  });
   const sends = (Array.isArray(raw?.sends) ? raw.sends : []).flatMap((x: Partial<SentHeight> | null) => {
     const at = time(x?.at);
     if (!x || at === null || !Number.isInteger(x.feet) || !Number.isInteger(x.inches)) return [];
     return [{ at, trailer: String(x.trailer ?? "").slice(0, 10), feet: x.feet as number, inches: x.inches as number }];
   });
-  return { shifts: sorted(shifts), sends: sends.sort((a, b) => a.at - b.at) };
+  const unit = tidyReg(String(raw?.unit ?? ""));
+  return { shifts: sorted(shifts), sends: sends.sort((a, b) => a.at - b.at), card: card.sort((a, b) => a.start - b.start), km, units, unit };
 }
 
 /** Adds what a saved file has and this phone does not. What is on the phone is never changed. */
@@ -501,5 +734,8 @@ export function mergeLog(log: Log, file: Log, now: number): { log: Log; added: n
   }
   const have = new Set(next.sends.map((x) => x.at));
   const sends = [...next.sends, ...file.sends.filter((x) => !have.has(x.at))].sort((a, b) => a.at - b.at).slice(-MAX_SENDS);
-  return { log: { ...next, sends }, added, skipped };
+  const plan = planCard(next, file.card, now);
+  next = applyCard(next, [...plan.fresh, ...plan.better], file.km);
+  const units = [...next.units, ...file.units.filter((u) => !unitOf(next, u.reg))];
+  return { log: { ...next, sends, units, unit: next.unit || file.unit }, added: added + plan.fresh.length, skipped };
 }
