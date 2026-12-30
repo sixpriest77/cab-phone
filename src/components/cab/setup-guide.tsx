@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { inviteLink } from "@/lib/cab/invite";
 
 /**
  * Leads a new driver through the setup, one card at a time, under the page buttons. It never covers the panel
@@ -8,11 +9,7 @@ export type Phone = "iphone" | "android";
 export type GuideStep = "ask" | "browser" | "connect" | "help" | "mine" | "icon" | "team" | "ready" | "done";
 export const GUIDE_STEPS: GuideStep[] = ["ask", "browser", "connect", "help", "mine", "icon", "team", "ready", "done"];
 
-const SITE = "https://cab-phone.sixpriest77.workers.dev/";
 const BLUEFY = "https://apps.apple.com/app/id1492822055";
-/** In the link copied for Bluefy or Chrome: this driver has a panel, so the two questions are not asked again. */
-export const PANEL_HASH = "#panel";
-
 /** iPhone or iPad; an iPad says it is a Mac, but has a touch screen. */
 export function thisPhone(): Phone {
   const ua = navigator.userAgent;
@@ -69,7 +66,8 @@ export function SetupGuide({
   code,
   connecting,
   message,
-  joined,
+  teamCode,
+  named,
   onPhone,
   onHasPanel,
   onStep,
@@ -86,8 +84,10 @@ export function SetupGuide({
   connecting: boolean;
   /** Why the last try to connect did not work. */
   message: string;
-  /** This phone already has the team code. */
-  joined: boolean;
+  /** The team code this phone has, "" for none. */
+  teamCode: string;
+  /** The driver's name is known too. */
+  named: boolean;
   onPhone: (p: Phone) => void;
   onHasPanel: (yes: boolean) => void;
   onStep: (s: GuideStep) => void;
@@ -102,9 +102,11 @@ export function SetupGuide({
   const [name, setName] = useState("");
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
   const install = useInstall();
-  const link = `${SITE}${PANEL_HASH}`;
-  const copy = () =>
-    navigator.clipboard.writeText(link).then(
+  const joined = !!teamCode;
+  // For Bluefy or Chrome on this phone: the questions are answered, and the team code goes along.
+  const link = inviteLink({ panel: true, team: teamCode });
+  const copy = (what: string) =>
+    navigator.clipboard.writeText(what).then(
       () => setCopied("yes"),
       () => setCopied("no"),
     );
@@ -120,8 +122,8 @@ export function SetupGuide({
   );
   /** iPhone: the icon came first, because the icon keeps its own data. */
   const afterTeam: GuideStep = phone === "iphone" || fromIcon() ? "ready" : "icon";
-  const afterIcon: GuideStep = phone === "iphone" && !joined ? "team" : "ready";
-  const afterPanel: GuideStep = joined ? afterTeam : "team";
+  const afterIcon: GuideStep = phone === "iphone" && !(joined && named) ? "team" : "ready";
+  const afterPanel: GuideStep = joined && named ? afterTeam : "team";
 
   if (step === "ask")
     return (
@@ -164,7 +166,7 @@ export function SetupGuide({
           ) : null}
           <Item n={phone === "iphone" ? 2 : 1}>
             Copy your Cab Card link.
-            {go(copied === "yes" ? "Copied" : "Copy my link", () => void copy())}
+            {go(copied === "yes" ? "Copied" : "Copy my link", () => void copy(link))}
             {copied === "no" ? <span className="guide-link">{link}</span> : null}
           </Item>
           <Item n={phone === "iphone" ? 3 : 2}>
@@ -256,7 +258,14 @@ export function SetupGuide({
             <Item n={2}>
               Choose <b>{phone === "iphone" ? "Add to Home Screen" : "Add to home screen"}</b>.
             </Item>
-            <Item n={3}>
+            {phone === "iphone" && joined ? (
+              <Item n={3}>
+                The new icon asks for your team code once. Copy it here, then paste it there.
+                {go(copied === "yes" ? "Copied" : "Copy the team code", () => void copy(teamCode))}
+                {copied === "no" ? <span className="guide-link">{teamCode}</span> : null}
+              </Item>
+            ) : null}
+            <Item n={phone === "iphone" && joined ? 4 : 3}>
               Open Cab Card from the new icon{phone === "iphone" ? " and carry on there. What you typed here stays in Safari." : "."}
             </Item>
           </ol>
@@ -268,19 +277,19 @@ export function SetupGuide({
   if (step === "team")
     return (
       <section className="guide" aria-label="Setup guide">
-        <h2>Shared trailer list</h2>
-        <p>With the team code you get every trailer height the other drivers saved.</p>
-        <input value={team} aria-label="Team code" placeholder="Team code" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={40} onChange={(e) => setTeam(e.target.value)} />
+        <h2>{joined ? "Your name" : "Shared trailer list"}</h2>
+        <p>{joined ? "Other drivers see it next to the trailers you add." : "With the team code you get every trailer height the other drivers saved."}</p>
+        {joined ? null : <input value={team} aria-label="Team code" placeholder="Team code" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={40} onChange={(e) => setTeam(e.target.value)} />}
         <input value={name} aria-label="Your name" placeholder="Your name" autoComplete="off" maxLength={24} onChange={(e) => setName(e.target.value)} />
         {go(
           "Next",
           () => {
-            onJoin(team, name);
+            onJoin(joined ? teamCode : team, name);
             onStep(afterTeam);
           },
-          !team.trim(),
+          joined ? !name.trim() : !team.trim(),
         )}
-        {skip("I have no code", afterTeam)}
+        {skip(joined ? "Skip" : "I have no code", afterTeam)}
       </section>
     );
 
