@@ -9,7 +9,9 @@ import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
 import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { takeShared } from "@/lib/cab/card-file";
 import { serviceSign } from "@/lib/cab/shift-log";
-import { GUIDE_STEPS, type GuideStep, PANEL_HASH, type Phone, SetupGuide, fromIcon, hasBluetooth, panelCode, thisPhone } from "@/components/cab/setup-guide";
+import { GUIDE_STEPS, type GuideStep, type Phone, SetupGuide, fromIcon, hasBluetooth, panelCode, thisPhone } from "@/components/cab/setup-guide";
+import { InviteQr } from "@/components/cab/invite-qr";
+import { type Invite, readInvite } from "@/lib/cab/invite";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
 import {
   NORDIC_RX,
@@ -165,10 +167,9 @@ const DEFAULTS: Saved = {
 };
 
 /** What the guide does when the app opens. Someone already using the app never sees it by itself. */
-function firstGuide(s: Saved): Saved {
+function firstGuide(s: Saved, invite: Invite | null): Saved {
   // The link copied for Bluefy or Chrome: the questions are answered already.
-  const link = window.location.hash === PANEL_HASH;
-  if (link) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  const link = invite?.panel === true;
   // Opened from Settings and left half way: it does not come back by itself.
   if (s.pair) return { ...s, hasPanel: true, guide: "done" };
   if (link) return { ...s, hasPanel: true, phone: thisPhone(), guide: hasBluetooth() ? "connect" : "browser" };
@@ -437,6 +438,8 @@ export function CabApp() {
   const [listMsg, setListMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmChange, setConfirmChange] = useState(false);
+  const [invitedTeam, setInvitedTeam] = useState("");
+  const [qrOpen, setQrOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmHide, setConfirmHide] = useState<string | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
@@ -497,7 +500,11 @@ export function CabApp() {
   const lastCheck = useRef(0);
 
   useEffect(() => {
-    const first = firstGuide(loadSaved());
+    const invite = readInvite(window.location.hash);
+    // Out of the address bar at once, with the team code in it.
+    if (invite) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    setInvitedTeam(invite?.team ?? "");
+    const first = firstGuide(loadSaved(), invite);
     setSaved(first);
     // Only a new driver is led to the guide; for everyone else it waits in Settings.
     if (first.guide !== "done") {
@@ -505,6 +512,12 @@ export function CabApp() {
       setMenuOpen(true);
     }
     setReady(true);
+    // The same address with another # does not load the page again by itself.
+    const onHash = () => {
+      if (readInvite(window.location.hash)) window.location.reload();
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
   useEffect(() => {
@@ -532,6 +545,13 @@ export function CabApp() {
     draftId: quickId || draftId,
     setTrailers: (next) => setSaved((s) => ({ ...s, trailers: next })),
   });
+  // A team code that came with a scanned QR code. A phone that is on a shared list already stays on it.
+  const { join } = shared;
+  useEffect(() => {
+    if (!invitedTeam) return;
+    setInvitedTeam("");
+    if (!shared.view.code) join(invitedTeam, shared.view.name);
+  }, [invitedTeam, shared.view, join]);
   // No trailer typed: the truck alone, with the height set in Settings (13'1" unless changed). Locked.
   const noTrailer = !draftId && bare;
   const draft: Spec | null = noTrailer ? saved.tractor : draftId ? (known ?? picked2(pick)) : null;
@@ -1726,6 +1746,7 @@ export function CabApp() {
           ) : null}
         </section>
 
+        {qrOpen ? <InviteQr team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setQrOpen(false)} /> : null}
         {quickOpen ? (
           <QuickEntry
             start={sent?.trailer ?? ""}
@@ -1999,12 +2020,13 @@ export function CabApp() {
                   code={panelCode(saved.pair?.name)}
                   connecting={linkStatus === "connecting"}
                   message={linkStatus === "off" ? linkMsg : ""}
-                  joined={!!shared.view.code}
+                  teamCode={shared.view.code}
+                  named={!!shared.view.name}
                   onPhone={(phone) => setSaved((s) => ({ ...s, phone }))}
                   onHasPanel={(yes) => {
                     setHasPanel(yes);
                     const iphone = (saved.phone ?? thisPhone()) === "iphone";
-                    goGuide(yes ? (linkStatus === "on" ? "mine" : hasBluetooth() ? "connect" : "browser") : iphone && !fromIcon() ? "icon" : shared.view.code ? "ready" : "team");
+                    goGuide(yes ? (linkStatus === "on" ? "mine" : hasBluetooth() ? "connect" : "browser") : iphone && !fromIcon() ? "icon" : shared.view.code && shared.view.name ? "ready" : "team");
                   }}
                   onStep={goGuide}
                   onConnect={(all) => void pairNew(all)}
@@ -2016,6 +2038,9 @@ export function CabApp() {
                   onTrailer={() => setQuickOpen(true)}
                 />
               ) : null}
+              <button type="button" className="solid invite-open" onClick={() => setQrOpen(true)}>
+                Show QR code for another driver
+              </button>
               <details className="group">
                 <summary>Journeys</summary>
                 <div className="group-body">

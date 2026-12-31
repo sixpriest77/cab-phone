@@ -1040,6 +1040,21 @@ label.ghost {
 .guide-msg { color: var(--color-amber); margin-top: 0.7rem !important; }
 .connect-now { width: 100%; min-height: 3.6rem; margin-top: 0.8rem; border-radius: 1rem; font-size: 1.2rem; }
 .link-badge[hidden] { display: none !important; }
+
+/* QR code for another driver. */
+.invite-open { margin-bottom: 0.6rem; width: 100%; min-height: 3.4rem; font-size: 1.15rem; }
+.invite { position: fixed; inset: 0; z-index: 60; background: #fff; color: #14120e; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.6rem; padding: 1rem; overflow-y: auto; text-align: center; }
+.invite > svg { width: min(100%, 26rem); max-height: 58dvh; flex: none; }
+.invite > div { width: min(100%, 26rem); }
+.invite h2 { font-family: var(--font-display); font-weight: 700; font-size: 2rem; line-height: 1; letter-spacing: 0.06em; text-transform: uppercase; margin: 0 0 0.3rem; }
+.invite p { margin: 0 0 0.3rem; font-size: 1.1rem; }
+.invite .invite-site { font-weight: 600; font-size: 1rem; overflow-wrap: anywhere; }
+.invite .invite-note, .invite .guide-skip { font-size: 0.95rem; color: #4a4436; }
+.invite .solid { width: 100%; min-height: 3.4rem; font-size: 1.15rem; }
+@media (orientation: landscape) and (max-height: 600px) {
+  .invite { flex-direction: row; gap: 1.5rem; }
+  .invite > svg { width: auto; height: calc(100dvh - 2rem); max-height: none; aspect-ratio: 1; }
+}
 @media (orientation: landscape) and (max-height: 600px) {
   /* No room beside the picture; the Bluetooth icon in the corner does the same with one tap. */
   .connect-now { display: none; }
