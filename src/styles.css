@@ -945,6 +945,16 @@ label.ghost {
 .line.heads { min-height: 1.8rem; border: 0; color: var(--color-muted); font-size: 0.9rem; }
 .line.heads i.card { font-family: inherit; font-weight: 400; font-size: 0.9rem; }
 .line.from-card b { color: #8fc7ff; }
+.line.act { min-height: 2.35rem; }
+.line.act b { font-size: 1.3rem; }
+.line i.long { flex: none; font-family: var(--font-display); font-weight: 600; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.sign { flex: none; width: 1.35rem; height: 1.35rem; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.sign.act-0, .line i.act-0, .facts b.act-0 { color: #6fd08c; }
+.sign.act-1, .line i.act-1, .facts b.act-1, .sign.act-4, .line i.act-4 { color: #a39c91; }
+.sign.act-2, .line i.act-2, .facts b.act-2 { color: #d9cbb0; }
+.sign.act-3, .line i.act-3, .facts b.act-3 { color: #8fc7ff; }
+.facts.acts { grid-template-columns: repeat(4, 1fr); }
+.facts.acts .time-card { display: grid; gap: 0.15rem; padding: 0.45rem 0.55rem; }
 .line b.wide { width: auto; }
 .line-form { gap: 0.6rem; }
 .line-time { display: grid; grid-template-columns: 3.6rem 1fr 3.6rem; gap: 0.5rem; }

@@ -40,11 +40,13 @@ export type CardShift = Shift & {
   about?: boolean;
   /** The end can still grow: the driver types the rest in when the next shift starts. */
   waits?: boolean;
-  /** Driving, stretch by stretch. Not there if the file was read before the app kept it. */
-  drives?: CardDrive[];
+  /** Everything the tacho wrote down, as it changed: minutes from the start, and what began there. Not there if the
+   *  file was read before the app kept it. */
+  acts?: [number, ActKind][];
 };
-/** `ms` is the driving in it: short stops lie inside, but do not count. */
-export type CardDrive = { from: number; to: number; ms: number };
+/** As on the card: rest, availability, other work, driving. 4: not recorded. */
+export type ActKind = 0 | 1 | 2 | 3 | 4;
+export type Act = { from: number; to: number; kind: ActKind };
 /** A truck. `checked`: the day of its last 8-week inspection. `due`: the Monday of the week it is due, if set by hand. */
 export type Unit = { reg: string; checked: number | null; due: number | null; temp: boolean };
 /** A height that went out with Send. It belongs to the shift it falls in, whatever is corrected later. */
@@ -501,10 +503,14 @@ export function problem(log: Log, s: Shift, now: number): string {
 export type CardPlan = { fresh: CardShift[]; better: CardShift[]; same: number };
 
 const meets = (a: Shift, b: Shift) => a.start < (b.end ?? Infinity) && (a.end ?? Infinity) > b.start;
-const plain = (c: CardShift) => JSON.stringify([c.start, c.end, c.km, c.waits, c.about, c.breaks, c.units, c.poa, c.drives]);
+const plain = (c: CardShift) => JSON.stringify([c.start, c.end, c.km, c.waits, c.about, c.breaks, c.units, c.poa, c.acts]);
 
-/** The older file has the driving stretches of a shift that was kept without them. */
-const fuller = (c: CardShift, x: CardShift) => !!c.drives && !x.drives && c.start === x.start && c.end === x.end && c.drove?.ms === x.drove?.ms;
+/** The card's lines, each with its end. */
+export const actsOf = (c: CardShift): Act[] =>
+  (c.acts ?? []).map(([m, kind], i, all) => ({ from: c.start + m * MIN, to: i + 1 < all.length ? c.start + all[i + 1][0] * MIN : (c.end as number), kind }));
+
+/** The older file has the single lines of a shift that was kept without them. */
+const fuller = (c: CardShift, x: CardShift) => !!c.acts && !x.acts && c.start === x.start && c.end === x.end && c.drove?.ms === x.drove?.ms;
 
 /** What a card file would add to the card side. A newer file corrects an older one, never the other way round. */
 export function planCard(log: Log, card: CardShift[], now: number): CardPlan {
@@ -513,7 +519,7 @@ export function planCard(log: Log, card: CardShift[], now: number): CardPlan {
     const had = log.card.filter((x) => meets(x, c));
     if ((c.end as number) > now + MIN) continue;
     if (!had.length) out.fresh.push(c);
-    else if (had.some((x) => (x.seen > c.seen && !fuller(c, x)) || (x.seen === c.seen && x.drives && !c.drives)) || (had.length === 1 && plain(had[0]) === plain(c))) out.same++;
+    else if (had.some((x) => (x.seen > c.seen && !fuller(c, x)) || (x.seen === c.seen && x.acts && !c.acts)) || (had.length === 1 && plain(had[0]) === plain(c))) out.same++;
     else out.better.push(c);
   }
   return out;
@@ -653,17 +659,15 @@ function cleanCard(v: unknown): CardShift | null {
   const s = cleanShift(v);
   const c = v as Partial<CardShift>;
   if (!s || s.end === null) return null;
-  const drives = (Array.isArray(c.drives) ? c.drives : []).flatMap((d: Partial<CardDrive> | null): CardDrive[] => {
-    const [from, to] = [time(d?.from), time(d?.to)];
-    return from !== null && to !== null && to > from && typeof d?.ms === "number" && d.ms > 0 ? [{ from, to, ms: d.ms }] : [];
-  });
+  const length = (s.end - s.start) / MIN;
+  const acts = (Array.isArray(c.acts) ? c.acts : []).filter((a: unknown): a is [number, ActKind] => Array.isArray(a) && a[0] >= 0 && a[0] < length && [0, 1, 2, 3, 4].includes(a[1]));
   return {
     ...s,
     seen: typeof c.seen === "number" ? c.seen : 0,
     ...(typeof c.km === "number" && c.km >= 0 ? { km: c.km } : {}),
     ...(c.about === true ? { about: true } : {}),
     ...(c.waits === true ? { waits: true } : {}),
-    ...(Array.isArray(c.drives) ? { drives } : {}),
+    ...(acts.length ? { acts } : {}),
   };
 }
 
