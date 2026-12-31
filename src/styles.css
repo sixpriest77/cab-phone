@@ -939,6 +939,15 @@ label.ghost {
 .time-inputs input { width: 100%; min-height: 3.2rem; font-size: 1.5rem; color-scheme: dark; }
 .time-inputs button { min-height: 3rem; }
 .line span small { margin-left: 0.5rem; color: var(--color-muted); font-size: 0.88rem; overflow-wrap: anywhere; }
+.break-box { margin: 0.5rem 0; padding: 0.35rem 0.75rem; }
+.break-box .line { min-height: 2.4rem; }
+.break-box .line:first-child { border: 0; }
+.break-box .line span { margin: 0; color: var(--color-muted); }
+.break-box .line i { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; color: var(--color-fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.break-box .line i.ok { color: #6fd08c; }
+.break-box .line i.next { color: var(--color-amber); }
+.break-box .line i.hot { color: var(--color-alert); }
+.break-box .fine { margin: 0.2rem 0 0.3rem; line-height: 1.35; font-size: 0.95rem; }
 .line .card, .calendar .day b.card, .legend b.card { color: #8fc7ff; }
 .line i.card { flex: none; min-width: 3.2rem; text-align: right; font-family: var(--font-display); font-weight: 600; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
 .line i.card.amiss { color: #f0a030; }

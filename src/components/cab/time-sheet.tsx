@@ -18,6 +18,7 @@ import {
   applyCard,
   average,
   breakDue,
+  breakRows,
   breakTime,
   cleanLog,
   clock,
@@ -298,12 +299,7 @@ function NowView({ log, change, now, onDay, onUnit }: { log: Log; change: Change
       </>
     );
   }
-  const shortLeft =
-    shortRests(
-      allShifts(log).filter((x) => x !== s),
-      s.start,
-    ) < SHORT_RESTS_MAX;
-  const next = nextUp(s, now, shortLeft);
+  const next = nextUp(s, now);
   const on = openBreak(s);
   const byLines = hasDriveLines(s);
   const driven = driving(s, now).total !== null;
@@ -313,11 +309,12 @@ function NowView({ log, change, now, onDay, onUnit }: { log: Log; change: Change
   return (
     <>
       <PageHead log={log} day={dayStart(s.start)} onDay={onDay} />
-      <UnitBox log={log} now={now} onOpen={onUnit} />
       <div className="next-up">
         <span>{next.label}</span>
         <b className={next.tone}>{clock(next.at)}</b>
       </div>
+      {on ? null : <BreakBox s={s} now={now} />}
+      <UnitBox log={log} now={now} onOpen={onUnit} />
       <Bar s={s} now={now} />
       {on && !on.drove && !byLines ? (
         <DriveCard key={on.from} onSave={(d) => saveIn(log, change, { ...s, breaks: s.breaks.map((b) => (b === on ? { ...b, drove: d } : b)) }, now)} />
@@ -372,6 +369,22 @@ function NowView({ log, change, now, onDay, onUnit }: { log: Log; change: Change
         </div>
       )}
     </>
+  );
+}
+
+/** Why the big line says what it says. */
+function BreakBox({ s, now }: { s: Shift; now: number }) {
+  const { rows, tacho } = breakRows(s, now);
+  return (
+    <div className="time-card break-box">
+      {rows.map((r) => (
+        <div key={r.label} className="line">
+          <span>{r.label}</span>
+          <i className={r.tone}>{r.value}</i>
+        </div>
+      ))}
+      {tacho ? <p className="fine">The tacho may still warn. It seems to want a longer break before it counts again.</p> : null}
+    </div>
   );
 }
 
