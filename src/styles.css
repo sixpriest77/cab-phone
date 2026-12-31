@@ -953,7 +953,8 @@ label.ghost {
 .line i.card.amiss { color: #f0a030; }
 .line.heads { min-height: 1.8rem; border: 0; color: var(--color-muted); font-size: 0.9rem; }
 .line.heads i.card { font-family: inherit; font-weight: 400; font-size: 0.9rem; }
-.line.from-card b { color: #8fc7ff; }
+.line.from-card b, .line.heads .card { color: #8fc7ff; }
+.line i.typed { flex: none; font-size: 0.9rem; opacity: 0.75; font-variant-numeric: tabular-nums; }
 .line.act { min-height: 2.35rem; }
 .line.act b { font-size: 1.3rem; }
 .line i.long { flex: none; font-family: var(--font-display); font-weight: 600; font-size: 1.2rem; font-variant-numeric: tabular-nums; }

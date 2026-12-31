@@ -20,6 +20,7 @@ import {
   breakDue,
   breakRows,
   breakTime,
+  byCard,
   cleanLog,
   clock,
   currentShift,
@@ -41,6 +42,7 @@ import {
   problem,
   putLine,
   putShift,
+  ruling,
   shortRests,
   span,
   startShift,
@@ -255,7 +257,8 @@ function NowView({ log, change, now, onDay, onUnit }: { log: Log; change: Change
   if (!s) {
     const all = allShifts(log);
     const last = all[all.length - 1];
-    const mine = log.shifts[log.shifts.length - 1] === last;
+    /** The newest shift as it was typed; the card may give it other times. */
+    const typed = log.shifts.find((x) => x.id === last?.id && x === log.shifts[log.shifts.length - 1]);
     const lastDriven = last ? driving(last, now) : { total: null, gap: false };
     const full = last?.end ? last.end + 11 * HOUR : 0;
     const short = last?.end ? last.end + 9 * HOUR : 0;
@@ -282,17 +285,17 @@ function NowView({ log, change, now, onDay, onUnit }: { log: Log; change: Change
             <Fact label="Short rests" value={`${rests} / ${SHORT_RESTS_MAX}`} hot={rests > SHORT_RESTS_MAX} />
           </div>
         ) : null}
-        {mine && last?.end && !last.drove && !hasDriveLines(last) && now - last.end < 9 * HOUR ? <DriveCard key={last.id} onSave={(d) => saveIn(log, change, { ...last, drove: d }, now)} /> : null}
+        {typed && last?.end && !last.drove && !hasDriveLines(last) && now - last.end < 9 * HOUR ? <DriveCard key={last.id} onSave={(d) => saveIn(log, change, { ...typed, drove: d }, now)} /> : null}
         <div className="time-buttons">
           <button type="button" className="solid" onClick={start}>
             Start shift
           </button>
-          {mine && last?.end && now - last.start < 24 * HOUR ? (
+          {typed && last?.end && now - last.start < 24 * HOUR ? (
             <div>
               <button type="button" className="ghost" onClick={() => onDay(dayStart(last.start))}>
                 Last page
               </button>
-              <Sure label="Undo end" ask="Tap again: undo" className="ghost" onYes={() => change((l) => putShift(l, { ...last, end: null }))} />
+              <Sure label="Undo end" ask="Tap again: undo" className="ghost" onYes={() => change((l) => putShift(l, { ...typed, end: null }))} />
             </div>
           ) : null}
         </div>
@@ -447,6 +450,8 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
   const today = dayStart(now);
   const weeks: number[] = [];
   for (let w = weekStart(month); w < nextMonth; w = weekStart(w, 1)) weeks.push(w);
+  const own = log.shifts.map((s) => byCard(log, s));
+  const taken = new Set(log.shifts.map((s) => ruling(log, s)));
   const avg = average(log, now);
   const rests = shortRests(allShifts(log), now);
   const thisWeek = weekWorked(log, weekStart(now), now);
@@ -508,8 +513,8 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
                 const own = all.filter((s) => s.start >= d && s.start < next);
                 return own.length ? span(own.reduce((a, s) => a + worked(s, now), 0)) : "";
               };
-              const mine = sum(log.shifts);
-              const card = sum(log.card);
+              const mine = sum(own);
+              const card = sum(log.card.filter((c) => !taken.has(c)));
               const cls = ["day", mine || card ? "has" : "", d === today ? "today" : "", d < month || d >= nextMonth ? "out" : ""].join(" ");
               return (
                 <button key={d} type="button" className={cls} disabled={d > today} aria-label={dayName(d)} onClick={() => onDay(d)}>
@@ -623,7 +628,7 @@ function CardView({ log, read, now, onCancel, onAdd }: { log: Log; read: CardRea
           <Fact label="Already here" value={String(plan.same)} />
         </div>
       ) : null}
-      <p className="fine">This goes beside your own log. What you wrote stays as it is.</p>
+      <p className="fine">The card's times count from now on. Your own are kept beside them.</p>
       {bad ? <p className="fine">{many(bad, "file")} left out: not a driver card file.</p> : null}
       {cut ? <p className="fine">{many(cut, "shift")} left out: only partly in the file.</p> : null}
       {gaps ? <p className="fine">Card out inside a shift {gaps === 1 ? "once" : `${gaps} times`}: counted as work.</p> : null}
@@ -643,7 +648,7 @@ function CardView({ log, read, now, onCancel, onAdd }: { log: Log; read: CardRea
 
 function DayView({ log, change, now, day, onDay, onNow }: { log: Log; change: Change; now: number; day: number; onDay: (day: number) => void; onNow: () => void }) {
   const next = dayStart(day, 1);
-  const own = log.shifts.filter((s) => s.start >= day && s.start < next);
+  const own = log.shifts.filter((s) => ((t) => t >= day && t < next)(byCard(log, s).start));
   // The card alone, where nothing was written by hand.
   const alone = log.card.filter((c) => c.start >= day && c.start < next && allShifts(log).includes(c));
   const [adding, setAdding] = useState(false);
@@ -670,7 +675,8 @@ function DayView({ log, change, now, day, onDay, onNow }: { log: Log; change: Ch
             const start = nextClock(day, a);
             const end = start === null ? null : nextClock(start + MIN, b);
             if (start === null || end === null) return "Set both times.";
-            const s = newShift(start, end);
+            // Written over a card that is there already: these times are meant to count.
+            const s: Shift = { ...newShift(start, end), ...(alone.length ? { mine: true as const } : {}) };
             const wrong = problem(log, s, now);
             if (wrong) return wrong;
             change((l) => putShift(l, s));

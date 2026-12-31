@@ -30,6 +30,8 @@ export type Shift = {
   /** Words written beside the start and the end. */
   startText?: string;
   endText?: string;
+  /** The driver wants the typed times to count, not the card's. */
+  mine?: true;
 };
 /** A shift as the driver card has it. Read only; kept apart from the log written by hand. */
 export type CardShift = Shift & {
@@ -145,12 +147,58 @@ export function weekStart(t: number, addWeeks = 0): number {
 
 const merged = new WeakMap<Log, Shift[]>();
 
-/** The shifts to count: what was written by hand, and the card's where nothing was written. */
+/** The card's shift whose times count in place of the typed ones. Only a finished shift, and only where the two sides
+ *  are clearly the same shift: one of each. */
+export function ruling(log: Log, s: Shift): CardShift | null {
+  if (s.end === null || s.mine) return null;
+  const cards = log.card.filter((c) => meets(c, s));
+  return cards.length === 1 && log.shifts.filter((x) => meets(cards[0], x)).length === 1 ? cards[0] : null;
+}
+
+/** The shift as it counts: start, breaks, end and driving from the card, everything else as typed. The typed shift
+ *  itself is never changed. */
+export function byCard(log: Log, s: Shift): Shift {
+  const c = ruling(log, s);
+  if (!c || s.end === null) return s;
+  const read = c.end as number;
+  // Taken out of the tacho before the end: what was typed for after that still counts.
+  const end = c.waits ? Math.max(read, s.end) : read;
+  const typed = driving(s, s.end).total ?? 0;
+  const extra = typedOnly(s, c).map((b) => ({ from: Math.max(b.from, c.start), to: Math.min(b.to as number, end), text: b.text })).filter((b) => b.to > b.from);
+  const poa = c.poa?.filter(([a, b]) => !extra.some((x) => x.from < b && x.to > a));
+  return {
+    ...s,
+    start: c.start,
+    end,
+    breaks: [...c.breaks, ...extra].sort((a, b) => a.from - b.from),
+    drove: c.waits && c.drove ? { ms: Math.max(c.drove.ms, typed), whole: true } : c.drove,
+    poa: poa?.length ? poa : undefined,
+    lines: s.lines?.filter((l) => l.what === "note" || l.what === "trailer" || (end > read && l.at >= read)),
+  };
+}
+
+/** Each typed break with the card's break that lies nearest, an hour away at most. */
+export function pairBreaks(s: Shift, card: CardShift | null): Map<Break, Break> {
+  const out = new Map<Break, Break>();
+  const all = s.breaks.flatMap((b) => (card?.breaks ?? []).map((c) => ({ b, c, d: Math.abs(b.from - c.from) }))).sort((x, y) => x.d - y.d);
+  for (const { b, c, d } of all) if (d <= HOUR && !out.has(b) && ![...out.values()].includes(c)) out.set(b, c);
+  return out;
+}
+
+/** Typed breaks the card knows nothing of. */
+export function typedOnly(s: Shift, c: CardShift): Break[] {
+  const pairs = pairBreaks(s, c);
+  return s.breaks.filter((b) => b.to !== null && !pairs.has(b) && !c.breaks.some((x) => x.from < (b.to as number) && (x.to as number) > b.from));
+}
+
+/** The shifts to count: what was written by hand, with the card's times where it has the shift, and the card's alone
+ *  where nothing was written. */
 export function allShifts(log: Log): Shift[] {
   let all = merged.get(log);
   if (!all) {
     const free = log.card.filter((c) => !log.shifts.some((s) => s.start < (c.end as number) && (s.end ?? Infinity) > c.start));
-    all = free.length ? sorted([...log.shifts, ...free]) : log.shifts;
+    const own = log.card.length ? log.shifts.map((s) => byCard(log, s)) : log.shifts;
+    all = free.length || own.some((s, i) => s !== log.shifts[i]) ? sorted([...own, ...free]) : log.shifts;
     merged.set(log, all);
   }
   return all;
@@ -544,7 +592,7 @@ export function planCard(log: Log, card: CardShift[], now: number): CardPlan {
   return out;
 }
 
-/** Puts the file on the card side. The log written by hand is not touched. */
+/** Puts the file on the card side. What was typed is not touched; see `byCard` for what counts. */
 export function applyCard(log: Log, card: CardShift[], km: Record<string, number>): Log {
   let next = log.card;
   for (const c of card) {
@@ -733,6 +781,7 @@ function cleanShift(v: unknown): Shift | null {
     ...(units.length ? { units: tidyUses(units) } : {}),
     ...words("startText", s.startText),
     ...words("endText", s.endText),
+    ...(s.mine === true ? { mine: true as const } : {}),
   };
 }
 

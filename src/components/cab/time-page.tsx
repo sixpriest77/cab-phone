@@ -14,6 +14,7 @@ import {
   type ActKind,
   type UnitUse,
   actsOf,
+  byCard,
   cardFor,
   clock,
   dayDriveMax,
@@ -25,17 +26,20 @@ import {
   nearClock,
   newLine,
   nextClock,
+  pairBreaks,
   problem,
   putLine,
   putShift,
   putUnit,
   readDrive,
   restAfter,
+  ruling,
   sendsIn,
   showReg,
   span,
   tidyReg,
   tidyUses,
+  typedOnly,
   unitOf,
   worked,
 } from "@/lib/cab/shift-log";
@@ -57,8 +61,12 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
   const [edit, setEdit] = useState<Edit | null>(null);
   const [note, setNote] = useState(s.note);
   const card = cardFor(log, s, now);
-  const drive = driving(s, now);
-  const rest = restAfter(log, s);
+  /** The card's times count; the typed ones stand faint beside them. */
+  const over = ruling(log, s) !== null;
+  const e = byCard(log, s);
+  const drive = driving(e, now);
+  const typedDrive = driving(s, now).total;
+  const rest = restAfter(log, e);
   const close = () => {
     setEdit(null);
     onWrite(false);
@@ -87,7 +95,7 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
   const shown = (s.units ?? []).map(beside);
   const cell = (mine: number, theirs: number | undefined, ok = false) => (theirs === undefined ? undefined : { text: clock(theirs), off: !ok && Math.abs(mine - theirs) > NEAR });
 
-  type Row = { t: number; edit?: Edit; text: string; words?: string; quiet?: string; card?: { text: string; off: boolean }; only?: boolean; act?: ActKind; long?: number };
+  type Row = { t: number; edit?: Edit; text: string; words?: string; quiet?: string; card?: { text: string; off: boolean }; only?: boolean; act?: ActKind; long?: number; /** The time is the card's. */ read?: boolean; /** The typed time, where it is another one. */ typed?: string };
   const first: Row = { t: s.start, edit: { kind: "start", key: "" }, text: "Start", words: s.startText, card: cell(s.start, card?.start) };
   const rows: Row[] = [
     first,
@@ -124,7 +132,38 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
       .map((c): Row => ({ t: c.from, text: "Break", words: "only on the card", act: 0, long: (c.to as number) - c.from, card: { text: clock(c.from), off: true }, only: true })),
     ...sendsIn(log, s, now, card).map((x): Row => ({ t: x.at, edit: { kind: "sent", key: String(x.at) }, ...sentText(x), quiet: "sent" })),
   ].sort((a, b) => a.t - b.t || Number(b.edit?.kind === "start") - Number(a.edit?.kind === "start"));
-  if (s.end !== null)
+  /** The same page with the card in front: its lines, and the typed time only where it says something else. */
+  const other = (mine: number, theirs: number) => (clock(mine) === clock(theirs) ? undefined : clock(mine));
+  const cardRows = (c: CardShift): Row[] => {
+    const alone = typedOnly(s, c);
+    const known = new Map([...pairs].map(([mine, theirs]) => [theirs, mine]));
+    const written = new Map([...lines].map(([l, a]) => [a, l]));
+    const shownActs: Act[] = acts.length ? acts : c.breaks.map((b) => ({ from: b.from, to: b.to as number, kind: 0 as const }));
+    const read = c.end as number;
+    return [
+      { t: c.start, text: "Start", words: s.startText, read: true, typed: other(s.start, c.start) },
+      ...rows.filter((r) => r.edit && ["unit", "note", "trailer", "sent"].includes(r.edit.kind)),
+      ...(c.units ?? []).filter((u) => !shown.includes(u) && (!s.units || unitAt(s.units, u.at + NEAR) !== u.reg)).map((u): Row => ({ t: u.at, text: `Unit ${showReg(u.reg)}`, words: "card", read: true })),
+      ...shownActs.map((a): Row => {
+        const theirs = a.kind === 0 ? c.breaks.find((b) => b.from === a.from) : undefined;
+        const b = theirs && known.get(theirs);
+        const l = written.get(a);
+        const len = b && Math.floor(((b.to as number) - b.from) / MIN);
+        const typed = b ? [other(b.from, a.from), len !== Math.floor((a.to - a.from) / MIN) ? `${len} min` : ""].filter(Boolean).join(" ") : l && other(l.at, a.from);
+        return { t: a.from, text: NAMES[a.kind], words: b?.text ?? l?.text, act: a.kind, long: a.to - a.from, read: true, typed: typed || undefined };
+      }),
+      // Not on the card: kept, and marked as long as the card was in.
+      ...(s.lines ?? [])
+        .filter((l) => l.what in ACT_OF && !lines.has(l))
+        .map((l): Row => ({ t: l.at, edit: { kind: l.what, key: l.id }, text: LABEL[l.what], words: l.text, card: l.at < read ? { text: "not on card", off: true } : undefined })),
+      ...alone.map((b): Row => ({ t: b.from, edit: { kind: "break", key: String(s.breaks.indexOf(b)) }, text: `Break ${minutes((b.to as number) - b.from)}`, words: b.text, card: b.from < read ? { text: "not on card", off: true } : undefined })),
+    ].sort((a, b) => a.t - b.t || Number(b.text === "Start") - Number(a.text === "Start"));
+  };
+  if (over && card) {
+    const own = e.end !== card.end;
+    const end: Row = { t: e.end as number, text: "End", words: s.endText, ...(own ? { edit: { kind: "end", key: "" } } : { read: true, typed: other(s.end as number, card.end as number) }) };
+    rows.splice(0, rows.length, ...cardRows(card), end);
+  } else if (s.end !== null)
     rows.push({
       t: s.end,
       edit: { kind: "end", key: "" },
@@ -140,16 +179,16 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
     <>
       {s.end !== null ? (
         <div className="facts">
-          <Fact label="Worked" value={span(worked(s, now))} />
-          <Fact label="Driven" value={drive.total === null ? "--" : `${span(drive.total)}${drive.gap ? "+" : ""}`} hot={dayDriveMax(log, s, now).hot} />
-          {card?.km !== undefined ? <Fact label="Miles, card" value={milesText(card)} /> : <Fact label="Length" value={span(s.end - s.start)} />}
+          <Fact label="Worked" value={span(worked(e, now))} />
+          <Fact label="Driven" value={drive.total === null ? "--" : `${span(drive.total)}${drive.gap ? "+" : ""}`} hot={dayDriveMax(log, e, now).hot} />
+          {card?.km !== undefined ? <Fact label="Miles, card" value={milesText(card)} /> : <Fact label="Length" value={span((e.end as number) - e.start)} />}
         </div>
       ) : null}
       {card ? <ActSums c={card} /> : null}
       {card ? (
         <div className="line heads">
-          <span>My log</span>
-          <i className="card">Card</i>
+          <span className={over ? "card" : ""}>{over ? "Card" : "My log"}</span>
+          <i className={over ? "" : "card"}>{over ? "Typed" : "Card"}</i>
         </div>
       ) : null}
       <div className="lines">
@@ -157,7 +196,7 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
           edit && r.edit && edit.kind === r.edit.kind && edit.key === r.edit.key ? (
             <LineForm key="edit" log={log} change={change} now={now} s={s} edit={edit} keep={keep} onClose={close} />
           ) : (
-            <button key={r.edit ? `${r.edit.kind}${r.edit.key}` : `card${r.text}${r.t}`} type="button" className={r.act === undefined ? "line" : "line act"} disabled={!r.edit} onClick={() => (onWrite(false), setEdit(r.edit ?? null))}>
+            <button key={r.edit ? `${r.edit.kind}${r.edit.key}` : `card${r.text}${r.t}`} type="button" className={`line${r.act === undefined ? "" : " act"}${r.read ? " from-card" : ""}`} disabled={!r.edit} onClick={() => (onWrite(false), setEdit(r.edit ?? null))}>
               <b>{r.only ? "" : Number.isNaN(r.t) ? "--:--" : clock(r.t)}</b>
               {r.act === undefined ? null : <Sign kind={r.act} />}
               <span>
@@ -166,11 +205,18 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
               </span>
               {r.quiet ? <i>{r.quiet}</i> : null}
               {r.act === undefined ? null : <i className={`long act-${r.act}`}>{span(r.long ?? 0)}</i>}
-              {r.card ? <i className={r.card.off ? "card amiss" : "card"}>{r.card.text}</i> : r.edit ? <em aria-hidden="true">{"\u270e"}</em> : null}
+              {r.card ? <i className={r.card.off ? "card amiss" : "card"}>{r.card.text}</i> : r.typed ? <i className="typed">{r.typed}</i> : r.edit ? <em aria-hidden="true">{"\u270e"}</em> : null}
             </button>
           ),
         )}
-        {card && cardDrove !== undefined ? (
+        {over && typedDrive !== null && drive.total !== null ? (
+          <div className="line from-card">
+            <span>Driven</span>
+            <b>{span(drive.total)}</b>
+            <i className="typed">{span(typedDrive)}</i>
+          </div>
+        ) : null}
+        {!over && card && cardDrove !== undefined ? (
           <div className="line">
             <span>Driven</span>
             <b>{drive.total === null ? "--" : span(drive.total)}</b>
@@ -179,9 +225,9 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
         ) : null}
         {writing ? <LineForm key="new" log={log} change={change} now={now} s={s} edit={null} keep={keep} onClose={close} /> : null}
       </div>
-      {card?.waits && s.end !== null ? <p className="fine">The card&apos;s end can still change: the rest is typed into the tacho at the next start.</p> : null}
+      {card?.waits && s.end !== null ? <p className="fine">{over ? "The end is yours until the next card file has the real one." : "The card's end can still change: the rest is typed into the tacho at the next start."}</p> : null}
       {rest !== null && rest < 99 * HOUR ? <p className={rest < 9 * HOUR ? "link-msg warn" : "fine"}>Rest after: {span(rest)}</p> : null}
-      {s.poa?.length ? <p className="fine">Availability {span(s.poa.reduce((sum, [a, b]) => sum + b - a, 0))}, not counted as work.</p> : null}
+      {e.poa?.length ? <p className="fine">Availability {span(e.poa.reduce((sum, [a, b]) => sum + b - a, 0))}, not counted as work.</p> : null}
       {s.note || s.end !== null ? (
         <textarea
           className="note"
@@ -202,6 +248,11 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
           <button type="button" className="solid" onClick={() => (setEdit(null), onWrite(true))}>
             Write a line
           </button>
+          {over || s.mine ? (
+            <button type="button" className="ghost" onClick={() => (close(), change((l) => putShift(l, { ...s, mine: over ? true : undefined })))}>
+              {over ? "Use my times" : "Use the card's times"}
+            </button>
+          ) : null}
           <Sure label="Delete shift" ask="Tap again: delete" className="ghost" onYes={() => change((l) => dropShift(l, s.id))} />
         </div>
       ) : null}
@@ -259,14 +310,6 @@ function pairActs(s: Shift, acts: Act[]): Map<Line, Act> {
   const out = new Map<Line, Act>();
   const all = (s.lines ?? []).flatMap((l) => acts.filter((a) => a.kind === ACT_OF[l.what]).map((a) => ({ l, a, far: Math.abs(l.at - a.from) }))).sort((x, y) => x.far - y.far);
   for (const { l, a, far } of all) if (far <= HOUR / 2 && !out.has(l) && ![...out.values()].includes(a)) out.set(l, a);
-  return out;
-}
-
-/** Each break with the card's break that lies nearest, an hour away at most. */
-function pairBreaks(s: Shift, card: CardShift | null): Map<Break, Break> {
-  const out = new Map<Break, Break>();
-  const all = s.breaks.flatMap((b) => (card?.breaks ?? []).map((c) => ({ b, c, d: Math.abs(b.from - c.from) }))).sort((x, y) => x.d - y.d);
-  for (const { b, c, d } of all) if (d <= HOUR && !out.has(b) && ![...out.values()].includes(c)) out.set(b, c);
   return out;
 }
 
