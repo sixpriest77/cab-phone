@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dirBetween, evaluate, panelLines, parseLegs, legText, tripWindow, wayBack } from "../src/lib/cab/route.ts";
 import { KNOWN_ROADS, nodeMeeting, roadInfo } from "../src/lib/cab/road-nodes.ts";
+import { matchRoads } from "../src/lib/cab/model.ts";
 import { lanesOnlyClosure } from "../src/lib/cab/national.ts";
 
 const H = 3_600_000;
@@ -101,4 +102,36 @@ test("lane closures on the planned list are not road closures", () => {
   assert.equal(lanesOnlyClosure("M1 Southbound Jct 6 exit and entry slip road closure"), false);
   assert.equal(lanesOnlyClosure("M4 westbound Jct 20 exit slip road - carriageway closed"), false);
   assert.equal(lanesOnlyClosure("A500 both directions Campbell Road over bridge carriageway closure"), false);
+});
+
+/** London feed entries in its own shape. The first is real (30 December 2026), the others are made up after it. */
+const tfl = (id, corridor, location, comments, o = {}) => ({ id, corridorIds: [corridor], location, comments, category: "Works", severity: "Serious", hasClosures: true, startDateTime: "2026-10-19T06:00:00Z", endDateTime: "2027-05-28T22:59:00Z", ...o });
+const london = (text, road, items) => ids(run(text, matchRoads([road], items))).map((x) => x.split("-").slice(1).join("-"));
+test("London: a side street listed under the A13 is not on the A13", () => {
+  const real = tfl("TIMS-234965", "a13", "[A1205] BURDETT ROAD (E14 ,E3 ) (Tower Hamlets)", "[A1205] Burdett Road (Both directions) at the junction of Dod Street - Bus lane closure to facilitate Thames Water works.", { hasClosures: false });
+  assert.deepEqual(london("A13", "A13", [real]), []);
+});
+test("London: junction names, streets and boroughs place an event", () => {
+  const at = tfl("hanger", "a406", "[A406] NORTH CIRCULAR ROAD (NW10) (Ealing)", "[A406] North Circular Road (Eastbound) at the junction with Hanger Lane - Road closed for works.");
+  const ilford = tfl("ilford", "a406", "[A406] NORTH CIRCULAR ROAD (E12) (Redbridge)", "[A406] North Circular Road (Southbound) between A12 and A118 - Road closed.");
+  assert.deepEqual(london("A406 E @ M11 > A13", "A406", [at, ilford]), ["ilford"]);
+  assert.deepEqual(london("A406 W @ M1 > A4", "A406", [at, ilford]), []);
+  assert.deepEqual(london("A406 E @ A4 > M1", "A406", [at, ilford]), ["hanger"]);
+  const way = tfl("way", "a13", "[A13] NEWHAM WAY (E6 ) (Newham)", "[A13] Newham Way (Westbound) at the junction of Some Street - Road closed.");
+  assert.deepEqual(london("A13 E @ A406 > M25", "A13", [way]), []);
+  assert.deepEqual(london("A13 W @ M25 > A406", "A13", [way]), []);
+  const all = run("A13 W @ A406 > A12", matchRoads(["A13"], [way])).variants[0].hits;
+  assert.deepEqual(all.map((h) => [h.placed, h.serious]), [[true, true]]);
+  const part = run("A13 W @ A406 > A112", matchRoads(["A13"], [way])).variants[0].hits;
+  assert.deepEqual(part.map((h) => [h.placed, h.serious]), [[false, false]]);
+});
+test("London: a shut slip road counts only at the driver's own junction", () => {
+  const slip = tfl("slip", "a13", "[A13] ALFREDS WAY (Barking and Dagenham)", "[A13] Alfreds Way (Eastbound) exit slip road to A1153 - Closed for works.");
+  assert.deepEqual(london("A13 E @ A406 > M25", "A13", [slip]), []);
+  assert.deepEqual(london("A13 E @ A406 > A1153", "A13", [slip]), ["slip"]);
+});
+test("every area of a road runs along the road", () => {
+  for (const road of KNOWN_ROADS) for (const a of roadInfo(road).areas) assert.ok(a.span[0] < a.span[1], `${road} ${a.name}`);
+  assert.equal(nodeMeeting("A13", "M25", "J30"), "M25");
+  assert.equal(nodeMeeting("A406", "M11", "J4"), "M11");
 });

@@ -11,7 +11,7 @@
  * Only events that touch one of these stretches reach the panel.
  */
 import { roadRank, type PanelLine, type RoadEvent } from "./model.ts";
-import { junctionPos, nodePos, roadInfo, roadsIn } from "./road-nodes.ts";
+import { junctionPos, namesOf, nodePos, roadInfo, roadsIn } from "./road-nodes.ts";
 
 export { junctionPos };
 
@@ -204,6 +204,10 @@ type Reading = {
   span: [number, number] | null;
   /** Only one end of the stretch could be placed. */
   partial: boolean;
+  /** The span is a whole street or borough: the event is somewhere in it. */
+  wide: boolean;
+  /** London feed: the event is on a side street, not on the road it is listed under. */
+  side: boolean;
   /** The event is on a slip road or link road, so the road itself is open. Which slips: off the road, onto it. */
   slip: Side[] | null;
   /** For a link road: the road at its other end, and the way that one goes. */
@@ -291,9 +295,7 @@ function placesOf(text: string, road: string): { span: [number, number]; partial
   const found: number[][] = [];
   let missed = false;
   for (const part of parts) {
-    const named = info.nodes.filter((n) =>
-      (`${n.id} ${n.meets}`.match(/[A-Za-z']{4,}/g) ?? []).some((w) => !/^(near|with|toll|starts)$/i.test(w) && wordIn(part.toLowerCase(), w.toLowerCase())),
-    );
+    const named = info.nodes.filter((n) => namesOf(n).some((name) => wordIn(part.toLowerCase(), name.toLowerCase())));
     const roads = roadsIn(part).filter((r) => r !== road);
     const sets = (between ? roads.slice(0, 1) : roads).map((r) => info.nodes.filter((n) => roadsIn(`${n.id} ${n.meets}`).includes(r)));
     const known = sets.filter((set) => set.length);
@@ -326,7 +328,37 @@ function placesOf(text: string, road: string): { span: [number, number]; partial
   return best && { span: best, partial: missed };
 }
 
+/** The street or borough named in a London text, as a stretch of the road. The smallest one that fits. */
+function areaOf(text: string, road: string): [number, number] | null {
+  const hits = (roadInfo(road)?.areas ?? []).filter((a) => wordIn(text.toLowerCase(), a.name.toLowerCase())).map((a) => a.span);
+  if (!hits.length) return null;
+  return hits.reduce((best, span) => (span[1] - span[0] < best[1] - best[0] ? span : best));
+}
+
+/** The London feed names places in words: "[A13] NEWHAM WAY (E6) (Newham)", then a comment with the junction. */
+function readLondon(event: RoadEvent): Reading {
+  const place = event.raw ?? event.where;
+  const note = event.note ?? "";
+  const tags = [...`${place} ${note}`.matchAll(/\[([^\]]+)\]/g)].flatMap((m) => roadsIn(m[1]));
+  const bare = (t: string) => t.replace(/\[[^\]]*\]/g, " ").replace(/\((?:both directions|\w+bound)\)/gi, " ").replace(/\s+/g, " ");
+  const exact = placesOf(bare(note), event.road) ?? placesOf(bare(place), event.road);
+  const area = exact ? null : areaOf(`${place} ${note}`, event.road);
+  const slips = /\bslips?\b|\bsliproad\b/i.test(note) ? slipOf(note, event.road) : { slip: null, link: null };
+  return {
+    event,
+    dir: eventDir(note) ?? eventDir(place),
+    span: exact?.span ?? area,
+    partial: exact?.partial ?? false,
+    wide: !!area,
+    side: tags.length > 0 && !tags.includes(event.road),
+    ...slips,
+    service: false,
+    hay: `${place} ${note} ${event.where}`.toLowerCase(),
+  };
+}
+
 function read(event: RoadEvent): Reading {
+  if (event.src === "TfL") return readLondon(event);
   const raw = event.raw ?? event.where;
   // The live feed's title is exact ("M25 J6 clockwise access"); its location line can name a wider stretch.
   const head = event.head || raw;
@@ -340,6 +372,8 @@ function read(event: RoadEvent): Reading {
     dir: ownDir(head, event.road) ?? ownDir(raw, event.road),
     span: pos.length ? [Math.min(...pos), Math.max(...pos)] : (places?.span ?? null),
     partial: places?.partial ?? false,
+    wide: false,
+    side: false,
     slip,
     link,
     service,
@@ -388,11 +422,18 @@ const NO: Found = { match: "no" };
 /** Does the event touch this leg? `before` and `after` are the legs driven just before and after it. */
 function matchLeg(r: Reading, leg: Leg, before?: Leg, after?: Leg): Found {
   if (r.event.road !== leg.road) return NO;
-  if (r.service) return NO;
+  if (r.service || r.side) return NO;
   if (leg.dir && r.dir && otherWay(leg.road, leg.dir, r.dir)) return NO;
 
   const wordHit = () => leg.words.some((w) => wordIn(r.hay, w));
   const ranges = rangesOf(leg);
+
+  if (r.wide && r.span && ranges) {
+    const [from, to] = r.span;
+    if (!ranges.some(([lo, hi]) => to > lo && from < hi)) return NO;
+    // Somewhere in a street that is only partly on the trip: shown with a ?, never a reason to change route.
+    return { match: !r.slip && ranges.some(([lo, hi]) => from >= lo && to <= hi) ? "yes" : "unplaced" };
+  }
 
   if (r.slip) {
     // A shut slip road leaves the road open. It matters only where the driver joins or leaves.
@@ -556,7 +597,7 @@ export function evaluate(variants: Variant[], events: RoadEvent[], opt: Options)
       const hit: Hit = { event: r.event, placed, serious: placed && isSerious(r.event, opt), ids: [r.event.id] };
       if (best.slip) hit.slip = best.slip;
       // The live list and the planned list both carry the same closure, often once per link road.
-      const where = hit.slip ? `${hit.slip.side} ${hit.slip.at}` : placed && r.span ? `${r.span.join("-")} ${r.dir ?? ""}` : "";
+      const where = r.wide ? "" : hit.slip ? `${hit.slip.side} ${hit.slip.at}` : placed && r.span ? `${r.span.join("-")} ${r.dir ?? ""}` : "";
       if (where && r.event.kind === "CLOSED") {
         const key = `${r.event.road} ${where}`;
         const twin = same.get(key);

@@ -52,6 +52,8 @@ export type RoadEvent = {
   raw?: string;
   /** The feed's own title for the event, before it is condensed. */
   head?: string;
+  /** London feed: the part of the comment that says where it is. Used only to place the event. */
+  note?: string;
   /** Start and end of a planned closure, in ms since 1970. */
   startMs?: number;
   endMs?: number;
@@ -197,6 +199,7 @@ export function matchRoads(roads: string[], items: TflDisruption[]): RoadEvent[]
         where: whereOf(item, name),
         detail: clipDetail(item.currentUpdate || item.comments || ""),
         raw: `${item.location ?? ""} ${streetText(item)}`.replace(/\s+/g, " ").trim() || tidy(item.comments ?? ""),
+        note: tidyNote(item.comments ?? ""),
         src: "TfL",
         startMs: stamp(item.startDateTime),
         endMs: stamp(item.endDateTime),
@@ -205,6 +208,11 @@ export function matchRoads(roads: string[], items: TflDisruption[]): RoadEvent[]
   }
   out.sort((a, b) => roadRank(a) - roadRank(b));
   return out;
+}
+
+/** "[A13] Newham Way (Westbound) at the junction with A117 - Lane closure for works": what stands before the dash. */
+function tidyNote(raw: string): string | undefined {
+  return raw.replace(/\s+/g, " ").trim().split(/\s[-\u2013\u2014]\s|\.\s/)[0].slice(0, 240) || undefined;
 }
 
 function clipDetail(raw: string) {

@@ -14,10 +14,13 @@ type Row = {
   /** The road is a circle: its last junction is next to the first. */
   ring?: boolean;
   nodes: string;
+  /** Streets and boroughs the road runs through, as a stretch: "Newham Way=A1011>A406". Drawn wide on purpose: they
+   *  are only used to rule an event out, or in when the whole of it lies on the trip. */
+  areas?: string;
 };
 
 export type RoadNode = { id: string; meets: string; pos: number };
-export type RoadInfo = { road: string; up: Dir; also?: Dir; ring: boolean; nodes: RoadNode[] };
+export type RoadInfo = { road: string; up: Dir; also?: Dir; ring: boolean; nodes: RoadNode[]; areas: { name: string; span: [number, number] }[] };
 
 const ROWS: Record<string, Row> = {
   M1: {
@@ -112,6 +115,20 @@ const ROWS: Record<string, Row> = {
     nodes:
       "A638=Doncaster|M62=M62 J34|A645=Eggborough|A63 Brayton=Selby|A63 Barlby=Selby|A163=Barlby|A64=York|A1237=York|A168=Thirsk|A170=Thirsk|A684=Osmotherley|A172=Ingleby Arncliffe|A67=Kirklevington|A174=Parkway|A66=Thornaby|A1046=Portrack|A139=Stockton|A1027=Stockton|A689=Wolviston|A179=Sheraton|A181=Wingate|B1320=Peterlee|A182=Easington|A1018=Seaham|A690=Sunderland|A183=Sunderland|A1231=Sunderland|A1290=Downhill Lane|A184=Testo's|A194=Lindisfarne|A185=Jarrow|A193=Howden|A1058=Silverlink|A191=Holystone|A1056=Killingworth|A189=Moor Farm|A1=Seaton Burn",
   },
+  A406: {
+    up: "E",
+    nodes:
+      "A4=Chiswick A205|A4000=Gunnersbury|A4020=Ealing Common|A40=Hanger Lane|A404=Stonebridge Park|A4088=Neasden|M1=Staples Corner A5|A41=Brent Cross|A502=Golders Green|A1=Henlys Corner A598|A1000=East Finchley|B550=Colney Hatch|A109=Hobart Corner|A1110=Bounds Green|B106=Bowes Road|A105=Palmers Green|A10=Great Cambridge|A1009=Cooks Ferry|A112=Crooked Billet|A104=Waterworks A503|M11=Charlie Brown's A1400|A12=Redbridge|A118=Ilford|A124=East Ham|A13=Beckton A1020",
+    areas:
+      "Hounslow=A4>A4000|Ealing=A4>A404|Brent=A40>A41|Barnet=A4088>A1110|Haringey=B550>A1009|Enfield=A109>A112|Waltham Forest=A1009>M11|Redbridge=A104>A124|Newham=A12>A13|Barking and Dagenham=A118>A13|Barking & Dagenham=A118>A13",
+  },
+  A13: {
+    up: "E",
+    nodes:
+      "A11=Whitechapel|A1203=Butcher Row|A101=Rotherhithe Tunnel|A1205=Burdett Road A1261|A1206=Preston's Road|A12=Blackwall Tunnel A102|A1020=Leamouth|A1011=Canning Town|A112=Custom House|A117=East Ham|A406=Beckton|Creekmouth=Barking|A1153=Lodge Avenue A123|A1306 Goresbrook=Dagenham|A125=Elm Park|Ferry Lane=Rainham|A1306 Wennington=A1090|M25=M25 J30|A126=Thurrock|A1012=Grays|A1089=Tilbury|A128=Brentwood|A1014=Stanford-le-Hope|A176=Basildon|A132=Basildon|A130=Canvey Island|A129=Hadleigh|A1158=Southend",
+    areas:
+      "Commercial Road=A11>A1206|East India Dock Road=A101>A1011|Newham Way=A1020>A406|Alfreds Way=A117>A1153|Ripple Road=Creekmouth>A125|Tower Hamlets=A11>A1011|Newham=A1020>Creekmouth|Barking and Dagenham=A406>A125|Barking & Dagenham=A406>A125|Havering=A1306 Goresbrook>M25",
+  },
   A50: {
     up: "W",
     nodes: "M1=M1 J24A|J1=B6540|J2=A6|J3=A514|J4=A38|J5=A516|A511=Foston|A515=Sudbury|A518=Uttoxeter|A522=Uttoxeter|A521=Blythe Bridge|A520=Meir|A500=Stoke",
@@ -135,7 +152,12 @@ for (const [road, row] of Object.entries(ROWS)) {
     last = Number.isNaN(j) ? last + 0.01 : j;
     return { id, meets, pos: last };
   });
-  INFO[road] = { road, up: row.up, also: row.also, ring: row.ring === true, nodes };
+  INFO[road] = { road, up: row.up, also: row.also, ring: row.ring === true, nodes, areas: [] };
+  for (const part of (row.areas ?? "").split("|").filter(Boolean)) {
+    const [name, ends] = part.split("=");
+    const [a, b] = ends.split(">").map((id) => nodes.find((n) => n.id === id)?.pos ?? NaN);
+    INFO[road].areas.push({ name, span: [a, b] });
+  }
 }
 
 export function roadInfo(road: string): RoadInfo | undefined {
@@ -154,6 +176,13 @@ export function nodePos(road: string, id: string): number {
 /** Every road number written in a text. */
 export function roadsIn(text: string): string[] {
   return text.toUpperCase().match(/\bM6 TOLL\b|\b[ABM]\d+(?:\(M\))?(?![\dA-Z])/g) ?? [];
+}
+
+/** The place names of a junction, without road and junction numbers: "Hanger Lane", "Hinckley". */
+export function namesOf(node: RoadNode): string[] {
+  return [node.id, node.meets]
+    .map((t) => t.replace(/\bM6 Toll\b|\b[ABM]\d+(?:\(M\))?|\bJ\d+[A-Z]?\b|\bnear\b/gi, " ").replace(/\s+/g, " ").trim())
+    .filter((t) => t.length >= 4 && t !== "starts");
 }
 
 /** The roads a place meets, without the road itself. */
