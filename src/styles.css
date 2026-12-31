@@ -939,12 +939,31 @@ label.ghost {
 .time-inputs input { width: 100%; min-height: 3.2rem; font-size: 1.5rem; color-scheme: dark; }
 .time-inputs button { min-height: 3rem; }
 .line span small { margin-left: 0.5rem; color: var(--color-muted); font-size: 0.88rem; overflow-wrap: anywhere; }
+.break-box { margin: 0.5rem 0; padding: 0.35rem 0.75rem; }
+.break-box .line { min-height: 2.4rem; }
+.break-box .line:first-child { border: 0; }
+.break-box .line span { margin: 0; color: var(--color-muted); }
+.break-box .line i { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; color: var(--color-fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.break-box .line i.ok { color: #6fd08c; }
+.break-box .line i.next { color: var(--color-amber); }
+.break-box .line i.hot { color: var(--color-alert); }
+.break-box .fine { margin: 0.2rem 0 0.3rem; line-height: 1.35; font-size: 0.95rem; }
 .line .card, .calendar .day b.card, .legend b.card { color: #8fc7ff; }
 .line i.card { flex: none; min-width: 3.2rem; text-align: right; font-family: var(--font-display); font-weight: 600; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
 .line i.card.amiss { color: #f0a030; }
 .line.heads { min-height: 1.8rem; border: 0; color: var(--color-muted); font-size: 0.9rem; }
 .line.heads i.card { font-family: inherit; font-weight: 400; font-size: 0.9rem; }
 .line.from-card b { color: #8fc7ff; }
+.line.act { min-height: 2.35rem; }
+.line.act b { font-size: 1.3rem; }
+.line i.long { flex: none; font-family: var(--font-display); font-weight: 600; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.sign { flex: none; width: 1.35rem; height: 1.35rem; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.sign.act-0, .line i.act-0, .facts b.act-0 { color: #6fd08c; }
+.sign.act-1, .line i.act-1, .facts b.act-1, .sign.act-4, .line i.act-4 { color: #a39c91; }
+.sign.act-2, .line i.act-2, .facts b.act-2 { color: #d9cbb0; }
+.sign.act-3, .line i.act-3, .facts b.act-3 { color: #8fc7ff; }
+.facts.acts { grid-template-columns: repeat(4, 1fr); }
+.facts.acts .time-card { display: grid; gap: 0.15rem; padding: 0.45rem 0.55rem; }
 .line b.wide { width: auto; }
 .line-form { gap: 0.6rem; }
 .line-time { display: grid; grid-template-columns: 3.6rem 1fr 3.6rem; gap: 0.5rem; }

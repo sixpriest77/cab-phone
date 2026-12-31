@@ -40,11 +40,13 @@ export type CardShift = Shift & {
   about?: boolean;
   /** The end can still grow: the driver types the rest in when the next shift starts. */
   waits?: boolean;
-  /** Driving, stretch by stretch. Not there if the file was read before the app kept it. */
-  drives?: CardDrive[];
+  /** Everything the tacho wrote down, as it changed: minutes from the start, and what began there. Not there if the
+   *  file was read before the app kept it. */
+  acts?: [number, ActKind][];
 };
-/** `ms` is the driving in it: short stops lie inside, but do not count. */
-export type CardDrive = { from: number; to: number; ms: number };
+/** As on the card: rest, availability, other work, driving. 4: not recorded. */
+export type ActKind = 0 | 1 | 2 | 3 | 4;
+export type Act = { from: number; to: number; kind: ActKind };
 /** A truck. `checked`: the day of its last 8-week inspection. `due`: the Monday of the week it is due, if set by hand. */
 export type Unit = { reg: string; checked: number | null; due: number | null; temp: boolean };
 /** A height that went out with Send. It belongs to the shift it falls in, whatever is corrected later. */
@@ -389,7 +391,8 @@ export function openBreak(s: Shift): Break | null {
   return s.breaks.find((b) => b.to === null) ?? null;
 }
 
-export function nextUp(s: Shift, now: number, shortLeft: boolean): Next {
+/** What the big line says: always the working time break, never anything else in its place. */
+export function nextUp(s: Shift, now: number): Next {
   const on = openBreak(s);
   if (on) {
     const before = breakTime({ ...s, breaks: s.breaks.filter((b) => b !== on) }, now);
@@ -402,19 +405,37 @@ export function nextUp(s: Shift, now: number, shortLeft: boolean): Next {
     if (len) return { label: `${len / MIN} min break until`, at: on.from + len, tone: "ok" };
     return { label: "Break done since", at: on.from + lens[lens.length - 1], tone: "ok" };
   }
-  const end = s.start + (shortLeft ? 15 : 13) * HOUR;
-  if (now >= end) return { label: `${shortLeft ? 15 : 13} h ended`, at: end, tone: "hot" };
   const due = breakDue(s, now);
-  const driven = driving(s, now).limit;
-  if (driven !== null && driven <= now && hasDriveLines(s)) return { label: "4\u00bd h driving was full", at: driven, tone: "hot" };
   if (due.at <= now) return { label: `${due.need / MIN} min break was due`, at: due.at, tone: "hot" };
-  const all: Next[] = [{ label: `${due.need / MIN} min break by`, at: due.at, tone: "" }];
-  if (s.plan) all.push({ label: "Planned end", at: s.plan, tone: "" });
-  const drive = driven;
-  if (drive) all.push({ label: "4\u00bd h driving, earliest", at: drive, tone: "" });
-  all.push({ label: "13 h ends", at: s.start + 13 * HOUR, tone: "" });
-  if (shortLeft) all.push({ label: "15 h ends", at: end, tone: "" });
-  return all.filter((n) => n.at > now).reduce((a, b) => (b.at <= a.at ? b : a));
+  if (breakTime(s, now) >= 45 * MIN && due.at - now > HOUR) return { label: "No break needed until", at: due.at, tone: "ok" };
+  return { label: `${due.need / MIN} min break by`, at: due.at, tone: "" };
+}
+
+export type BreakRow = { label: string; value: string; tone: "" | "hot" | "ok" | "next" };
+
+/** The sums behind the big line: what was taken, what is still missing and by when. */
+export function breakRows(s: Shift, now: number): { rows: BreakRow[]; tacho: boolean } {
+  const had = breakTime(s, now);
+  const rows: BreakRow[] = [{ label: "Breaks so far", value: `${had / MIN} min`, tone: "" }];
+  // The parts still to take: 30 min in all before 6 h of work, 45 min before 9 h.
+  const first = had < 30 * MIN ? Math.max(MIN_BREAK, 30 * MIN - had) : 0;
+  const second = had + first < 45 * MIN ? Math.max(MIN_BREAK, 45 * MIN - had - first) : 0;
+  const by9 = s.start + 9 * HOUR + had + first;
+  const tone = (at: number, still: BreakRow["tone"]) => (at <= now ? "hot" : still);
+  if (first) rows.push({ label: "Over 6 h of work", value: `${first / MIN} min more`, tone: tone(s.start + 6 * HOUR + had, "") });
+  if (second) rows.push({ label: "Over 9 h of work", value: `${first ? "then " : ""}${second / MIN} more by ${clock(by9)}`, tone: tone(by9, "") });
+  if (!first && !second) {
+    rows.push({ label: "Total needed", value: "done \u2713", tone: "ok" });
+    const due = breakDue(s, now);
+    if (due.at - now > HOUR) rows.push({ label: "Next break", value: `${due.need / MIN} min by ${clock(due.at)}`, tone: "" });
+    else rows.push({ label: "6 h in a row ends", value: clock(due.at), tone: tone(due.at, "next") });
+  }
+  const drive = driving(s, now).limit;
+  if (drive !== null) rows.push(drive <= now ? { label: "4\u00bd h driving, full since", value: clock(drive), tone: "hot" } : { label: "4\u00bd h driving, earliest", value: clock(drive), tone: "" });
+  // Drivers say the tacho starts its own count again only after 45 min of breaks.
+  let part = 0;
+  for (const b of [...goodBreaks(s, now)].sort((x, y) => x.from - y.from)) part = part + b.to - b.from >= 45 * MIN ? 0 : part + b.to - b.from;
+  return { rows, tacho: !first && !second && part > 0 };
 }
 
 /* ---------- changes ---------- */
@@ -501,10 +522,14 @@ export function problem(log: Log, s: Shift, now: number): string {
 export type CardPlan = { fresh: CardShift[]; better: CardShift[]; same: number };
 
 const meets = (a: Shift, b: Shift) => a.start < (b.end ?? Infinity) && (a.end ?? Infinity) > b.start;
-const plain = (c: CardShift) => JSON.stringify([c.start, c.end, c.km, c.waits, c.about, c.breaks, c.units, c.poa, c.drives]);
+const plain = (c: CardShift) => JSON.stringify([c.start, c.end, c.km, c.waits, c.about, c.breaks, c.units, c.poa, c.acts]);
 
-/** The older file has the driving stretches of a shift that was kept without them. */
-const fuller = (c: CardShift, x: CardShift) => !!c.drives && !x.drives && c.start === x.start && c.end === x.end && c.drove?.ms === x.drove?.ms;
+/** The card's lines, each with its end. */
+export const actsOf = (c: CardShift): Act[] =>
+  (c.acts ?? []).map(([m, kind], i, all) => ({ from: c.start + m * MIN, to: i + 1 < all.length ? c.start + all[i + 1][0] * MIN : (c.end as number), kind }));
+
+/** The older file has the single lines of a shift that was kept without them. */
+const fuller = (c: CardShift, x: CardShift) => !!c.acts && !x.acts && c.start === x.start && c.end === x.end && c.drove?.ms === x.drove?.ms;
 
 /** What a card file would add to the card side. A newer file corrects an older one, never the other way round. */
 export function planCard(log: Log, card: CardShift[], now: number): CardPlan {
@@ -513,7 +538,7 @@ export function planCard(log: Log, card: CardShift[], now: number): CardPlan {
     const had = log.card.filter((x) => meets(x, c));
     if ((c.end as number) > now + MIN) continue;
     if (!had.length) out.fresh.push(c);
-    else if (had.some((x) => (x.seen > c.seen && !fuller(c, x)) || (x.seen === c.seen && x.drives && !c.drives)) || (had.length === 1 && plain(had[0]) === plain(c))) out.same++;
+    else if (had.some((x) => (x.seen > c.seen && !fuller(c, x)) || (x.seen === c.seen && x.acts && !c.acts)) || (had.length === 1 && plain(had[0]) === plain(c))) out.same++;
     else out.better.push(c);
   }
   return out;
@@ -653,17 +678,15 @@ function cleanCard(v: unknown): CardShift | null {
   const s = cleanShift(v);
   const c = v as Partial<CardShift>;
   if (!s || s.end === null) return null;
-  const drives = (Array.isArray(c.drives) ? c.drives : []).flatMap((d: Partial<CardDrive> | null): CardDrive[] => {
-    const [from, to] = [time(d?.from), time(d?.to)];
-    return from !== null && to !== null && to > from && typeof d?.ms === "number" && d.ms > 0 ? [{ from, to, ms: d.ms }] : [];
-  });
+  const length = (s.end - s.start) / MIN;
+  const acts = (Array.isArray(c.acts) ? c.acts : []).filter((a: unknown): a is [number, ActKind] => Array.isArray(a) && a[0] >= 0 && a[0] < length && [0, 1, 2, 3, 4].includes(a[1]));
   return {
     ...s,
     seen: typeof c.seen === "number" ? c.seen : 0,
     ...(typeof c.km === "number" && c.km >= 0 ? { km: c.km } : {}),
     ...(c.about === true ? { about: true } : {}),
     ...(c.waits === true ? { waits: true } : {}),
-    ...(Array.isArray(c.drives) ? { drives } : {}),
+    ...(acts.length ? { acts } : {}),
   };
 }
 
