@@ -211,8 +211,14 @@ function clock(time: string) {
   return match ? `${match[1].padStart(2, "0")}:${match[2]}` : time.trim();
 }
 
+/** "Lane 1 closure", "hard shoulder closure": the planned list also has works that leave the road open. */
+export function lanesOnlyClosure(location: string): boolean {
+  if (/\b(carriageway|road|slips?|roundabout|bridge|fully?|total)\s+clos/i.test(location)) return false;
+  return /\b(lanes?\s+\d[\d,&\sand]*|hard shoulder( and lanes?\s+\d+)?|narrow lanes?)\b/i.test(location);
+}
+
 export function eventsFromClosures(roads: string[], rows: NhClosure[], now = new Date()): RoadEvent[] {
-  const horizon = now.getTime() + 36 * 3_600_000;
+  const horizon = now.getTime() + 48 * 3_600_000;
   const out: RoadEvent[] = [];
   for (const row of rows) {
     const road = roads.find((candidate) => sameRoad(candidate, row.roadnumber || ""));
@@ -231,12 +237,13 @@ export function eventsFromClosures(roads: string[], rows: NhClosure[], now = new
     const window = `${clock(row.scheduledstarttime || "")}–${clock(row.scheduledendtime || "")}`;
     const where = clip(`${place} · ${window}`, 72);
     const detailBody = (row.closuredetailsincludingdiversions || row.location || "").replace(/\s+/g, " ").trim();
+    const lanesOnly = lanesOnlyClosure(location);
     out.push({
       id: `plan-${road}-${row.scheduledstartdate || ""}-${row.scheduledstarttime || ""}-${place}`,
       road,
-      closure: true,
-      kind: "CLOSED",
-      severity: started ? "Closure" : "Planned",
+      closure: !lanesOnly,
+      kind: lanesOnly ? "DELAY" : "CLOSED",
+      severity: !started ? "Planned" : lanesOnly ? "Works" : "Closure",
       where,
       detail: clip(
         `NH · ${started ? "Closure in force" : "Planned closure"} ${row.scheduledstartdate || ""} ${window}. ${detailBody}`,
@@ -266,7 +273,7 @@ async function loadLive(): Promise<NhEvent[]> {
     pagination?: { totalPages?: number };
   };
   const rows = Array.isArray(first.data) ? [...first.data] : [];
-  const pages = Math.min(6, Math.max(1, Number(first.pagination?.totalPages) || 1));
+  const pages = Math.min(12, Math.max(1, Number(first.pagination?.totalPages) || 1));
   if (pages > 1) {
     const rest = await Promise.all(
       Array.from({ length: pages - 1 }, (_, index) =>
@@ -281,13 +288,23 @@ async function loadLive(): Promise<NhEvent[]> {
   return rows;
 }
 
+async function closurePage(roads: string[]): Promise<{ rows: NhClosure[]; more: boolean }> {
+  const filter = encodeURIComponent(roads.join(","));
+  const body = (await readJson(`${CLOSURES}?filterRoads=${filter}&displayPerPage=200`)) as {
+    FilteredSearchResults?: NhClosure[];
+    TotalNumberOfResults?: number;
+  };
+  const rows = Array.isArray(body.FilteredSearchResults) ? body.FilteredSearchResults : [];
+  return { rows, more: (Number(body.TotalNumberOfResults) || 0) > rows.length };
+}
+
+/** Every planned closure of these roads. When one answer cannot hold them all, each road is asked by itself. */
 async function loadClosures(roads: string[]): Promise<NhClosure[]> {
   if (!roads.length) return [];
-  const filter = encodeURIComponent(roads.join(","));
-  const body = (await readJson(`${CLOSURES}?filterRoads=${filter}&displayPerPage=50`)) as {
-    FilteredSearchResults?: NhClosure[];
-  };
-  return Array.isArray(body.FilteredSearchResults) ? body.FilteredSearchResults : [];
+  const all = await closurePage(roads);
+  if (!all.more || roads.length < 2) return all.rows;
+  const each = await Promise.all(roads.map((road) => closurePage([road])));
+  return each.flatMap((page) => page.rows);
 }
 
 /** Server side (the Worker): NH has no CORS, so the browser cannot call it directly. */
