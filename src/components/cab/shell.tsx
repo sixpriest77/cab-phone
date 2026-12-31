@@ -10,6 +10,7 @@ import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { takeShared } from "@/lib/cab/card-file";
 import { serviceSign } from "@/lib/cab/shift-log";
 import { GUIDE_STEPS, type GuideStep, type Phone, SetupGuide, fromIcon, hasBluetooth, panelCode, thisPhone } from "@/components/cab/setup-guide";
+import { RouteMap } from "@/components/cab/route-map";
 import { InviteQr } from "@/components/cab/invite-qr";
 import { type Invite, readInvite } from "@/lib/cab/invite";
 import { SharedMeta, SharedPanel, useSharedTrailers } from "@/components/cab/shared-sync";
@@ -692,6 +693,7 @@ export function CabApp() {
 
   /** The only way a height or trailer reaches the panel. A new trailer goes on the list here. */
   const [quickOpen, setQuickOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   /** Resolves to "" once the height has gone out, else to what is wrong. The picture then shows what was sent,
    *  and goes back to the panel's own height if the panel reports another one. */
   async function sendNow(over?: { id: string; spec: Spec; fromList: boolean }): Promise<string> {
@@ -1747,6 +1749,7 @@ export function CabApp() {
         </section>
 
         {qrOpen ? <InviteQr team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setQrOpen(false)} /> : null}
+        {mapOpen ? <RouteMap now={sent} team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setMapOpen(false)} /> : null}
         {quickOpen ? (
           <QuickEntry
             start={sent?.trailer ?? ""}
@@ -1846,6 +1849,9 @@ export function CabApp() {
           {tab === "roads" && (
             <div className="sheet roads">
               <h2>Roads page</h2>
+              <button type="button" className="solid" onClick={() => setMapOpen(true)}>
+                Truck map
+              </button>
               <div className="chips">
                 <button type="button" className={quickOn ? "chip on" : "chip"} onClick={() => pickJourney(QUICK_ID)}>
                   Quick trip

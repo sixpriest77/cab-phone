@@ -1,0 +1,136 @@
+import { sameCode } from "./trailers.ts";
+import { validHeight } from "../../src/lib/cab/shared.ts";
+import type { Pt, RouteAnswer } from "../../src/lib/cab/truck-map.ts";
+
+/**
+ * The truck map, from TomTom. The key stays here; phones never see it.
+ *   GET  /api/map/tile/{z}/{x}/{y}                    -> vector tile with truck restrictions
+ *   GET  /api/map/search?q=                           -> { places }
+ *   POST /api/map/route { points, feet, inches }      -> RouteAnswer
+ * All need the X-Team-Code header, so a stranger cannot use up the free monthly allowance.
+ */
+type Env = { TEAM_CODE?: string; TOMTOM_KEY?: string };
+type Ctx = { request: Request; env: Env; waitUntil?: (p: Promise<unknown>) => void };
+
+const HOST = "https://api.tomtom.com";
+/** An ordinary artic: 44 t, 2.55 m wide, 16.5 m long. */
+const TRUCK = "vehicleWidth=2.55&vehicleWeight=44000";
+/** Tiles list every limit up to this height and the phone picks out its own, so all drivers share the same tiles. */
+const TILE_HEIGHT_M = 5.4;
+const MAX_POINTS = 12;
+/** The free key allows only a few requests a second. */
+const RETRY_MS = 1200;
+
+const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+
+async function ask(url: string): Promise<Response> {
+  for (let n = 0; ; n++) {
+    const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+    if (res.status !== 429 || n === 2) return res;
+    await new Promise((r) => setTimeout(r, RETRY_MS * (n + 1)));
+  }
+}
+
+async function tile(path: string, key: string, waitUntil: Ctx["waitUntil"]) {
+  const m = /^(\d{1,2})\/(\d{1,5})\/(\d{1,5})$/.exec(path);
+  const [z, x, y] = m ? m.slice(1).map(Number) : [99, 0, 0];
+  if (z < 5 || z > 14 || x >= 2 ** z || y >= 2 ** z) return reply({ error: "bad-tile" }, 400);
+  const url =
+    `${HOST}/map/2/tile/basic/${z}/${x}/${y}.pbf?include=%5Broad_restrictions%5D&travelMode=Truck` +
+    `&vehicleHeight=${TILE_HEIGHT_M}&${TRUCK}&commercialVehicle=true`;
+  const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+  const kept = await cache?.match(url);
+  if (kept) return kept;
+  const res = await ask(`${url}&key=${encodeURIComponent(key)}`);
+  if (!res.ok) return reply({ error: res.status === 429 ? "limit" : "tile" }, res.status === 429 ? 429 : 502);
+  const out = new Response(await res.arrayBuffer(), {
+    headers: { "Content-Type": "application/x-protobuf", "Cache-Control": res.headers.get("cache-control") ?? "max-age=3600" },
+  });
+  if (cache) {
+    const put = cache.put(url, out.clone()).catch(() => undefined);
+    if (waitUntil) waitUntil(put);
+    else await put;
+  }
+  return out;
+}
+
+type Found = { poi?: { name?: string }; address?: { freeformAddress?: string; extendedPostalCode?: string }; position?: { lat: number; lon: number } };
+
+async function search(q: string, key: string) {
+  const text = q.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 100);
+  if (text.length < 3) return reply({ places: [] });
+  const res = await ask(`${HOST}/maps/orbis/places/search/${encodeURIComponent(text)}.json?apiVersion=1&countrySet=GB&limit=6&key=${encodeURIComponent(key)}`);
+  if (!res.ok) return reply({ error: res.status === 429 ? "limit" : "search" }, res.status === 429 ? 429 : 502);
+  const body = (await res.json()) as { results?: Found[] };
+  const places = (body.results ?? []).flatMap((r) =>
+    r.position ? [{ name: r.poi?.name ?? "", address: r.address?.freeformAddress ?? "", lat: r.position.lat, lon: r.position.lon }] : [],
+  );
+  return reply({ places });
+}
+
+type TomTomRoute = {
+  summary?: { lengthInMeters?: number; travelTimeInSeconds?: number };
+  legs?: { points?: { latitude: number; longitude: number }[] }[];
+  sections?: { startPointIndex: number; endPointIndex: number; travelMode?: string }[];
+};
+
+function pointsFrom(value: unknown): Pt[] | null {
+  if (!Array.isArray(value) || value.length < 2 || value.length > MAX_POINTS) return null;
+  const out = value.map((p): Pt => [Number(p?.[0]), Number(p?.[1])]);
+  // Great Britain and Northern Ireland, roughly.
+  return out.every(([lat, lon]) => lat > 49 && lat < 61 && lon > -9 && lon < 2.5) ? out : null;
+}
+
+async function route(request: Request, key: string) {
+  const body = (await request.json().catch(() => null)) as { points?: unknown; feet?: unknown; inches?: unknown } | null;
+  const points = pointsFrom(body?.points);
+  const height = validHeight(body?.feet, body?.inches);
+  if (!points || !height) return reply({ error: "bad-request" }, 400);
+  // Rounded up, never down.
+  const metres = Math.ceil((height.feet * 12 + height.inches) * 2.54) / 100;
+  const res = await ask(
+    `${HOST}/routing/1/calculateRoute/${points.map((p) => p.map((n) => n.toFixed(5)).join(",")).join(":")}/json?key=${encodeURIComponent(key)}` +
+      `&travelMode=truck&vehicleHeight=${metres}&${TRUCK}&vehicleLength=16.5&vehicleCommercial=true&traffic=false&sectionType=travelMode`,
+  );
+  const answer = (await res.json().catch(() => ({}))) as { routes?: TomTomRoute[]; detailedError?: { code?: string } };
+  const best = answer.routes?.[0];
+  if (!best) {
+    const code = answer.detailedError?.code ?? "";
+    return res.status === 429 ? reply({ error: "limit" }, 429) : reply({ error: code === "NO_ROUTE_FOUND" ? "no-route" : "route" }, 502);
+  }
+  const line: Pt[] = [];
+  const cuts: number[] = [];
+  for (const leg of best.legs ?? []) {
+    cuts.push(line.length);
+    for (const p of leg.points ?? []) line.push([p.latitude, p.longitude]);
+  }
+  const out: RouteAnswer = {
+    line,
+    cuts: cuts.slice(1),
+    // Parts TomTom could not plan for a truck.
+    bad: (best.sections ?? []).filter((s) => s.travelMode !== "truck").map((s) => [s.startPointIndex, s.endPointIndex]),
+    metres: best.summary?.lengthInMeters ?? 0,
+    seconds: best.summary?.travelTimeInSeconds ?? 0,
+    feet: height.feet,
+    inches: height.inches,
+  };
+  return reply(out);
+}
+
+export const onRequest = async ({ request, env, waitUntil }: Ctx) => {
+  const team = (env.TEAM_CODE || "").trim();
+  const key = (env.TOMTOM_KEY || "").trim();
+  if (!team || !key) return reply({ error: "not-set-up" }, 503);
+  if (!sameCode((request.headers.get("x-team-code") || "").trim().toUpperCase(), team.toUpperCase())) return reply({ error: "bad-code" }, 401);
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/api\/map\//, "");
+  try {
+    if (request.method === "GET" && path.startsWith("tile/")) return await tile(path.slice(5), key, waitUntil);
+    if (request.method === "GET" && path === "search") return await search(url.searchParams.get("q") ?? "", key);
+    if (request.method === "POST" && path === "route") return await route(request, key);
+  } catch {
+    // TomTom did not answer in time. Its address holds the key, so the error itself is not passed on.
+    return reply({ error: "no-answer" }, 504);
+  }
+  return reply({ error: "not-found" }, 404);
+};
