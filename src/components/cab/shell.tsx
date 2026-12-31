@@ -28,11 +28,8 @@ import {
   type RoadEvent,
 } from "@/lib/cab/model";
 import {
-  COMMON_ROADS,
   MUTE_MS,
   QUICK_ID,
-  addQuickDir,
-  addQuickRoad,
   evaluate,
   exampleJourney,
   journeyRoads,
@@ -40,10 +37,14 @@ import {
   parseLegs,
   placeOf,
   quickJourney,
-  type Dir,
   type Journey,
   type Variant,
+  hitPlace,
+  tripWindow,
+  wayBack,
+  type TripTime,
 } from "@/lib/cab/route";
+import { RouteEditor, TripHours } from "./route-editor";
 
 const STORAGE = "cab-card-v1";
 const MAX_JOURNEYS = 6;
@@ -117,6 +118,8 @@ type Saved = {
   showUnplaced: boolean;
   /** Check the roads again every five minutes while the app is open. */
   auto: boolean;
+  /** When the trip is driven. Only closures in these hours count. */
+  trip: TripTime;
   /** The quick trip, one road per line. Not saved as a journey until you say so. */
   quick: string;
   /** List only events that are a reason to change route. */
@@ -152,6 +155,7 @@ const DEFAULTS: Saved = {
   delaysSerious: false,
   showUnplaced: true,
   auto: true,
+  trip: { on: false, from: "22:00", to: "03:00" },
   quick: "",
   onlySerious: false,
   muted: {},
@@ -241,11 +245,17 @@ function text(value: unknown, max: number, fallback: string) {
   return typeof value === "string" && value.trim() ? value.slice(0, max) : fallback;
 }
 
+function cleanTrip(value: unknown): TripTime {
+  const t = (value ?? {}) as Partial<TripTime>;
+  const clock = (v: unknown, fallback: string) => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : fallback);
+  return { on: t.on === true, from: clock(t.from, DEFAULTS.trip.from), to: clock(t.to, DEFAULTS.trip.to) };
+}
+
 function cleanJourneys(value: unknown): Journey[] {
   const out: Journey[] = [];
   if (Array.isArray(value)) {
     for (const item of value.slice(0, MAX_JOURNEYS)) {
-      const j = item as Partial<Journey> | null;
+      const j = item as (Partial<Journey> & { reverse?: boolean }) | null;
       if (!j || !Array.isArray(j.variants)) continue;
       const variants: Variant[] = [];
       for (const v of j.variants.slice(0, MAX_VARIANTS)) {
@@ -254,11 +264,12 @@ function cleanJourneys(value: unknown): Journey[] {
         variants.push({
           id: text(variant.id, 24, uid()),
           name: text(variant.name, 11, variants.length ? "ALT" : "MAIN"),
-          text: typeof variant.text === "string" ? variant.text.slice(0, 2000) : "",
+          // "Other way round" used to be a switch on the journey. Now the list itself is turned round.
+          text: typeof variant.text === "string" ? (j.reverse === true ? wayBack(variant.text.slice(0, 2000)) : variant.text.slice(0, 2000)) : "",
         });
       }
       if (!variants.length) continue;
-      out.push({ id: text(j.id, 24, uid()), name: text(j.name, 40, "Journey"), variants, ...(j.reverse === true ? { reverse: true } : {}) });
+      out.push({ id: text(j.id, 24, uid()), name: text(j.name, 40, "Journey"), variants });
     }
   }
   return out.length ? out : [exampleJourney()];
@@ -351,6 +362,7 @@ function loadSaved(): Saved {
       delaysSerious: parsed.delaysSerious === true,
       showUnplaced: parsed.showUnplaced !== false,
       auto: parsed.auto !== false,
+      trip: cleanTrip(parsed.trip),
       quick: typeof parsed.quick === "string" ? parsed.quick.slice(0, 600) : "",
       onlySerious: parsed.onlySerious === true,
       muted: cleanMuted(parsed.muted),
@@ -429,7 +441,15 @@ export function CabApp() {
   const [confirmHide, setConfirmHide] = useState<string | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
   const [quickName, setQuickName] = useState("");
-  useEffect(() => setViewId(null), [saved.journeyId]);
+  const [editRoute, setEditRoute] = useState(false);
+  /** A road is being picked: the rest of the page steps aside. */
+  const [picking, setPicking] = useState(false);
+  useEffect(() => {
+    setViewId(null);
+    setEditRoute(false);
+    setPicking(false);
+  }, [saved.journeyId]);
+  useEffect(() => setPicking(false), [tab, viewId]);
   const rxRef = useRef<BleChar | null>(null);
   const deviceRef = useRef<BleDevice | null>(null);
   const wantLink = useRef(false);
@@ -539,13 +559,13 @@ export function CabApp() {
   const report = useMemo(
     () =>
       evaluate(journey.variants, shownEvents, {
-        reverse: journey.reverse === true,
         delaysSerious: saved.delaysSerious,
         showUnplaced: saved.showUnplaced,
         onlySerious: saved.onlySerious,
         nowMs: now.getTime(),
+        window: tripWindow(saved.trip, now.getTime()),
       }),
-    [journey, shownEvents, saved.delaysSerious, saved.showUnplaced, saved.onlySerious, now],
+    [journey, shownEvents, saved.delaysSerious, saved.showUnplaced, saved.onlySerious, saved.trip, now],
   );
 
   const noRoads = (report.variants[report.pick]?.legs.length ?? 0) === 0;
@@ -1422,14 +1442,15 @@ export function CabApp() {
 
   /* ---------- journeys and routes ---------- */
 
-  function hideEvent(id: string, serious: boolean) {
+  function hideEvent(ids: string[], serious: boolean) {
+    const id = ids[0];
     if (serious && confirmHide !== id) {
       setConfirmHide(id);
       window.setTimeout(() => setConfirmHide((cur) => (cur === id ? null : cur)), 4000);
       return;
     }
     setConfirmHide(null);
-    setSaved((s) => ({ ...s, muted: { ...s.muted, [id]: Date.now() + MUTE_MS } }));
+    setSaved((s) => ({ ...s, muted: { ...s.muted, ...Object.fromEntries(ids.map((each) => [each, Date.now() + MUTE_MS])) } }));
   }
 
   function showEvent(id: string) {
@@ -1514,7 +1535,7 @@ export function CabApp() {
     ? {
         tone: "idle",
         head: "NO ROADS SET",
-        sub: quickOn ? "Tap the roads of your trip above." : "This route has no readable stretch. Look at it in Settings.",
+        sub: quickOn ? "Add the roads of your trip above." : "Add the roads of this route above.",
       }
     : !feed
     ? { tone: "idle", head: "NOT CHECKED YET", sub: "Tap Check roads." }
@@ -1523,20 +1544,20 @@ export function CabApp() {
           tone: "hot",
           head: "SERIOUS ISSUE ON ROUTE",
           sub: firstWhy
-            ? `${firstWhy.event.road} ${placeOf(firstWhy.event)} ${kindLabel(firstWhy.event)}${main.serious.length > 1 ? `, and ${main.serious.length - 1} more` : ""}.`
+            ? `${firstWhy.event.road} ${hitPlace(firstWhy)} ${kindLabel(firstWhy.event)}${main.serious.length > 1 ? `, and ${main.serious.length - 1} more` : ""}.`
             : "See the list below.",
         }
     : report.allBlocked
       ? {
           tone: "hot",
           head: "ALL ROUTES AFFECTED",
-          sub: `Least bad: ${picked.variant.name}.${firstWhy ? ` ${firstWhy.event.road} ${placeOf(firstWhy.event)} on ${main.variant.name}.` : ""}`,
+          sub: `Least bad: ${picked.variant.name}.${firstWhy ? ` ${firstWhy.event.road} ${hitPlace(firstWhy)} on ${main.variant.name}.` : ""}`,
         }
       : report.pick > 0
         ? {
             tone: "warn",
             head: `USE ${picked.variant.name}`,
-            sub: firstWhy ? `${firstWhy.event.road} ${placeOf(firstWhy.event)} ${kindLabel(firstWhy.event)} on ${main.variant.name}.` : `${main.variant.name} is affected.`,
+            sub: firstWhy ? `${firstWhy.event.road} ${hitPlace(firstWhy)} ${kindLabel(firstWhy.event)} on ${main.variant.name}.` : `${main.variant.name} is affected.`,
           }
         : {
             tone: "ok",
@@ -1815,64 +1836,55 @@ export function CabApp() {
                 ))}
               </div>
 
-              {quickOn ? (
-                <div className="variant">
-                  <p className="fine">Tap roads in order, or type e.g. M25 J21-J27 CW.</p>
-                  <div className="chips">
-                    {COMMON_ROADS.map((road) => (
-                      <button key={road} type="button" className="chip" onClick={() => setSaved((s) => ({ ...s, quick: addQuickRoad(s.quick, road) }))}>
-                        {road}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="chips">
-                    {(["N", "S", "E", "W", "CW", "ACW"] as Dir[]).map((dir) => (
-                      <button key={dir} type="button" className="chip" onClick={() => setSaved((s) => ({ ...s, quick: addQuickDir(s.quick, dir) }))}>
-                        {dir}
-                      </button>
-                    ))}
-                  </div>
-                  <textarea
-                    aria-label="Roads of the quick trip"
-                    value={saved.quick}
-                    rows={Math.min(10, Math.max(4, saved.quick.split("\n").length + 2))}
-                    spellCheck={false}
-                    autoCapitalize="characters"
-                    autoCorrect="off"
-                    placeholder={"M1 S\nM25 CW\nM11 S"}
-                    onChange={(e) => setSaved((s) => ({ ...s, quick: e.target.value.slice(0, 600) }))}
-                  />
-                  {(() => {
-                    const parsed = parseLegs(saved.quick);
-                    return (
-                      <p className={parsed.errors.length ? "link-msg warn" : "fine"}>
-                        {parsed.errors.length
-                          ? parsed.errors.join(" ")
-                          : saved.quick.trim()
-                            ? `${parsed.legs.length} road${parsed.legs.length === 1 ? "" : "s"} read. A road with no junctions watches the whole road, so mark the stretch when you can.`
-                            : "Nothing here yet. Tap a road."}
-                      </p>
-                    );
-                  })()}
-                  <div className="shift-row">
-                    <input
-                      aria-label="Name to save this trip under"
-                      value={quickName}
-                      maxLength={40}
-                      placeholder="Name, to keep it"
-                      onChange={(e) => setQuickName(e.target.value)}
-                    />
-                    <button type="button" className="ghost" disabled={!parseLegs(saved.quick).legs.length || saved.journeys.length >= MAX_JOURNEYS} onClick={saveQuick}>
-                      Keep
-                    </button>
-                  </div>
-                  <div className="status-line">
-                    <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, quick: "" }))}>
-                      Clear
-                    </button>
-                  </div>
-                </div>
-              ) : null}
+              {(() => {
+                const variant = journey.variants.find((v) => v.id === shown?.variant.id) ?? journey.variants[0];
+                const write = (value: string) =>
+                  quickOn ? setSaved((s) => ({ ...s, quick: value })) : editVariant(journey.id, variant.id, (v) => ({ ...v, text: value }));
+                const editing = editRoute || !variant.text.trim();
+                return (
+                  <>
+                    {editing ? (
+                      <>
+                        {picking ? null : <p className="step">{journey.variants.length > 1 ? `Roads of ${variant.name}, in order` : "Roads, in order"}</p>}
+                        <RouteEditor key={variant.id} text={variant.text} onChange={(value) => { setEditRoute(true); write(value); }} onEditing={setPicking} />
+                      </>
+                    ) : (
+                      <div className="shift-row">
+                        <span className="leg-line">{parseLegs(variant.text).legs.map((leg) => leg.road).join(" → ") || "Not readable"}</span>
+                        <button type="button" className="ghost" onClick={() => setEditRoute(true)}>
+                          Change
+                        </button>
+                      </div>
+                    )}
+                    {editing && !picking && variant.text.trim() ? (
+                      <>
+                        {quickOn ? (
+                          <div className="shift-row under">
+                            <input aria-label="Name to save this trip under" value={quickName} maxLength={40} placeholder="Name, to keep it" onChange={(e) => setQuickName(e.target.value)} />
+                            <button type="button" className="ghost" disabled={!parseLegs(saved.quick).legs.length || saved.journeys.length >= MAX_JOURNEYS} onClick={saveQuick}>
+                              Keep
+                            </button>
+                          </div>
+                        ) : null}
+                        <div className="status-line">
+                          {quickOn ? (
+                            <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, quick: "" }))}>
+                              Clear
+                            </button>
+                          ) : null}
+                          <button type="button" className="ghost" onClick={() => setEditRoute(false)}>
+                            Done
+                          </button>
+                        </div>
+                      </>
+                    ) : null}
+                  </>
+                );
+              })()}
+
+              {picking ? null : (
+              <>
+              <TripHours trip={saved.trip} onChange={(trip) => setSaved((s) => ({ ...s, trip }))} />
 
               <div className="status-line">
                 <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, onlySerious: !s.onlySerious }))}>
@@ -1882,10 +1894,6 @@ export function CabApp() {
                   {busy ? "Checking…" : "Check roads"}
                 </button>
               </div>
-
-              {!quickOn && journey.reverse ? (
-                <p className="fine">Checked the other way round.</p>
-              ) : null}
 
               <div className={`verdict ${verdict.tone}`}>
                 <strong>{verdict.head}</strong>
@@ -1923,8 +1931,7 @@ export function CabApp() {
 
               {shown && shown.errors.length && !noRoads ? (
                 <p className="link-msg warn">
-                  {quickOn ? "One line is not readable: " : "Route text needs a look in Settings: "}
-                  {shown.errors[0]}
+                  One road is not readable, so it is not checked. Tap Change above.
                 </p>
               ) : null}
 
@@ -1937,9 +1944,9 @@ export function CabApp() {
                     {h.event.road} · {kindLabel(h.event)}
                     {h.placed ? "" : " · place unknown"}
                   </strong>
-                  <p>{placeOf(h.event)}</p>
+                  <p>{hitPlace(h)}</p>
                   {h.event.detail ? <p>{h.event.detail}</p> : null}
-                  <button type="button" className="ghost small" onClick={() => hideEvent(h.event.id, h.serious)}>
+                  <button type="button" className="ghost small" onClick={() => hideEvent(h.ids, h.serious)}>
                     {confirmHide === h.event.id ? "This is a closure. Tap again to hide" : "Not mine"}
                   </button>
                 </article>
@@ -1977,6 +1984,8 @@ export function CabApp() {
                   {report.off.length > 40 ? <p className="fine">and {report.off.length - 40} more.</p> : null}
                 </details>
               ) : null}
+              </>
+              )}
             </div>
           )}
 
@@ -2032,19 +2041,7 @@ export function CabApp() {
                   onChange={(e) => editJourney(journey.id, (j) => ({ ...j, name: e.target.value }))}
                 />
               </div>
-              <div className="field">
-                <label>Direction</label>
-                <div className="chips">
-                  <button type="button" className={journey.reverse ? "chip" : "chip on"} onClick={() => editJourney(journey.id, (j) => ({ ...j, reverse: false }))}>
-                    As written
-                  </button>
-                  <button type="button" className={journey.reverse ? "chip on" : "chip"} onClick={() => editJourney(journey.id, (j) => ({ ...j, reverse: true }))}>
-                    Other way round
-                  </button>
-                </div>
-              </div>
               {journey.variants.map((variant, index) => {
-                const parsed = parseLegs(variant.text);
                 return (
                   <div key={variant.id} className="variant">
                     <div className="shift-row">
@@ -2060,19 +2057,7 @@ export function CabApp() {
                         </button>
                       ) : null}
                     </div>
-                    <textarea
-                      aria-label={`Stretches of ${variant.name}`}
-                      value={variant.text}
-                      rows={Math.min(14, Math.max(5, variant.text.split("\n").length + 3))}
-                      spellCheck={false}
-                      autoCapitalize="characters"
-                      autoCorrect="off"
-                      placeholder={"M25 J21-J27 CW\nA5 @ Hinckley, Rugby"}
-                      onChange={(e) => editVariant(journey.id, variant.id, (v) => ({ ...v, text: e.target.value }))}
-                    />
-                    <p className={parsed.errors.length ? "link-msg warn" : "fine"}>
-                      {parsed.errors.length ? parsed.errors.join(" ") : `${parsed.legs.length} stretch${parsed.legs.length === 1 ? "" : "es"} read.`}
-                    </p>
+                    <p className="fine">{variant.text.split("\n").filter((line) => line.trim()).join(" · ") || "No roads yet."}</p>
                   </div>
                 );
               })}
@@ -2094,13 +2079,7 @@ export function CabApp() {
               </div>
               </>
               )}
-              <details className="help"><summary>?</summary><p className="fine">
-                One line per stretch. <b>M25 J21-J27 CW</b> is the M25 from junction 21 to 27, clockwise only. <b>M1 J18-J6A S</b> is the M1
-                southbound. Directions: N S E W CW ACW. Leave the direction out to watch both ways. A road without junction numbers uses
-                place words or the road numbers around it: <b>A5 @ Hinckley, Rugby, A426</b>. A direction goes before the @, like <b>A1 S @ A421</b>. A line with only a road, like <b>A13</b>, watches the whole road. The first route is
-                the one you want to use. If it has a closure or accident on your stretches, the panel says to use the next one that is clear.
-                Each route of your shift is its own journey. Pick the one you are driving on the Roads page.
-              </p></details>
+<p className="fine">Pick the roads on the Roads page. The first route is the one you want to use. If it is blocked, the panel says to use the next clear one.</p>
 
               <div className="toggle">
                 <div>

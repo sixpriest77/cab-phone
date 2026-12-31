@@ -1024,3 +1024,173 @@ label.ghost {
   /* No room beside the picture; the Bluetooth icon in the corner does the same with one tap. */
   .connect-now { display: none; }
 }
+
+/* The roads of a trip, picked from lists */
+.step {
+  margin: 0.8rem 0 0.35rem;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.legs {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.leg {
+  display: grid;
+  grid-template-columns: 4.6rem 1fr auto;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3.4rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.9rem;
+  background: var(--color-surface-2);
+  color: var(--color-fg);
+  text-align: left;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+}
+
+.leg b {
+  font-size: 1.6rem;
+  line-height: 1;
+  color: var(--color-amber);
+}
+
+.leg small {
+  display: block;
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  color: var(--color-muted);
+}
+
+.leg i {
+  font-style: normal;
+  color: var(--color-muted);
+}
+
+.leg.bad {
+  border-color: var(--color-alert);
+}
+
+.leg-add {
+  min-height: 3rem;
+  border: 1px dashed var(--color-muted);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-fg);
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+}
+
+.leg-line {
+  flex: 1;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  letter-spacing: 0.03em;
+}
+
+.chip.near {
+  border-color: var(--color-amber);
+  color: var(--color-amber);
+}
+
+.road-type input,
+.trip-time input {
+  min-height: 2.5rem;
+  min-width: 0;
+  padding: 0 0.7rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.8rem;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  color-scheme: dark;
+  font: inherit;
+  letter-spacing: 0;
+}
+
+.nodes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+}
+
+.node {
+  min-height: 3.1rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.7rem;
+  background: transparent;
+  color: var(--color-fg);
+  text-align: left;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  line-height: 1.1;
+}
+
+.node small {
+  display: block;
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  color: var(--color-muted);
+}
+
+.node.on {
+  background: var(--color-fg);
+  color: var(--color-bg);
+}
+
+.node.end {
+  background: var(--color-amber);
+  color: var(--color-amber-ink);
+}
+
+.node.on small,
+.node.end small {
+  color: inherit;
+}
+
+.node.mid {
+  background: rgb(226 162 26 / 18%);
+  border-color: rgb(226 162 26 / 45%);
+}
+
+/* Stays in sight under a long list of junctions. */
+.picker-foot {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.7rem;
+  padding: 0.6rem 0;
+  background: var(--color-surface);
+}
+
+.picked {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+}
+
+.picked b {
+  color: var(--color-amber);
+}
+
+.picked span {
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  color: var(--color-muted);
+}
+
+span.chip {
+  display: inline-flex;
+  align-items: center;
+}
+
+.picked .ghost {
+  margin-left: 0.6rem;
+}

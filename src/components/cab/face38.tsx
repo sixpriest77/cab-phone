@@ -143,6 +143,8 @@ function MainPage({ p }: { p: PanelPayload }) {
 
 /** "J26-J27" from the place text, else the first word after the direction, else the first word. */
 export function placeToken(where: string) {
+  const slip = where.match(/(?:^|[\s(])(J\d+[A-Z]?-(?:EXIT|ENTRY))\b/i);
+  if (slip) return slip[1].toUpperCase();
   const j = where.match(/\bJ(\d+[A-Z]?)(?:\s*-\s*J?(\d+[A-Z]?))?\b/i);
   if (j) return j[2] ? `J${j[1]}-J${j[2]}`.toUpperCase() : `J${j[1]}`.toUpperCase();
   const words = where.split(/\s+/).filter(Boolean);

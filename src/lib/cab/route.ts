@@ -4,18 +4,23 @@
  *   M25 J21-J27 CW             M25 from junction 21 to 27, clockwise only
  *   M1 J18-J6A S               M1 from junction 18 down to 6A, southbound only
  *   A5 @ Hinckley, Rugby       a road without junction numbers: place words
+ *   A5 N @ M69 > A428          between two places that have no junction number (see road-nodes.ts)
  *   A13                        the whole road, both ways
  *
  * Directions: N S E W CW ACW (also NB SB EB WB). Leave it out to watch both ways.
  * Only events that touch one of these stretches reach the panel.
  */
 import { roadRank, type PanelLine, type RoadEvent } from "./model.ts";
+import { junctionPos, nodePos, roadInfo, roadsIn } from "./road-nodes.ts";
+
+export { junctionPos };
 
 export type Dir = "N" | "S" | "E" | "W" | "CW" | "ACW";
 
 export type Leg = {
   road: string;
-  /** Junction labels as written, "21" or "6A". Both null when the leg has no junction range. */
+  /** Where the driver joins and leaves: "21", "6A", or a place of road-nodes.ts such as "M69". Both null when the
+   *  leg has no range. */
   from: string | null;
   to: string | null;
   dir: Dir | null;
@@ -24,8 +29,7 @@ export type Leg = {
 };
 
 export type Variant = { id: string; name: string; text: string };
-/** reverse: the road list is written for one way and this journey is driven the other way round. */
-export type Journey = { id: string; name: string; variants: Variant[]; reverse?: boolean };
+export type Journey = { id: string; name: string; variants: Variant[] };
 
 export type ParsedRoute = { legs: Leg[]; errors: string[] };
 
@@ -61,13 +65,6 @@ export function cleanRoadName(value: string): string | null {
 
 function cleanJunction(value: string): string {
   return value.toUpperCase().replace(/^0+(?=\d)/, "");
-}
-
-/** Position along a road. 6 < 6A < 7, 1A < 1B < 2. Junction numbers rise along the road. */
-export function junctionPos(label: string): number {
-  const m = label.toUpperCase().match(/^(\d{1,2})([A-Z])?$/);
-  if (!m) return NaN;
-  return Number(m[1]) * 10 + (m[2] ? m[2].charCodeAt(0) - 64 : 0);
 }
 
 export function parseLegs(text: string): ParsedRoute {
@@ -116,6 +113,16 @@ export function parseLegs(text: string): ParsedRoute {
       else errors.push(`${label}: "${token}" is not understood. Directions are N S E W CW ACW.`);
     }
 
+    const ends = wordPart.split(">").map((w) => w.trim());
+    if (ends.length === 2 && ends[0] && ends[1]) {
+      if (Number.isNaN(nodePos(road, ends[0])) || Number.isNaN(nodePos(road, ends[1]))) {
+        errors.push(`${label}: these places are not on the list of the ${road}.`);
+        return;
+      }
+      legs.push({ road, from: ends[0].replace(/^J(?=\d)/i, ""), to: ends[1].replace(/^J(?=\d)/i, ""), dir, words: [] });
+      return;
+    }
+
     const words = wordPart
       .split(",")
       .map((w) => w.trim().toLowerCase())
@@ -127,20 +134,80 @@ export function parseLegs(text: string): ParsedRoute {
   return { legs, errors };
 }
 
-export function describeLeg(leg: Leg): string {
-  const range = leg.from !== null ? (leg.from === leg.to ? ` J${leg.from}` : ` J${leg.from}-J${leg.to}`) : "";
-  const words = leg.words.length ? ` @ ${leg.words.join(", ")}` : "";
-  return `${leg.road}${range}${leg.dir ? ` ${leg.dir}` : ""}${words}`;
+/** A junction number gets its J back. "6A" is J6A, "M69" stays. */
+export function placeLabel(label: string): string {
+  return Number.isNaN(junctionPos(label)) ? label : `J${label.replace(/^J/i, "")}`;
+}
+
+/** The leg as one line of route text, the way parseLegs reads it. */
+export function legText(leg: Leg): string {
+  const dir = leg.dir ? ` ${leg.dir}` : "";
+  if (leg.from !== null && leg.to !== null) {
+    const a = placeLabel(leg.from);
+    const b = placeLabel(leg.to);
+    if (![leg.from, leg.to].some((x) => Number.isNaN(junctionPos(x)))) return `${leg.road} ${a}-${b}${dir}`;
+    return `${leg.road}${dir} @ ${a} > ${b}`;
+  }
+  return `${leg.road}${dir}${leg.words.length ? ` @ ${leg.words.join(", ")}` : ""}`;
+}
+
+/** The way back: the same roads from last to first, each the other way round. A line that cannot be read stays as it is. */
+export function wayBack(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .reverse()
+    .map((line) => {
+      const { legs, errors } = parseLegs(line);
+      const leg = legs[0];
+      return errors.length || !leg ? line : legText({ ...leg, from: leg.to, to: leg.from, dir: flipDir(leg.dir) });
+    })
+    .join("\n");
+}
+
+/** The direction from one place to another. On a ring road: the shorter way round. Null when the road is not on the list. */
+export function dirBetween(road: string, from: string, to: string): Dir | null {
+  const info = roadInfo(road);
+  if (!info) return null;
+  const a = nodePos(road, from);
+  const b = nodePos(road, to);
+  if (Number.isNaN(a) || Number.isNaN(b) || a === b) return null;
+  let rising = b > a;
+  if (info.ring) {
+    const at = (pos: number) => info.nodes.filter((n) => n.pos < pos).length;
+    const steps = (at(b) - at(a) + info.nodes.length) % info.nodes.length;
+    rising = steps <= info.nodes.length / 2;
+  }
+  return rising ? info.up : FLIP[info.up];
+}
+
+const DIR_NAME: Record<Dir, string> = {
+  N: "northbound",
+  S: "southbound",
+  E: "eastbound",
+  W: "westbound",
+  CW: "clockwise",
+  ACW: "anticlockwise",
+};
+export function dirName(dir: Dir): string {
+  return DIR_NAME[dir];
 }
 
 /* ---------- reading an event ---------- */
+
+type Side = "EXIT" | "ENTRY";
 
 type Reading = {
   event: RoadEvent;
   dir: Dir | null;
   /** First and last junction the event touches, as positions. Null when the text names none. */
   span: [number, number] | null;
-  slip: boolean;
+  /** Only one end of the stretch could be placed. */
+  partial: boolean;
+  /** The event is on a slip road or link road, so the road itself is open. Which slips: off the road, onto it. */
+  slip: Side[] | null;
+  /** For a link road: the road at its other end, and the way that one goes. */
+  link: { road: string; dir: Dir | null } | null;
   /** A service road beside the motorway: its closure never shuts the motorway itself. */
   service: boolean;
   hay: string;
@@ -149,6 +216,7 @@ type Reading = {
 function eventDir(raw: string): Dir | null {
   let s = raw.toLowerCase();
   if (/\b(both|all)\s+(directions|carriageways)\b|\beither direction\b/.test(s)) return null;
+  if (/\b(north|south|east|west)\s*(and|&|\/)\s*(north|south|east|west)\s?bound\b/.test(s)) return null;
   const found = new Set<Dir>();
   if (/\banti[\s-]?clockwise\b|\bacw\b/.test(s)) found.add("ACW");
   s = s.replace(/\banti[\s-]?clockwise\b|\bacw\b/g, " ");
@@ -181,19 +249,99 @@ export function eventJunctions(raw: string, road: string): number[] {
   return [...new Set(out)];
 }
 
+/** The way the event's own road goes: the direction written right after the road number, else any in the text. */
+function ownDir(raw: string, road: string): Dir | null {
+  const name = road.replace(/[()]/g, "\\$&");
+  const m = raw.match(
+    new RegExp(`\\b${name}(?![\\d(])\\s+(?:(?:J|jct\\.?|junction)\\s*\\d+[A-Z]?\\s+)?((?:north|south|east|west)\\s?bound|anti[\\s-]?clockwise|clockwise)\\b(?!\\s*(?:and|&|/)\\s*(?:north|south|east|west|anti|clock))`, "i"),
+  );
+  return m ? eventDir(m[1]) : eventDir(raw);
+}
+
+/** Is the event on a slip road or link road? Then the road itself stays open. */
+function slipOf(head: string, road: string): Pick<Reading, "slip" | "link"> {
+  const none = { slip: null, link: null };
+  const text = head.replace(/\([^()]*\)/g, " ");
+  const ends = text.match(/\blink road from\s+(.+?)\s+to\s+(.+)$/i);
+  if (ends) {
+    const mine = ends.slice(1, 3).map((end) => roadsIn(end).includes(road));
+    if (mine[0] !== mine[1]) {
+      const far = mine[0] ? ends[2] : ends[1];
+      const other = roadsIn(far)[0];
+      return { slip: [mine[0] ? "EXIT" : "ENTRY"], link: other ? { road: other, dir: ownDir(far, other) } : null };
+    }
+    return { slip: ["EXIT", "ENTRY"], link: null };
+  }
+  const word = text.search(/\b(slip|slips|sliproad|entry|exit|access|link road)\b/i);
+  if (word < 0) return none;
+  // "Carriageway closure between the exit and entry slip roads": here the road itself is shut.
+  const shut = text.search(/\bcarriageway\s+clos(ure|ed)\b|\bmain\s+carriageway\b/i);
+  if (shut >= 0 && (shut < word || eventJunctions(text, road).length > 1)) return none;
+  const exit = /\bexit\b|\boff[\s-]?slip\b/i.test(text);
+  const entry = /\bentry\b|\baccess\b|\bon[\s-]?slip\b/i.test(text);
+  return { slip: exit === entry ? ["EXIT", "ENTRY"] : exit ? ["EXIT"] : ["ENTRY"], link: null };
+}
+
+/** Where the event is on a road whose places have no junction number, from the roads and place names in its text. */
+function placesOf(text: string, road: string): { span: [number, number]; partial: boolean } | null {
+  const info = roadInfo(road);
+  if (!info) return null;
+  const between = text.match(/\bbetween\s+(?:the\s+)?(.+?)\s+and\s+(?:the\s+)?(.+)$/i);
+  const parts = between ? [between[1], between[2]] : [text];
+  const found: number[][] = [];
+  let missed = false;
+  for (const part of parts) {
+    const named = info.nodes.filter((n) =>
+      (`${n.id} ${n.meets}`.match(/[A-Za-z']{4,}/g) ?? []).some((w) => !/^(near|with|toll|starts)$/i.test(w) && wordIn(part.toLowerCase(), w.toLowerCase())),
+    );
+    const roads = roadsIn(part).filter((r) => r !== road);
+    const sets = (between ? roads.slice(0, 1) : roads).map((r) => info.nodes.filter((n) => roadsIn(`${n.id} ${n.meets}`).includes(r)));
+    const known = sets.filter((set) => set.length);
+    if (known.length) {
+      for (const set of known) {
+        const both = set.filter((n) => named.includes(n));
+        found.push((both.length ? both : set).map((n) => n.pos));
+      }
+    } else if (named.length && !roads.length) found.push(named.map((n) => n.pos));
+    else missed = true;
+  }
+  if (!found.length) return null;
+  // A road met twice: the pair of places closest to each other is the stretch meant.
+  let best: [number, number] | null = null;
+  const at = (pos: number) => info.nodes.findIndex((n) => n.pos === pos);
+  if (found.length === 1) {
+    const [only] = found;
+    return { span: [Math.min(...only), Math.max(...only)], partial: missed };
+  }
+  if (found.length > 2) {
+    const all = found.map((set) => set[0]);
+    return { span: [Math.min(...all), Math.max(...all)], partial: missed };
+  }
+  for (const a of found[0]) {
+    for (const b of found[1]) {
+      const pair: [number, number] = [Math.min(a, b), Math.max(a, b)];
+      if (!best || at(pair[1]) - at(pair[0]) < at(best[1]) - at(best[0])) best = pair;
+    }
+  }
+  return best && { span: best, partial: missed };
+}
+
 function read(event: RoadEvent): Reading {
   const raw = event.raw ?? event.where;
   // The live feed's title is exact ("M25 J6 clockwise access"); its location line can name a wider stretch.
   const head = event.head || raw;
-  const slip = /\b(slip|slips|sliproad|entry|exit|access|link road)\b/i.test(head);
+  const { slip, link } = slipOf(head, event.road);
   const service = /\bservice\s+road\b/i.test(head);
-  const headPos = slip ? eventJunctions(head, event.road) : [];
+  const headPos = eventJunctions(head, event.road);
   const pos = headPos.length ? headPos : eventJunctions(raw, event.road);
+  const places = pos.length ? null : (placesOf(head, event.road) ?? placesOf(raw, event.road));
   return {
     event,
-    dir: eventDir(raw),
-    span: pos.length ? [Math.min(...pos), Math.max(...pos)] : null,
+    dir: ownDir(head, event.road) ?? ownDir(raw, event.road),
+    span: pos.length ? [Math.min(...pos), Math.max(...pos)] : (places?.span ?? null),
+    partial: places?.partial ?? false,
     slip,
+    link,
     service,
     hay: `${raw} ${event.where}`.toLowerCase(),
   };
@@ -209,42 +357,109 @@ function wordIn(hay: string, word: string): boolean {
   return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(hay);
 }
 
-function matchLeg(r: Reading, leg: Leg, reverse: boolean): Match {
-  if (r.event.road !== leg.road) return "no";
-  if (r.service) return "no";
-  const legDir = reverse ? flipDir(leg.dir) : leg.dir;
-  if (legDir && r.dir && r.dir !== legDir) return "no";
+/** The stretches of a leg as position ranges. Two of them when a ring road passes its first junction. */
+function rangesOf(leg: Leg): [number, number][] | null {
+  if (leg.from === null || leg.to === null) return null;
+  const a = nodePos(leg.road, leg.from);
+  const b = nodePos(leg.road, leg.to);
+  const info = roadInfo(leg.road);
+  if (info?.ring && leg.dir && a !== b) {
+    const [start, end] = leg.dir === info.up ? [a, b] : [b, a];
+    if (start > end) return [[start, Infinity], [-Infinity, end]];
+  }
+  return [[Math.min(a, b), Math.max(a, b)]];
+}
+
+/** True only when the event is surely on the other carriageway. A road can be signed two ways (the M3 is W and S). */
+function otherWay(road: string, mine: Dir, theirs: Dir): boolean {
+  const info = roadInfo(road);
+  if (info?.also) {
+    const up = [info.up, info.also];
+    const down = up.map((d) => FLIP[d]);
+    if (up.includes(mine)) return down.includes(theirs);
+    if (down.includes(mine)) return up.includes(theirs);
+  }
+  return FLIP[mine] === theirs;
+}
+
+type Found = { match: Match; slip?: { side: Side; at: string } };
+const NO: Found = { match: "no" };
+
+/** Does the event touch this leg? `before` and `after` are the legs driven just before and after it. */
+function matchLeg(r: Reading, leg: Leg, before?: Leg, after?: Leg): Found {
+  if (r.event.road !== leg.road) return NO;
+  if (r.service) return NO;
+  if (leg.dir && r.dir && otherWay(leg.road, leg.dir, r.dir)) return NO;
 
   const wordHit = () => leg.words.some((w) => wordIn(r.hay, w));
-  const hasRange = leg.from !== null && leg.to !== null;
+  const ranges = rangesOf(leg);
 
-  if (!hasRange) {
-    if (!leg.words.length) return "yes";
-    return wordHit() ? "yes" : "no";
+  if (r.slip) {
+    // A shut slip road leaves the road open. It matters only where the driver joins or leaves.
+    if (!ranges) return NO;
+    if (!r.span) return { match: "unplaced" };
+    for (const side of r.slip) {
+      const at = (side === "EXIT" ? leg.to : leg.from) as string;
+      const next = side === "EXIT" ? after : before;
+      const pos = nodePos(leg.road, at);
+      if (pos < r.span[0] || pos > r.span[1]) continue;
+      if (r.link && next && next.road === r.link.road && next.dir && r.link.dir && otherWay(next.road, next.dir, r.link.dir)) continue;
+      return { match: "yes", slip: { side, at: placeLabel(at) } };
+    }
+    return NO;
   }
 
-  const a = junctionPos(leg.from as string);
-  const b = junctionPos(leg.to as string);
-  const lo = Math.min(a, b);
-  const hi = Math.max(a, b);
-
-  if (!r.span) {
-    if (leg.words.length && wordHit()) return "yes";
-    return "unplaced";
+  if (!ranges) {
+    if (!leg.words.length) return { match: "yes" };
+    return wordHit() ? { match: "yes" } : NO;
   }
+  if (!r.span) return { match: leg.words.length && wordHit() ? "yes" : "unplaced" };
+
   const [from, to] = r.span;
-  if (from === to) {
-    if (from < lo || from > hi) return "no";
-    // A slip road shut at a junction the route only passes is no reason to change. At the ends it is.
-    if (r.slip && from > lo && from < hi) return "no";
-    return "yes";
+  const inside = ranges.some(([lo, hi]) => (from === to ? from >= lo && from <= hi : to > lo && from < hi));
+  if (inside) return { match: "yes" };
+  if (!r.partial) return NO;
+  // One end is not on the list. It can still reach the leg when the end we know is right next to it.
+  const nodes = roadInfo(leg.road)?.nodes ?? [];
+  const at = (pos: number) => nodes.filter((n) => n.pos < pos).length;
+  const near = ranges.some(([lo, hi]) => Math.abs(at(from) - at(lo)) <= 1 || Math.abs(at(to) - at(hi)) <= 1);
+  return near ? { match: "unplaced" } : NO;
+}
+
+/* ---------- when the trip is driven ---------- */
+
+/** on: the driver gave the hours, "22:00" to "03:00". Off: driving now. The hours stay for the next day. */
+export type TripTime = { on: boolean; from: string; to: string };
+export type TripWindow = { startMs: number; endMs: number; planned: boolean };
+
+/** Without given hours the next four count. */
+export const NOW_HOURS = 4;
+
+function clockOn(day: Date, clock: string, plusDays: number): number {
+  const [h, m] = clock.split(":").map(Number);
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + plusDays, h, m).getTime();
+}
+
+/** The trip the hours mean: the one being driven, else the next one. */
+export function tripWindow(trip: TripTime, nowMs: number): TripWindow {
+  if (!trip.on) return { startMs: nowMs, endMs: nowMs + NOW_HOURS * 3_600_000, planned: false };
+  const day = new Date(nowMs);
+  const over = trip.to <= trip.from ? 1 : 0;
+  for (const shift of [-1, 0, 1]) {
+    const endMs = clockOn(day, trip.to, shift + over);
+    if (endMs > nowMs) return { startMs: Math.max(nowMs, clockOn(day, trip.from, shift)), endMs, planned: true };
   }
-  return to > lo && from < hi ? "yes" : "no";
+  return { startMs: nowMs, endMs: nowMs + NOW_HOURS * 3_600_000, planned: false };
+}
+
+function inWindow(event: RoadEvent, w: TripWindow, nowMs: number): boolean {
+  if (event.startMs !== undefined && event.startMs > w.endMs) return false;
+  if (event.endMs !== undefined) return event.endMs > w.startMs;
+  // An accident or a queue with no end time says nothing about a trip that starts hours later.
+  return event.kind === "CLOSED" || w.startMs - nowMs < 2 * 3_600_000;
 }
 
 export type Options = {
-  /** Drive the route the other way round: every direction is flipped. */
-  reverse: boolean;
   /** Plain delays also count as a reason to change route. Closures and accidents always do. */
   delaysSerious: boolean;
   /** Keep events whose position on the road cannot be read, marked with a ?. */
@@ -252,9 +467,19 @@ export type Options = {
   /** List only events that are a reason to change route. Unplaced ones stay when they would be serious. */
   onlySerious?: boolean;
   nowMs: number;
+  /** When the trip is driven. Left out: everything the feeds list counts. */
+  window?: TripWindow;
 };
 
-export type Hit = { event: RoadEvent; placed: boolean; serious: boolean };
+export type Hit = {
+  event: RoadEvent;
+  placed: boolean;
+  serious: boolean;
+  /** The event shuts only the slip road where the driver joins or leaves. */
+  slip?: { side: Side; at: string };
+  /** Every feed entry that says the same thing. Hiding the event hides them all. */
+  ids: string[];
+};
 
 export type VariantReport = {
   variant: Variant;
@@ -280,11 +505,12 @@ export type Report = {
  *    because that feed also lists every lane closure for roadworks.
  *  - An accident: yes when half the lanes or more are shut, or when the feed does not say how many.
  *  - A plain delay: only when the setting is on, or the London feed calls it serious or severe.
- * A planned closure that has not started is ignored until it is two hours away.
+ * A planned closure that has not started is ignored until it is two hours away, unless it falls in the given hours.
  */
-export function isSerious(event: RoadEvent, opt: Pick<Options, "delaysSerious" | "nowMs">): boolean {
+export function isSerious(event: RoadEvent, opt: Pick<Options, "delaysSerious" | "nowMs" | "window">): boolean {
   if (event.endMs !== undefined && event.endMs <= opt.nowMs) return false;
-  if (event.startMs !== undefined && event.startMs - opt.nowMs > 2 * 3_600_000) return false;
+  const until = opt.window?.planned ? opt.window.endMs : opt.nowMs + 2 * 3_600_000;
+  if (event.startMs !== undefined && event.startMs > until) return false;
   const heavy = /serious|severe/i.test(event.severity);
   if (event.kind === "CLOSED") {
     if (event.src !== "TfL") return true;
@@ -297,6 +523,11 @@ export function isSerious(event: RoadEvent, opt: Pick<Options, "delaysSerious" |
   return heavy || opt.delaysSerious;
 }
 
+/** Two reports of a closure that are in force at the same time. */
+function overlap(a: RoadEvent, b: RoadEvent): boolean {
+  return (a.startMs ?? -Infinity) < (b.endMs ?? Infinity) && (b.startMs ?? -Infinity) < (a.endMs ?? Infinity);
+}
+
 export function evaluate(variants: Variant[], events: RoadEvent[], opt: Options): Report {
   const readings = events.map(read);
   const onAny = new Set<string>();
@@ -304,23 +535,39 @@ export function evaluate(variants: Variant[], events: RoadEvent[], opt: Options)
   const reports: VariantReport[] = variants.map((variant) => {
     const { legs, errors } = parseLegs(variant.text);
     const hits: Hit[] = [];
+    const same = new Map<string, Hit>();
     for (const r of readings) {
-      let best: Match = "no";
-      for (const leg of legs) {
-        const m = matchLeg(r, leg, opt.reverse);
-        if (m === "yes") {
-          best = "yes";
+      if (opt.window && !inWindow(r.event, opt.window, opt.nowMs)) continue;
+      let best: Found = NO;
+      for (let i = 0; i < legs.length; i++) {
+        const m = matchLeg(r, legs[i], legs[i - 1], legs[i + 1]);
+        if (m.match === "yes") {
+          best = m;
           break;
         }
-        if (m === "unplaced") best = "unplaced";
+        if (m.match === "unplaced") best = m;
       }
-      if (best === "no") continue;
-      if (best === "unplaced" && !opt.showUnplaced) continue;
+      if (best.match === "no") continue;
+      if (best.match === "unplaced" && !opt.showUnplaced) continue;
       onAny.add(r.event.id);
       if (opt.onlySerious && !isSerious(r.event, opt)) continue;
       // An event whose place is unknown is shown with a ? but never switches the route by itself.
-      const placed = best === "yes";
-      hits.push({ event: r.event, placed, serious: placed && isSerious(r.event, opt) });
+      const placed = best.match === "yes";
+      const hit: Hit = { event: r.event, placed, serious: placed && isSerious(r.event, opt), ids: [r.event.id] };
+      if (best.slip) hit.slip = best.slip;
+      // The live list and the planned list both carry the same closure, often once per link road.
+      const where = hit.slip ? `${hit.slip.side} ${hit.slip.at}` : placed && r.span ? `${r.span.join("-")} ${r.dir ?? ""}` : "";
+      if (where && r.event.kind === "CLOSED") {
+        const key = `${r.event.road} ${where}`;
+        const twin = same.get(key);
+        if (twin && overlap(twin.event, r.event)) {
+          twin.ids.push(r.event.id);
+          twin.serious ||= hit.serious;
+          continue;
+        }
+        same.set(key, hit);
+      }
+      hits.push(hit);
     }
     hits.sort((a, b) => roadRank(a.event) - roadRank(b.event) || a.event.road.localeCompare(b.event.road));
     return { variant, legs, errors, hits, serious: hits.filter((h) => h.serious) };
@@ -384,13 +631,23 @@ export function panelPlace(place: string, placed = true): string {
   return `${mark}${name.replace(/\s+/g, "-").slice(0, 23).replace(/-$/, "")}`;
 }
 
+/** Where the event is, in words. A shut slip road is named as the driver's own exit or entry. */
+export function hitPlace(h: Hit): string {
+  return h.slip ? `${h.slip.at} ${h.slip.side.toLowerCase()} slip road` : placeOf(h.event);
+}
+
+/** One word for the panel: "J6-EXIT". The road stays open, only the slip is shut. */
+function hitToken(h: Hit): string {
+  if (!h.slip) return panelPlace(placeOf(h.event), h.placed);
+  return `${h.slip.at.replace(/\s+/g, "-")}-${h.slip.side}`;
+}
+
 function hitLine(h: Hit, fit: (s: string) => string): PanelLine {
   const e = h.event;
-  const place = placeOf(e);
   return {
     road: upper(e.road, 7),
     text: upper(e.severity === "Planned" ? "PLANNED" : e.kind, 11),
-    where: fit(panelPlace(place, h.placed)),
+    where: fit(hitToken(h)),
   };
 }
 
@@ -411,7 +668,7 @@ export function panelLines(report: Report, fit: (s: string) => string, extra: Pa
     out.push({
       road: single ? "ROUTE" : "ALL",
       text: single ? "HIT" : "ROUTES HIT",
-      where: fit(why ? `${why.event.road} ${placeOf(why.event)}${more}` : "SEE PHONE"),
+      where: fit(why ? `${why.event.road} ${why.slip ? hitToken(why) : placeOf(why.event)}${more}` : "SEE PHONE"),
     });
   } else if (report.pick > 0) {
     const why = first.serious[0];
@@ -419,7 +676,7 @@ export function panelLines(report: Report, fit: (s: string) => string, extra: Pa
     out.push({
       road: "USE",
       text: upper(picked.variant.name, 11) || "ALT",
-      where: fit(why ? `${why.event.road} ${placeOf(why.event)}${more}` : "MAIN ROUTE HIT"),
+      where: fit(why ? `${why.event.road} ${why.slip ? hitToken(why) : placeOf(why.event)}${more}` : "MAIN ROUTE HIT"),
     });
   }
 
@@ -483,24 +740,6 @@ export const COMMON_ROADS = ["M1", "M6", "M25", "M11", "M62", "M5", "M4", "M40",
 /** The quick trip is a one-route journey kept as plain text, one road per line. */
 export function quickJourney(text: string): Journey {
   return { id: QUICK_ID, name: "Quick trip", variants: [{ id: "quick-main", name: "MAIN", text }] };
-}
-
-/** Add a road as a new line, unless the last line already is that road. */
-export function addQuickRoad(text: string, road: string): string {
-  const lines = text.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
-  if (lines.length && lines[lines.length - 1].trim().toUpperCase() === road.toUpperCase()) return lines.join("\n");
-  return [...lines, road].slice(-12).join("\n");
-}
-
-/** Put a direction on the last line. A second tap replaces it, the same tap again takes it off. */
-export function addQuickDir(text: string, dir: Dir): string {
-  const lines = text.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
-  if (!lines.length) return text;
-  const last = lines[lines.length - 1];
-  const bare = last.replace(/\s+(ACW|CW|N|S|E|W)\s*$/i, "");
-  const had = last.slice(bare.length).trim().toUpperCase();
-  lines[lines.length - 1] = had === dir ? bare : `${bare} ${dir}`;
-  return lines.join("\n");
 }
 
 /** A hidden event stays hidden for one shift, then comes back by itself. */
