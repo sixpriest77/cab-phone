@@ -92,6 +92,30 @@ export function thin(r: RouteAnswer, tolerance = 5): RouteAnswer {
   return { ...r, line: order.map((i) => r.line[i]), cuts: r.cuts.map(to), bad: r.bad.map(([a, b]) => [to(a), to(b)]) };
 }
 
+/** The point `metres` along the line from index `i`, forwards (step 1) or backwards (step -1). */
+function along(line: Pt[], i: number, step: 1 | -1, metres: number): Pt | null {
+  let left = metres;
+  for (; line[i + step]; i += step) {
+    const [x, y] = flat(line[i])(line[i + step]);
+    const len = Math.hypot(x, y);
+    if (len >= left) {
+      const t = left / len;
+      return [line[i][0] + t * (line[i + step][0] - line[i][0]), line[i][1] + t * (line[i + step][1] - line[i][1])];
+    }
+    left -= len;
+  }
+  return null;
+}
+
+/** The route runs to a pulled point and comes back the same way: a truck would have to turn round there. */
+export function turnsBack({ line, cuts }: Pick<RouteAnswer, "line" | "cuts">): boolean {
+  return cuts.some((c) => {
+    const before = along(line, c, -1, 80);
+    const after = along(line, c, 1, 80);
+    return !!before && !!after && Math.hypot(...flat(before)(after)) < 25;
+  });
+}
+
 const STORE = "cab-map-v1";
 
 const isPt = (p: unknown): p is Pt => Array.isArray(p) && p.length === 2 && p.every((n) => Number.isFinite(n));

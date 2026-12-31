@@ -15,6 +15,7 @@ import {
   storeRoutes,
   thin,
   tooLowFor,
+  turnsBack,
 } from "@/lib/cab/truck-map";
 
 const MapView = lazy(() => import("./map-view"));
@@ -187,6 +188,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
   };
   const change = (p: Plan) => {
     setNaming(null);
+    setTrouble("");
     setPlans((all) => [...all.slice(-19), p]);
   };
   const back = () => {
@@ -279,9 +281,16 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
               <p className="map-note">Drawing for {feetText(height)}…</p>
             ) : drawn.answer.bad.length ? (
               <p className="map-note bad">Red part: no truck route known there. Check it or pull the route away.</p>
+            ) : turnsBack(drawn.answer) ? (
+              <p className="map-note bad">The route turns round at a white point. Move the point, or tap it to take it away.</p>
             ) : (
               <p className="map-note ok">
                 {miles(drawn.answer.metres)}, about {hours(drawn.answer.seconds)}. Drawn for {feetText(inchesOf(drawn.answer))}.
+                {inchesOf(drawn.answer) > height ? (
+                  <button type="button" className="ghost small" onClick={() => setDrawn(null)}>
+                    Draw for {feetText(height)}
+                  </button>
+                ) : null}
               </p>
             )}
             {trouble ? <p className="map-note bad">{trouble}</p> : null}
