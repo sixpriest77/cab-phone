@@ -10,8 +10,10 @@ import {
   MIN,
   type SentHeight,
   type Shift,
-  type CardDrive,
+  type Act,
+  type ActKind,
   type UnitUse,
+  actsOf,
   cardFor,
   clock,
   dayDriveMax,
@@ -78,13 +80,14 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
 
   /* what the card says about each line */
   const pairs = pairBreaks(s, card);
-  const drives = pairDrives(s, card);
+  const acts = card ? actsOf(card) : [];
+  const lines = pairActs(s, acts);
   /** The card's truck beside a unit line. */
   const beside = (u: UnitUse) => card?.units?.filter((x) => x.at <= u.at + NEAR).pop() ?? card?.units?.[0];
   const shown = (s.units ?? []).map(beside);
   const cell = (mine: number, theirs: number | undefined, ok = false) => (theirs === undefined ? undefined : { text: clock(theirs), off: !ok && Math.abs(mine - theirs) > NEAR });
 
-  type Row = { t: number; edit?: Edit; text: string; words?: string; quiet?: string; card?: { text: string; off: boolean }; only?: boolean };
+  type Row = { t: number; edit?: Edit; text: string; words?: string; quiet?: string; card?: { text: string; off: boolean }; only?: boolean; act?: ActKind; long?: number };
   const first: Row = { t: s.start, edit: { kind: "start", key: "" }, text: "Start", words: s.startText, card: cell(s.start, card?.start) };
   const rows: Row[] = [
     first,
@@ -96,12 +99,12 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
       .filter((u) => !shown.includes(u) && u.at < (s.end ?? now) && (!s.units || unitAt(s.units, u.at + NEAR) !== u.reg))
       .map((u): Row => ({ t: Math.max(u.at, s.start), text: `Unit ${showReg(u.reg)}`, words: "card", card: { text: clock(u.at), off: !!s.units }, only: true })),
     ...(s.lines ?? []).map((l): Row => {
-      const d = drives.get(l);
-      return { t: l.at, edit: { kind: l.what, key: l.id }, text: LABEL[l.what], words: l.text, quiet: d && driveText(d), card: d && cell(l.at, d.from) };
+      const a = lines.get(l);
+      return { t: l.at, edit: { kind: l.what, key: l.id }, text: LABEL[l.what], words: l.text, quiet: a && span(a.to - a.from), card: a && cell(l.at, a.from) };
     }),
-    ...(card?.drives ?? [])
-      .filter((d) => ![...drives.values()].includes(d) && d.from < (s.end ?? now))
-      .map((d): Row => ({ t: Math.max(d.from, s.start), text: `Drive ${span(d.ms)}`, words: `to ${clock(d.to)}`, card: { text: clock(d.from), off: false }, only: true })),
+    ...acts
+      .filter((a) => ![...lines.values()].includes(a) && !card?.breaks.some((b) => b.from === a.from) && a.from < (s.end ?? now))
+      .map((a): Row => ({ t: Math.max(a.from, s.start), text: NAMES[a.kind], act: a.kind, long: a.to - a.from, card: { text: clock(a.from), off: false }, only: true })),
     ...s.breaks.map((b, i): Row => {
       const len = (b.to ?? Math.max(now, b.from)) - b.from;
       const c = pairs.get(b);
@@ -118,7 +121,7 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
     }),
     ...(card?.breaks ?? [])
       .filter((c) => ![...pairs.values()].includes(c) && c.from < (s.end ?? now))
-      .map((c): Row => ({ t: c.from, text: `Break ${minutes((c.to as number) - c.from)}`, words: "only on the card", card: { text: clock(c.from), off: true }, only: true })),
+      .map((c): Row => ({ t: c.from, text: "Break", words: "only on the card", act: 0, long: (c.to as number) - c.from, card: { text: clock(c.from), off: true }, only: true })),
     ...sendsIn(log, s, now, card).map((x): Row => ({ t: x.at, edit: { kind: "sent", key: String(x.at) }, ...sentText(x), quiet: "sent" })),
   ].sort((a, b) => a.t - b.t || Number(b.edit?.kind === "start") - Number(a.edit?.kind === "start"));
   if (s.end !== null)
@@ -142,6 +145,7 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
           {card?.km !== undefined ? <Fact label="Miles, card" value={milesText(card)} /> : <Fact label="Length" value={span(s.end - s.start)} />}
         </div>
       ) : null}
+      {card ? <ActSums c={card} /> : null}
       {card ? (
         <div className="line heads">
           <span>My log</span>
@@ -153,18 +157,19 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
           edit && r.edit && edit.kind === r.edit.kind && edit.key === r.edit.key ? (
             <LineForm key="edit" log={log} change={change} now={now} s={s} edit={edit} keep={keep} onClose={close} />
           ) : (
-            <button key={r.edit ? `${r.edit.kind}${r.edit.key}` : `card${r.text}${r.t}`} type="button" className="line" disabled={!r.edit} onClick={() => (onWrite(false), setEdit(r.edit ?? null))}>
+            <button key={r.edit ? `${r.edit.kind}${r.edit.key}` : `card${r.text}${r.t}`} type="button" className={r.act === undefined ? "line" : "line act"} disabled={!r.edit} onClick={() => (onWrite(false), setEdit(r.edit ?? null))}>
               <b>{r.only ? "" : Number.isNaN(r.t) ? "--:--" : clock(r.t)}</b>
+              {r.act === undefined ? null : <Sign kind={r.act} />}
               <span>
                 {r.text}
                 {r.words ? <small>{r.words}</small> : null}
               </span>
               {r.quiet ? <i>{r.quiet}</i> : null}
+              {r.act === undefined ? null : <i className={`long act-${r.act}`}>{span(r.long ?? 0)}</i>}
               {r.card ? <i className={r.card.off ? "card amiss" : "card"}>{r.card.text}</i> : r.edit ? <em aria-hidden="true">{"\u270e"}</em> : null}
             </button>
           ),
         )}
-        {card ? <Moves c={card} /> : null}
         {card && cardDrove !== undefined ? (
           <div className="line">
             <span>Driven</span>
@@ -213,26 +218,48 @@ function unitAt(uses: UnitUse[], t: number): string | null {
 }
 
 const sentText = (x: SentHeight) => ({ text: x.trailer ? `Trailer ${x.trailer}` : "No trailer", words: `${x.feet}'${x.inches}"` });
-const driveText = (d: CardDrive) => `${span(d.ms)} to ${clock(d.to)}`;
+const NAMES = ["Break", "Availability", "Other work", "Drive", "Not recorded"];
+/** The signs the tacho uses. */
+const SIGNS = [
+  "M3 4v12M3 13h14v3M17 13v-2.500q0-2-2-2H8V13M4.300 9.500a1.300 1.300 0 1 0 2.600 0a1.300 1.300 0 1 0-2.600 0",
+  "M3 3h14v14H3zM3 17 17 3",
+  "M4 16 14 6M11.500 3.500l5 5M16 16 6 6M8.500 3.500l-5 5",
+  "M2.500 10a7.500 7.500 0 1 0 15 0a7.500 7.500 0 1 0-15 0M8.400 10a1.600 1.600 0 1 0 3.200 0a1.600 1.600 0 1 0-3.200 0M2.800 9h5.600M11.600 9h5.600M10 11.600v5.600",
+  "M7 7.500a3 3 0 1 1 4.500 2.600q-1.500 1-1.500 2.400M10 15.500v.500",
+];
 
-/** Each drive line with the card's stretch that starts nearest, half an hour away at most. */
-function pairDrives(s: Shift, card: CardShift | null): Map<Line, CardDrive> {
-  const out = new Map<Line, CardDrive>();
-  const mine = (s.lines ?? []).filter((l) => l.what === "drive");
-  const all = mine.flatMap((l) => (card?.drives ?? []).map((d) => ({ l, d, far: Math.abs(l.at - d.from) }))).sort((x, y) => x.far - y.far);
-  for (const { l, d, far } of all) if (far <= HOUR / 2 && !out.has(l) && ![...out.values()].includes(d)) out.set(l, d);
-  return out;
+function Sign({ kind }: { kind: ActKind }) {
+  return (
+    <svg className={`sign act-${kind}`} viewBox="0 0 20 20" aria-hidden="true">
+      <path d={SIGNS[kind]} />
+    </svg>
+  );
 }
 
-/** The driving that is in none of the stretches. */
-function Moves({ c }: { c: CardShift }) {
-  const ms = c.drives && c.drove ? c.drove.ms - c.drives.reduce((n, d) => n + d.ms, 0) : 0;
-  return ms > 0 ? (
-    <div className="line">
-      <span>Short moves, under 5 min</span>
-      <i className="card">{span(ms)}</i>
+/** How much of each the card has in this shift. */
+function ActSums({ c }: { c: CardShift }) {
+  const acts = actsOf(c);
+  if (!acts.length) return null;
+  return (
+    <div className="facts acts">
+      {([3, 2, 1, 0] as const).map((kind) => (
+        <div key={kind} className="time-card" aria-label={NAMES[kind]}>
+          <Sign kind={kind} />
+          <b className={`act-${kind}`}>{span(acts.reduce((n, a) => n + (a.kind === kind ? a.to - a.from : 0), 0))}</b>
+        </div>
+      ))}
     </div>
-  ) : null;
+  );
+}
+
+const ACT_OF: { [k in LineKind]?: ActKind } = { drive: 3, work: 2, wait: 1 };
+
+/** Each drive, work or waiting line with the card's line of the same kind that starts nearest, half an hour away at most. */
+function pairActs(s: Shift, acts: Act[]): Map<Line, Act> {
+  const out = new Map<Line, Act>();
+  const all = (s.lines ?? []).flatMap((l) => acts.filter((a) => a.kind === ACT_OF[l.what]).map((a) => ({ l, a, far: Math.abs(l.at - a.from) }))).sort((x, y) => x.far - y.far);
+  for (const { l, a, far } of all) if (far <= HOUR / 2 && !out.has(l) && ![...out.values()].includes(a)) out.set(l, a);
+  return out;
 }
 
 /** Each break with the card's break that lies nearest, an hour away at most. */
@@ -245,11 +272,11 @@ function pairBreaks(s: Shift, card: CardShift | null): Map<Break, Break> {
 
 /** A shift that is only on the card. */
 export function CardPage({ log, c, onWrite }: { log: Log; c: CardShift; onWrite: () => void }) {
-  const rows: { t: number; text: string; words?: string; sent?: boolean }[] = [
+  const acts = actsOf(c);
+  const rows: { t: number; text: string; words?: string; sent?: boolean; act?: ActKind; long?: number }[] = [
     { t: c.start, text: "Start" },
     ...(c.units ?? []).map((u) => ({ t: u.at, text: `Unit ${showReg(u.reg)}` })),
-    ...c.breaks.map((b) => ({ t: b.from, text: `Break ${minutes((b.to as number) - b.from)}` })),
-    ...(c.drives ?? []).map((d) => ({ t: d.from, text: `Drive ${span(d.ms)}`, words: `to ${clock(d.to)}` })),
+    ...(acts.length ? acts : c.breaks.map((b) => ({ from: b.from, to: b.to as number, kind: 0 as const }))).map((a) => ({ t: a.from, text: NAMES[a.kind], act: a.kind, long: a.to - a.from })),
     { t: c.end as number, text: "End" },
     ...sendsIn(log, c, 0, c).map((x) => ({ t: x.at, ...sentText(x), sent: true })),
   ].sort((a, b) => a.t - b.t);
@@ -260,21 +287,23 @@ export function CardPage({ log, c, onWrite }: { log: Log; c: CardShift; onWrite:
         <Fact label="Driven" value={span(c.drove?.ms ?? 0)} />
         {c.km !== undefined ? <Fact label="Miles" value={milesText(c)} /> : <Fact label="Length" value={span((c.end as number) - c.start)} />}
       </div>
+      <ActSums c={c} />
       <div className="lines">
         {rows.map((r, i) => (
-          <div key={i} className={r.sent ? "line" : "line from-card"}>
+          <div key={i} className={r.sent ? "line" : r.act === undefined ? "line from-card" : "line from-card act"}>
             <b>{clock(r.t)}</b>
+            {r.act === undefined ? null : <Sign kind={r.act} />}
             <span>
               {r.text}
               {r.words ? <small>{r.words}</small> : null}
             </span>
             {r.sent ? <i>sent</i> : null}
+            {r.act === undefined ? null : <i className={`long act-${r.act}`}>{span(r.long ?? 0)}</i>}
           </div>
         ))}
-        <Moves c={c} />
       </div>
       <p className="fine">From the driver card, read only. Nothing written by hand.{c.waits ? " The end can still change with the next file." : ""}</p>
-      {c.drives ? null : <p className="fine">Open the card file again to see each drive.</p>}
+      {acts.length ? null : <p className="fine">Open the card file again to see every line.</p>}
       {c.note ? <p className="fine">Note: {c.note}</p> : null}
       <div className="time-buttons small">
         <button type="button" className="ghost" onClick={onWrite}>

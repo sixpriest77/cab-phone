@@ -3,7 +3,7 @@
  *
  *  Layout: Regulation (EU) 2016/799, Annex 1C, Appendix 7 (3.4, the file) and Appendix 1 (CardDriverActivity,
  *  ActivityChangeInfo, CardVehicleRecord, PlaceRecord). Times on the card are UTC, distances are km. */
-import { type Break, type CardShift, HOUR, MIN, type CardDrive, type UnitUse, newShift, tidyReg } from "./shift-log.ts";
+import { type ActKind, type Break, type CardShift, HOUR, MIN, type UnitUse, newShift, tidyReg } from "./shift-log.ts";
 
 const DAY_MIN = 1440;
 /** Driver_Activity_Data, Vehicles_Used and Places */
@@ -150,20 +150,6 @@ function odometer(places: CardPlace[], at: number, begin: boolean): number | nul
   return near.length ? near.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a)).km : null;
 }
 
-/** Driving stretches. A stop under 15 minutes does not cut one in two; moves under 5 minutes are left out. */
-function drivesIn(pieces: Piece[]): CardDrive[] {
-  const out: CardDrive[] = [];
-  for (const p of pieces) {
-    if (p.kind !== DRIVING) continue;
-    const last = out[out.length - 1];
-    if (last && p.from - last.to < MIN_BREAK) {
-      last.to = p.to;
-      last.ms += p.to - p.from;
-    } else out.push({ from: p.from, to: p.to, ms: p.to - p.from });
-  }
-  return out.filter((d) => d.ms >= 5 * MIN);
-}
-
 function unitsIn(vehicles: CardVehicle[], from: number, to: number): UnitUse[] {
   const out: UnitUse[] = [];
   for (const v of vehicles.filter((x) => x.from < to && x.to > from).sort((a, b) => a.from - b.from))
@@ -273,7 +259,7 @@ export function cardShifts(all: CardData): Omit<CardRead, "bad"> {
       ...s,
       breaks,
       drove: { ms: drove, whole: true },
-      drives: drivesIn(g),
+      acts: g.map((p): [number, ActKind] => [(p.from - s.start) / MIN, p.kind as ActKind]),
       seen,
       km: Math.round(km),
       ...(about ? { about: true } : {}),
