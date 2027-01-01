@@ -118,10 +118,14 @@ export function roundLondon(ends: Pt[]): Box[] {
   return ends.some((p) => within(p, near(INNER))) ? [] : LONDON.filter((b) => !ends.some((p) => within(p, near(b))));
 }
 
-/** Places to shut on a way, one at a time, so that the planner leaves it somewhere else. None on a short trip. */
-export function turnOffs(line: Pt[]): Pt[] {
-  const spots = points(line, 200);
-  return spots.length < 75 ? [] : [1 / 2, 1 / 3, 2 / 3].map((part) => spots[Math.round(spots.length * part)]);
+/**
+ * Places to shut on a way, one set at a time, so that the planner leaves it somewhere else. Small boxes on the road itself:
+ * a big one takes the junctions beside it too, and with them the good way out. None on a short trip.
+ */
+export function turnOffs(line: Pt[]): Pt[][] {
+  let m = 0;
+  for (let i = 1; i < line.length; i++) m += Math.hypot(...flat(line[i - 1])(line[i]));
+  return m < 15_000 ? [] : [0.42, 0.5, 0.58, 0.33, 0.67, 0.25, 0.75].map((at) => shutAt(line, [{ from: (at - 0.03) * m, to: (at + 0.03) * m }]));
 }
 export const shut = ([lat, lon]: Pt): Box => [lat - 0.012, lon - 0.02, lat + 0.012, lon + 0.02];
 

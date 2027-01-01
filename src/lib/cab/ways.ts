@@ -1,6 +1,6 @@
 import { checkRoute } from "./draw-way.ts";
 import { type Low, limitedMetres } from "./trace.ts";
-import { type Pt, type RouteAnswer, metresToLine, points, roundLondon, thin, throughLondon, turnOffs } from "./truck-map.ts";
+import { type Pt, type RouteAnswer, feetText, metresToLine, points, roundLondon, thin, throughLondon, turnOffs } from "./truck-map.ts";
 
 /** Two or more ways to choose from. Each one has had its heights looked up; one with a low bridge is
  * never in the list, nor one with a road on the way that trucks may not use, unless there is no other. */
@@ -8,12 +8,32 @@ import { type Pt, type RouteAnswer, metresToLine, points, roundLondon, thin, thr
 const MOST = 3;
 /** Two ways are the same when neither leaves the other by more than this. */
 const SAME_M = 400;
+/** A choice has to be another road for at least this part of the trip, not one exit off and on again. */
+const OTHER = 0.15;
+const differs = (a: Pt[], b: Pt[]) => off(a, b, 500) / points(a, 500).length >= OTHER;
+/** More of a limit than the saved way has, in metres, that makes no difference. */
+const SAME_LIMIT_M = 100;
 /** A way that takes this much longer than the quickest is no choice. */
 const SLOW = 1.5;
 /** Round a closure a longer way is better than none. */
 const SLOW_ROUND = 2.5;
 const off = (a: Pt[], b: Pt[], step = 200) => points(a, step).filter((p) => metresToLine(p, b) > SAME_M).length;
 export const alike = (a: RouteAnswer, b: RouteAnswer) => !off(a.line, b.line) && !off(b.line, a.line);
+
+const inPairs = <T,>(all: T[]) => all.flatMap((_, i) => (i % 2 ? [] : [all.slice(i, i + 2)]));
+/** What the longest limit away from the ends says. */
+function longestLimit(a: RouteAnswer): string {
+  let most = 0;
+  let text = "a truck limit";
+  a.bad.forEach(([from, to], i) => {
+    const m = limitedMetres({ ...a, bad: [[from, to]], why: a.why?.[i] ? [a.why[i]] : undefined });
+    if (m <= most) return;
+    most = m;
+    const w = a.why?.[i];
+    text = `${w?.text || "a truck limit"}${w?.roads?.length ? ` on ${w.roads[0]}` : ""}`;
+  });
+  return text;
+}
 
 export type Ways = {
   /** No way without a truck limit was found: the list is the one with the least of it. */
@@ -23,12 +43,14 @@ export type Ways = {
   own: RouteAnswer | null;
   /** The lowest sign on the ways that were left out. */
   blocked: Low | null;
+  /** Why other ways were left out: "18 t, 12-7am on Hollybush Hill". */
+  left: string[];
 };
 
 /** For a saved way: what it is, the places where it is closed, and whether a way is closed somewhere. */
 export type Instead = { have: RouteAnswer | null; avoid: Pt[]; shut: (line: Pt[]) => boolean };
 
-export async function findWays(ask: (ways: "more" | "round" | "else", block?: Pt) => Promise<RouteAnswer[]>, height: number, team: string, instead?: Instead): Promise<Ways> {
+export async function findWays(ask: (ways: "more" | "round", avoid?: Pt[]) => Promise<RouteAnswer[]>, height: number, team: string, instead?: Instead): Promise<Ways> {
   const have = instead?.have ?? null;
   const round = !!instead?.avoid.length;
   const limits = new Map<RouteAnswer, number>();
@@ -37,22 +59,28 @@ export async function findWays(ask: (ways: "more" | "round" | "else", block?: Pt
   let blocked: Low | null = null;
   let failed: Error | null = null;
   let across = false;
+  const left = new Set<string>();
+  const allowed = have ? limitedMetres(have) + SAME_LIMIT_M : 0;
   const add = async (found: RouteAnswer[], first: boolean) => {
     for (const [i, one] of found.entries()) {
       const r = await checkRoute(one, height, team, null).catch((e: Error) => void (failed = e));
       if (!r) continue;
       if (r.blocked) {
         if (!blocked || r.blocked.low < blocked.low) blocked = r.blocked;
+        left.add(`low bridge ${feetText(r.blocked.low)}${r.blocked.road ? ` on ${r.blocked.road}` : ""}`);
         continue;
       }
       const answer = thin(r.answer);
       // Only where the trip has business in the middle of London may it go through there.
       if (passing && throughLondon(answer.line)) {
         across = true;
+        left.add("through the middle of London");
         continue;
       }
       if ((have && alike(have, answer)) || list.some((x) => alike(x, answer))) continue;
-      limits.set(answer, limitedMetres(r.answer));
+      const limited = limitedMetres(r.answer);
+      limits.set(answer, limited);
+      if (limited > allowed) left.add(longestLimit(r.answer));
       list.push(answer);
       if (first && !i) own = answer;
     }
@@ -64,26 +92,30 @@ export async function findWays(ask: (ways: "more" | "round" | "else", block?: Pt
   const inner = more.some((r) => throughLondon(r.line));
   // The way round is a bonus: without an answer the others still count.
   const good = () => {
-    const clean = list.filter((a) => !limits.get(a) && !instead?.shut(a.line));
+    const clean = list.filter((a) => limits.get(a)! <= allowed && !instead?.shut(a.line));
     const best = Math.min(...clean.map((a) => a.seconds), have?.seconds ?? Infinity);
-    return clean.filter((a) => a.seconds <= best * (round ? SLOW_ROUND : SLOW));
+    const quick = clean.filter((a) => a.seconds <= best * (round ? SLOW_ROUND : SLOW));
+    // Round a closure one exit off and on again is just right.
+    return round ? quick : quick.filter((a, i) => [...(have ? [have] : []), ...quick.slice(0, i)].every((b) => differs(a.line, b.line)));
   };
   if (round || inner || good().length < 2) await add(await ask("round").catch(() => []), false);
   // Still one: leave it at another place, and see where that leads.
   const only = good();
   const first = only[0] ?? have;
   if (first && only.length < 2)
-    for (const spot of turnOffs(first.line)) {
-      await add(await ask("else", spot).catch(() => []), false);
+    // With a second way found, the third must leave both. Round a closure there is no room for more boxes.
+    for (const sets of inPairs(turnOffs((have ?? first).line).map((set, i) => [...set, ...(have && only[0] && !round ? (turnOffs(only[0].line)[i] ?? []) : [])]))) {
+      const found = await Promise.all(sets.map((avoid) => ask("round", avoid).catch(() => [])));
+      for (const ways of found) await add(ways, false);
       if (good().length > 1) break;
     }
   if (!list.length && failed) throw failed;
-  if (instead) return { list: good().slice(0, MOST), own, blocked, limited: false };
+  if (instead) return { list: good().slice(0, MOST), own, blocked, left: [...left], limited: false };
   if (!list.length && across) throw new Error("No way found that trucks may use. The only one goes through the middle of London.");
   const clean = good();
-  if (clean.length) return { list: clean.slice(0, MOST), own, blocked, limited: false };
+  if (clean.length) return { list: clean.slice(0, MOST), own, blocked, left: [...left], limited: false };
   const least = [...list].sort((a, b) => limits.get(a)! - limits.get(b)!).slice(0, 1);
-  return { list: least, own, blocked, limited: least.length > 0 };
+  return { list: least, own, blocked, left: [...left], limited: least.length > 0 };
 }
 
 /**

@@ -315,11 +315,14 @@ test("with one good way only, it is left at another place, and a much slower way
   globalThis.fetch = async () => new Response(null, { status: 204 });
   const way = (lon, seconds) => ({ line: [[52, -1], [52.15, lon], [52.3, -1]], cuts: [], bad: [], why: [], metres: 1, seconds, feet: 16, inches: 0 });
   const blocks = [];
-  const all = await findWays(async (kind, block) => {
-    if (kind === "else") blocks.push(block);
-    return kind === "more" ? [way(-1, 600)] : kind === "round" ? [] : [blocks.length === 1 ? way(-1.1, 1000) : way(-1.2, 700)];
+  const all = await findWays(async (kind, avoid) => {
+    if (!avoid) return kind === "more" ? [way(-1, 600)] : [];
+    blocks.push(avoid);
+    return [blocks.length === 1 ? way(-1.1, 1000) : way(-1.2, 700)];
   }, 192, "t");
   assert.equal(blocks.length, 2);
+  // Small boxes on the road itself, at different places. The junctions beside them stay open.
+  assert.ok(blocks.every((b) => b.length === 3) && Math.abs(blocks[0][0][0] - blocks[1][0][0]) > 0.01);
   assert.deepEqual(all.list.map((r) => r.seconds), [600, 700]);
   // The points of a line lie close in bends and far apart on a motorway.
   const uneven = [...Array.from({ length: 200 }, (_, i) => [52 + i * 0.00005, -1]), [52.2, -1], [52.3, -1]];
