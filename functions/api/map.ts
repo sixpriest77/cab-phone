@@ -1,6 +1,8 @@
 import { sameCode } from "./trailers.ts";
 import { validHeight } from "../../src/lib/cab/shared.ts";
-import type { Pt, RouteAnswer } from "../../src/lib/cab/truck-map.ts";
+import { type Limit, type Pt, type RouteAnswer, feetText, whyBad } from "../../src/lib/cab/truck-map.ts";
+import { VectorTile } from "@mapbox/vector-tile";
+import { PbfReader } from "pbf";
 
 /**
  * The truck map, from TomTom. The key stays here; phones never see it.
@@ -54,6 +56,53 @@ async function tile(path: string, key: string, waitUntil: Ctx["waitUntil"]) {
   return out;
 }
 
+/** More than this many tiles for the reasons of one route: left unexplained, and red. */
+const MAX_WHY_TILES = 8;
+const Z = 14;
+
+function tileOf([lat, lon]: Pt): string {
+  const n = 2 ** Z;
+  return `${Z}/${Math.floor(((lon + 180) / 360) * n)}/${Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n)}`;
+}
+
+/** London Lorry Control: over 18 t at night. Roughly the Greater London boundary. */
+const inLondon = ([lat, lon]: Pt) => lat > 51.28 && lat < 51.7 && lon > -0.52 && lon < 0.34;
+
+export function limitFrom(p: Record<string, unknown>, line: Pt[]): Limit | null {
+  if (p.max_height !== undefined && String(p.max_height_unit) === "9") return { text: `${feetText(Number(p.max_height))} bridge`, low: Number(p.max_height), line };
+  if (p.no_entry_icon) return { text: "no trucks sign", line };
+  const when = p.max_weight_period;
+  if (p.max_weight) return { text: `${p.max_weight} t${when ? `, ${when}` : ""}`, night: String(p.max_weight) === "18" && !!when && line.every(inLondon), line };
+  if (p.max_width || p.max_length) return { text: p.max_width ? "width limit" : "length limit", line };
+  return null;
+}
+
+async function limitsAlong(part: Pt[], key: string, waitUntil: Ctx["waitUntil"]): Promise<Limit[] | null> {
+  const tiles = new Set<string>();
+  part.forEach((b, i) => {
+    const a = part[Math.max(0, i - 1)];
+    for (let n = 0; n <= 10; n++) tiles.add(tileOf([a[0] + (n / 10) * (b[0] - a[0]), a[1] + (n / 10) * (b[1] - a[1])]));
+  });
+  if (tiles.size > MAX_WHY_TILES) return null;
+  const out: Limit[] = [];
+  for (const name of tiles) {
+    const res = await tile(name, key, waitUntil);
+    if (!res.ok) return null;
+    const roads = new VectorTile(new PbfReader(new Uint8Array(await res.arrayBuffer()))).layers.roads;
+    const [z, x, y] = name.split("/").map(Number);
+    for (let i = 0; i < (roads?.length ?? 0); i++) {
+      const f = roads.feature(i);
+      const g = f.toGeoJSON(x, y, z).geometry;
+      const lines = g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : [];
+      for (const l of lines) {
+        const limit = limitFrom(f.properties, l.map(([lon, lat]): Pt => [lat, lon]));
+        if (limit) out.push(limit);
+      }
+    }
+  }
+  return out;
+}
+
 type Found = { poi?: { name?: string }; address?: { freeformAddress?: string; extendedPostalCode?: string }; position?: { lat: number; lon: number } };
 
 async function search(q: string, key: string) {
@@ -81,7 +130,7 @@ function pointsFrom(value: unknown): Pt[] | null {
   return out.every(([lat, lon]) => lat > 49 && lat < 61 && lon > -9 && lon < 2.5) ? out : null;
 }
 
-async function route(request: Request, key: string) {
+async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"]) {
   const body = (await request.json().catch(() => null)) as { points?: unknown; feet?: unknown; inches?: unknown } | null;
   const points = pointsFrom(body?.points);
   const height = validHeight(body?.feet, body?.inches);
@@ -104,11 +153,19 @@ async function route(request: Request, key: string) {
     cuts.push(line.length);
     for (const p of leg.points ?? []) line.push([p.latitude, p.longitude]);
   }
+  // Parts TomTom could not plan for a truck.
+  const bad = (best.sections ?? []).filter((s) => s.travelMode !== "truck").map((s): [number, number] => [s.startPointIndex, s.endPointIndex]);
+  const why = [];
+  for (const [a, b] of bad) {
+    const part = line.slice(a, b + 1);
+    const limits = await limitsAlong(part, key, waitUntil).catch(() => null);
+    why.push(limits ? whyBad(part, limits, height.feet * 12 + height.inches) : { text: "", night: false });
+  }
   const out: RouteAnswer = {
     line,
     cuts: cuts.slice(1),
-    // Parts TomTom could not plan for a truck.
-    bad: (best.sections ?? []).filter((s) => s.travelMode !== "truck").map((s) => [s.startPointIndex, s.endPointIndex]),
+    bad,
+    why,
     metres: best.summary?.lengthInMeters ?? 0,
     seconds: best.summary?.travelTimeInSeconds ?? 0,
     feet: height.feet,
@@ -127,7 +184,7 @@ export const onRequest = async ({ request, env, waitUntil }: Ctx) => {
   try {
     if (request.method === "GET" && path.startsWith("tile/")) return await tile(path.slice(5), key, waitUntil);
     if (request.method === "GET" && path === "search") return await search(url.searchParams.get("q") ?? "", key);
-    if (request.method === "POST" && path === "route") return await route(request, key);
+    if (request.method === "POST" && path === "route") return await route(request, key, waitUntil);
   } catch {
     // TomTom did not answer in time. Its address holds the key, so the error itself is not passed on.
     return reply({ error: "no-answer" }, 504);

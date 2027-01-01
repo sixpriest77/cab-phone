@@ -23,6 +23,9 @@ const MapView = lazy(() => import("./map-view"));
 type Trailer = { feet: number; inches: number; trailer: string };
 type Found = { name: string; address: string; lat: number; lon: number };
 
+/** On this phone: the company has a London Lorry Control permit. */
+const PERMIT = "cab-map-permit-v1";
+
 const TROUBLE: Record<string, string> = {
   "bad-code": "Wrong team code. Check it in Settings.",
   "not-set-up": "The map is not set up on the website yet.",
@@ -129,7 +132,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
   const [open, setOpen] = useState<{ route: string; choice: string } | null>(null);
   const [error, setError] = useState("");
   const [trouble, setTrouble] = useState("");
-  const [why, setWhy] = useState<{ drawn: RouteAnswer; limits: string } | null>(null);
+  const [permit, setPermit] = useState(() => localStorage.getItem(PERMIT) === "1");
   const [look, setLook] = useState(0);
   const [again, setAgain] = useState(0);
   const [naming, setNaming] = useState<string | null>(null);
@@ -140,7 +143,19 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
   const route = routes.find((r) => r.id === open?.route);
   const choice = route?.choices.find((c) => c.id === open?.choice);
   const current = !!plan && !!drawn && samePlan(drawn.plan, plan);
-  const usable = current && !!now && !tooLowFor(drawn.answer, now);
+  // A route saved before the reasons were known is drawn again, to get them.
+  const usable = current && !!now && !tooLowFor(drawn.answer, now) && (!drawn.answer.bad.length || !!drawn.answer.why);
+  const reasons = drawn?.answer.why ?? [];
+  const red = reasons.filter((w) => !(permit && w.night));
+  const night = [...new Set(reasons.filter((w) => w.night).map((w) => w.text))].join("; ");
+  const allow = (on: boolean) => {
+    setPermit(on);
+    try {
+      localStorage.setItem(PERMIT, on ? "1" : "0");
+    } catch {
+      // Only for this visit then.
+    }
+  };
   const saved = !!choice && !!plan && samePlan(choice.plan, plan);
 
   const keep = (next: SavedRoute[]) => {
@@ -269,7 +284,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
       ) : (
         <div className="map-body">
           <Suspense fallback={<div className="map-box" />}>
-            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} onPlan={change} onTrouble={setTrouble} onWhy={(limits) => drawn && setWhy((w) => (w?.drawn === drawn.answer && w.limits === limits ? w : { drawn: drawn.answer, limits }))} />
+            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} onPlan={change} onTrouble={setTrouble} permit={permit} />
           </Suspense>
           <div className="map-foot">
             {error ? (
@@ -281,24 +296,39 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
               </div>
             ) : !usable ? (
               <p className="map-note">Drawing for {feetText(height)}…</p>
-            ) : drawn.answer.bad.length ? (
-<div className="map-note bad">
-                {why?.drawn === drawn.answer ? `Red part: ${why.limits}.` : "Red part: a truck limit there."} Check the signs, or pull the route away.{" "}
-                <button type="button" className="ghost small" onClick={() => setLook((n) => n + 1)}>
-                  Show
-                </button>
+            ) : red.length ? (
+              <div className="map-note bad">
+                Red part: {[...new Set(red.map((w) => w.text || "a truck limit there"))].join("; ")}. Check the signs, or pull the route away.
+                <div className="map-keys">
+                  <button type="button" className="ghost small" onClick={() => setLook((n) => n + 1)}>
+                    Show
+                  </button>
+                  {red.some((w) => w.night) ? (
+                    <button type="button" className="ghost small" onClick={() => allow(true)}>
+                      We have a London night permit
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : turnsBack(drawn.answer) ? (
               <p className="map-note bad">The route turns round at a white point. Move the point, or tap it to take it away.</p>
             ) : (
-              <p className="map-note ok">
+              <div className="map-note ok">
                 {miles(drawn.answer.metres)}, about {hours(drawn.answer.seconds)}. Drawn for {feetText(inchesOf(drawn.answer))}.
                 {inchesOf(drawn.answer) > height ? (
                   <button type="button" className="ghost small" onClick={() => setDrawn(null)}>
                     Draw for {feetText(height)}
                   </button>
                 ) : null}
-              </p>
+                {night ? (
+                  <div className="map-quiet">
+                    Amber part: London night limit ({night}). Your permit must cover it.
+                    <button type="button" onClick={() => allow(false)}>
+                      No permit
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             )}
             {trouble ? <p className="map-note bad">{trouble}</p> : null}
 

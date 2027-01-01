@@ -1252,6 +1252,9 @@ span.chip {
 .map-foot { display: grid; gap: 0.5rem; padding: 0.6rem 0.8rem; align-content: start; overflow-y: auto; }
 .map-foot .chips { margin: 0; }
 .map-note { margin: 0; padding: 0.55rem 0.8rem; border-radius: 0.7rem; background: #3b4858; color: #fff; }
+.map-note .map-keys { margin-top: 0.5rem; }
+.map-quiet { margin-top: 0.35rem; font-size: 0.85rem; color: #ffdc8f; }
+.map-quiet button { margin-left: 0.4rem; text-decoration: underline; min-height: 2rem; }
 .map-note.bad { background: #b3201a; }
 .map-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .map-keys .solid { flex: 1; white-space: nowrap; }

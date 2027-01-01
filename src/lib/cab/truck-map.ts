@@ -7,6 +7,9 @@ type Height = { feet: number; inches: number };
 /** What the driver chose: two ends, and the points the route was pulled through. */
 export type Plan = { from: Place; to: Place; vias: Pt[] };
 
+/** `night`: only the London night limit, which a permit can allow. Nothing else may ever set it. */
+export type Why = { text: string; night: boolean };
+
 /** What came back, for one trailer height. */
 export type RouteAnswer = Height & {
   line: Pt[];
@@ -14,6 +17,8 @@ export type RouteAnswer = Height & {
   cuts: number[];
   /** Parts of the line where no truck route was found. */
   bad: [number, number][];
+  /** The reason for each of those parts. Missing on routes saved before the reasons were known. */
+  why?: Why[];
   metres: number;
   seconds: number;
 };
@@ -61,24 +66,41 @@ export function metresToLine(p: Pt, line: Pt[]): number {
   return best;
 }
 
-/** The limit that most of a red part lies on. Streets beside it have limits of their own, so the nearest one counts. */
-export function limitOn(part: Pt[], roads: { limit: string; line: Pt[] }[]): string {
-  const votes = new Map<string, number>();
-  for (let i = 0; i + 1 < part.length; i++) {
-    const [a, b] = [part[i], part[i + 1]];
-    const steps = Math.ceil(Math.hypot(...flat(a)(b)) / 20);
-    for (let n = 0; n < steps; n++) {
-      const t = (n + 0.5) / steps;
-      const at: Pt = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-      let near = { limit: "", d: 10 };
-      for (const r of roads) {
-        const d = metresToLine(at, r.line);
-        if (d < near.d) near = { limit: r.limit, d };
-      }
-      if (near.limit) votes.set(near.limit, (votes.get(near.limit) ?? 0) + 1);
+/** A road with a truck limit: `low` in inches for a bridge, otherwise what the sign says. */
+export type Limit = { text: string; low?: number; night?: boolean; line: Pt[] };
+
+/** Points along a line, every `step` metres. */
+function points(line: Pt[], step: number): Pt[] {
+  return line.slice(1).flatMap((b, i) => {
+    const a = line[i];
+    const n = Math.ceil(Math.hypot(...flat(a)(b)) / step);
+    return Array.from({ length: n }, (_, j): Pt => [a[0] + ((j + 0.5) / n) * (b[0] - a[0]), a[1] + ((j + 0.5) / n) * (b[1] - a[1])]);
+  });
+}
+
+/**
+ * Why a part is red. Streets beside it have limits of their own, so at each place the nearest one counts. A bridge too
+ * low for the trailer always counts, however short it is.
+ */
+export function whyBad(part: Pt[], limits: Limit[], height: number): Why {
+  const found = new Map<string, boolean>();
+  for (const l of limits)
+    if (l.low !== undefined && l.low <= height && points(l.line, 5).filter((p) => metresToLine(p, part) < 5).length > 1) found.set(l.text, false);
+  // A footbridge or street that only crosses does not count; a limit along the part does, also a short one.
+  const along = limits.filter((l) => {
+    const all = points(l.line, 5);
+    return l.low === undefined && all.filter((p) => metresToLine(p, part) < 5).length >= Math.min(4, all.length);
+  });
+  for (const p of points(part, 20)) {
+    let near: Limit | null = null;
+    let d = 10;
+    for (const l of along) {
+      const m = metresToLine(p, l.line);
+      if (m < d) [near, d] = [l, m];
     }
+    if (near) found.set(near.text, !!near.night);
   }
-  return [...votes].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "";
+  return { text: [...found.keys()].join("; "), night: found.size > 0 && [...found.values()].every(Boolean) };
 }
 
 /** Which place in `vias` a new point gets when the line is grabbed at `p`: it must stay in driving order. */

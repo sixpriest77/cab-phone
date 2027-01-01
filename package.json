@@ -10,7 +10,9 @@
     "test": "node --test --experimental-strip-types --no-warnings test/*.test.mjs"
   },
   "dependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
     "maplibre-gl": "^6.23.1",
+    "pbf": "^5.2.1",
     "qrcode-generator": "^2.0.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

@@ -2,12 +2,13 @@ import { useEffect, useRef } from "react";
 import { type GeoJSONSource, LngLatBounds, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { NEAR_IN, type Plan, type Pt, type RouteAnswer, feetText, insertAt, limitOn, thin } from "@/lib/cab/truck-map";
+import { NEAR_IN, type Plan, type Pt, type RouteAnswer, insertAt, thin } from "@/lib/cab/truck-map";
 
 setWorkerUrl(workerUrl);
 
 const ROUTE = "#1f6feb";
 const RED = "#d01f1a";
+const AMBER = "#e2a21a";
 /** A sign this close to the route counts as beside it. */
 const BESIDE_M = 150;
 const FONT = ["Panel Narrow"];
@@ -24,7 +25,7 @@ const isLimit = ["all", ["has", "max_height"], ["==", ["to-string", ["get", "max
 const upTo = (n: number) => ["all", ...isLimit.slice(1), ["<=", inches, n]] as unknown as Expr;
 const noLorry = ["any", ["has", "max_weight"], ["has", "no_entry_icon"], ["has", "max_width"], ["has", "max_length"]];
 /** In London nearly every street has a night limit, which would cover the map: those show only from close up. */
-const always = ["all", noLorry, ["!", ["has", "max_weight_period"]]] as unknown as Expr;
+const always = ["all", noLorry, ["!=", ["get", "category"], "path"], ["!", ["has", "max_weight_period"]]] as unknown as Expr;
 const sometimes = ["all", noLorry, ["has", "max_weight_period"]] as unknown as Expr;
 
 /** Signs beside the route from far out, all others only from close up. The lowest gets its place first. */
@@ -71,7 +72,7 @@ function style(height: number): StyleSpecification {
         id, type: "line", source: "t", "source-layer": "roads", minzoom, filter, paint: { "line-color": RED, "line-opacity": 0.65, "line-dasharray": [2, 2], "line-width": by([[12, 1], [15, 3]]) },
       })),
       { id: "route-edge", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#0b2f73", "line-width": by([[6, 5], [12, 8], [16, 13]]), "line-opacity": ["case", ["get", "old"], 0.3, 1] } },
-      { id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["case", ["get", "bad"], RED, ROUTE], "line-width": by([[6, 3.4], [12, 5.6], [16, 10]]), "line-opacity": ["case", ["get", "old"], 0.35, 1] } },
+      { id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": by([[6, 3.4], [12, 5.6], [16, 10]]), "line-opacity": ["case", ["get", "old"], 0.35, 1] } },
       { id: "route-hit", type: "line", source: "route", paint: { "line-color": "#000", "line-opacity": 0, "line-width": 34 } },
       { id: "street-name", type: "symbol", source: "t", "source-layer": "roads", minzoom: 14, filter: ["has", "name"], layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": FONT, "text-size": 13 }, paint: { "text-color": "#4b463b", "text-halo-color": "#fff", "text-halo-width": 1.5 } },
       { id: "road-number", type: "symbol", source: "t", "source-layer": "roads", minzoom: 7, filter: ["has", "shield_icon_text_0"], layout: { "symbol-placement": "line", "symbol-spacing": 320, "text-rotation-alignment": "viewport", "text-field": ["get", "shield_icon_text_0"], "text-font": FONT, "text-size": 13, "text-padding": 14 }, paint: { "text-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], ["M", "A"], "#fff", "#111"], "text-halo-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], "M", "#1c4f9c", "A", "#1d6b3f", "#fff"], "text-halo-width": 3 } },
@@ -121,11 +122,11 @@ function pin(label: string, cls: string) {
   return el;
 }
 
-const features = (line: RouteAnswer | null, old: boolean) => {
-  const part = (pts: Pt[], bad: boolean) => ({ type: "Feature" as const, properties: { old, bad }, geometry: { type: "LineString" as const, coordinates: pts.map(xy) } });
+const features = (line: RouteAnswer | null, old: boolean, permit: boolean) => {
+  const part = (pts: Pt[], color: string) => ({ type: "Feature" as const, properties: { old, color }, geometry: { type: "LineString" as const, coordinates: pts.map(xy) } });
   return {
     type: "FeatureCollection" as const,
-    features: line ? [part(line.line, false), ...line.bad.filter(([a, b]) => b > a).map(([a, b]) => part(line.line.slice(a, b + 1), true))] : [],
+    features: line ? [part(line.line, ROUTE), ...line.bad.flatMap(([a, b], i) => (b > a ? [part(line.line.slice(a, b + 1), permit && line.why?.[i]?.night ? AMBER : RED)] : []))] : [],
   };
 };
 
@@ -141,23 +142,23 @@ export type MapViewProps = {
   look: number;
   onPlan: (next: Plan) => void;
   onTrouble: (message: string) => void;
-  /** The limits found on the red parts. */
-  onWhy: (limits: string) => void;
+  /** The company has a London night permit: that limit is amber, not red. */
+  permit: boolean;
 };
 
-export default function MapView({ plan, drawn, old, height, team, look, onPlan, onTrouble, onWhy }: MapViewProps) {
+export default function MapView({ plan, drawn, old, height, team, look, onPlan, onTrouble, permit }: MapViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
-  const live = useRef({ plan, drawn, old, onPlan, onTrouble, onWhy });
-  live.current = { plan, drawn, old, onPlan, onTrouble, onWhy };
+  const live = useRef({ plan, drawn, old, onPlan, onTrouble, permit });
+  live.current = { plan, drawn, old, onPlan, onTrouble, permit };
   const framed = useRef("");
 
   const paint = () => {
     const m = map.current;
     const src = m?.getSource("route") as GeoJSONSource | undefined;
     if (!m || !src) return;
-    const { drawn: d, old: o, plan: p } = live.current;
-    src.setData(features(d, o));
+    const { drawn: d, old: o, plan: p, permit: ok } = live.current;
+    src.setData(features(d, o, ok));
     const ends = JSON.stringify([p.from, p.to]);
     if (d && !o && framed.current !== ends) {
       framed.current = ends;
@@ -193,7 +194,7 @@ export default function MapView({ plan, drawn, old, height, team, look, onPlan, 
     m.touchZoomRotate.disableRotation();
     m.setMissingStyleImageResolver((id) => {
       if (id === "dot") m.addImage(id, dot(), { pixelRatio: 2 });
-      if (id === "low" || id === "near") m.addImage(id, sign(id === "low" ? RED : "#e2a21a"), { pixelRatio: 2 });
+      if (id === "low" || id === "near") m.addImage(id, sign(id === "low" ? RED : AMBER), { pixelRatio: 2 });
     });
     m.on("load", paint);
     m.on("error", (e) => {
@@ -247,7 +248,7 @@ export default function MapView({ plan, drawn, old, height, team, look, onPlan, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(paint, [drawn, old, plan]);
+  useEffect(paint, [drawn, old, plan, permit]);
 
   useEffect(() => {
     const m = map.current;
@@ -261,34 +262,6 @@ export default function MapView({ plan, drawn, old, height, team, look, onPlan, 
     else m.once("load", set);
     return () => void m.off("load", set);
   }, [height, drawn]);
-
-  // What TomTom has on the red parts, read from the map once it is there.
-  useEffect(() => {
-    const m = map.current;
-    if (!m || !drawn?.bad.length) return;
-    const read = () => {
-      const found = new Set<string>();
-      for (const [a, b] of drawn.bad) {
-        const part = drawn.line.slice(a, b + 1);
-        if (part.length < 2) continue;
-        const near = ["<", ["distance", { type: "LineString", coordinates: part.map(xy) }], 15];
-        const roads = m
-          .querySourceFeatures("t", { sourceLayer: "roads", filter: ["all", near, ["any", noLorry, upTo(height)]] as unknown as Expr })
-          .flatMap(({ properties: p, geometry: g }) => {
-            const low = p.max_height_unit === "9" && Number(p.max_height) <= height;
-            const limit = low ? `${feetText(Number(p.max_height))} bridge` : p.max_weight ? `${p.max_weight} t${p.max_weight_period ? `, ${p.max_weight_period}` : ""}` : "no trucks sign";
-            const shape = g as { type: string; coordinates: unknown };
-            const lines = (shape.type === "LineString" ? [shape.coordinates] : shape.type === "MultiLineString" ? shape.coordinates : []) as [number, number][][];
-            return lines.map((l) => ({ limit, line: l.map(([lon, lat]): Pt => [lat, lon]) }));
-          });
-        const limit = limitOn(part, roads);
-        if (limit) found.add(limit);
-      }
-      if (found.size) live.current.onWhy([...found].join("; "));
-    };
-    m.on("idle", read);
-    return () => void m.off("idle", read);
-  }, [drawn, height]);
 
   useEffect(() => {
     const [a, b] = drawn?.bad[look % drawn.bad.length] ?? [0, 0];
