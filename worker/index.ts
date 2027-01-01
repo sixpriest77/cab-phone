@@ -20,7 +20,7 @@ export default {
   async fetch(request: Request, env: Env, ctx: { waitUntil: (p: Promise<unknown>) => void }): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === "/api/national") return request.method === "POST" ? national({ request }) : new Response("POST only", { status: 405 });
-    if (path === "/api/route-test") return request.method === "GET" ? routeTest({ env, waitUntil: (p) => ctx.waitUntil(p) }) : new Response("GET only", { status: 405 });
+    if (path === "/api/route-test") return request.method === "GET" ? routeTest({ request, env, waitUntil: (p) => ctx.waitUntil(p) }) : new Response("GET only", { status: 405 });
     if (path === "/api/trailers") return trailers({ request, env });
     if (path.startsWith("/api/map/")) return map({ request, env, waitUntil: (p) => ctx.waitUntil(p) });
     if (path.startsWith("/api/nh/")) return nh({ request, env, waitUntil: (p) => ctx.waitUntil(p) });

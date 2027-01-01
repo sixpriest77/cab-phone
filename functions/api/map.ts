@@ -126,17 +126,18 @@ type Answer = { routes?: TomTomRoute[]; detailedError?: { code?: string } };
  * Two at night, UK time, at least a day ahead. TomTom keeps to the limits of the hour it plans for, and a saved route is
  * driven at night too, when more roads are shut to trucks.
  */
-const nextNight = () => `${new Date(Date.now() + 36 * 3_600_000).toISOString().slice(0, 10)}T02:00:00`;
+const nextAt = (hour: 2 | 12) => `${new Date(Date.now() + 36 * 3_600_000).toISOString().slice(0, 10)}T${hour === 2 ? "02" : "12"}:00:00`;
 
-type More = { others?: number; avoid?: Box[] };
+/** `at`: the hour to plan for. `plain`: leave out that it is a goods vehicle. Both only from the fixed trial. */
+type More = { others?: number; avoid?: Box[]; at?: 2 | 12; plain?: boolean };
 
 /** One request. `free`: a part the driver drew, where only the height counts. */
 export async function oneRoute(points: Pt[], metres: number, free: boolean, heading: number | null, key: string, more: More = {}): Promise<TomTomRoute[] | Response> {
   const url =
     `${HOST}/routing/1/calculateRoute/${points.map((p) => p.map((n) => n.toFixed(5)).join(",")).join(":")}/json?key=${encodeURIComponent(key)}` +
-    `&travelMode=truck&vehicleHeight=${metres}${free ? "" : `&${TRUCK}&vehicleLength=16.5&vehicleCommercial=true`}&traffic=false&sectionType=travelMode` +
+    `&travelMode=truck&vehicleHeight=${metres}${free ? "" : `&${TRUCK}&vehicleLength=16.5${more.plain ? "" : "&vehicleCommercial=true"}`}&traffic=false&sectionType=travelMode` +
     (heading === null ? "" : `&vehicleHeading=${heading}`) +
-    (more.others || more.avoid ? `&departAt=${nextNight()}` : "") +
+    (more.others || more.avoid || more.at ? `&departAt=${nextAt(more.at ?? 2)}` : "") +
     (more.others ? `&maxAlternatives=${more.others}` : "");
   const corner = (latitude: number, longitude: number) => ({ latitude, longitude });
   const init = more.avoid?.length
