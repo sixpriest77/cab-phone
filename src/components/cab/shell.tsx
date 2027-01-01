@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, clampHeight } from "@/components/cab/sign";
 import { PIC_DEFAULT, PIC_TIMES, Picture, type Pic, TimeCard, RoadsCard, WeatherCard, cleanPic } from "@/components/cab/home";
 import { type Wx, fetchWx } from "@/lib/cab/weather";
 import { type Loc, cleanLoc, currentPosition, mayLocate, metresBetween, placeName, SAME_PLACE_M } from "@/lib/cab/location";
+import { Keypad, closePad, pad } from "@/components/cab/keypad";
 import { type Echo, PAGE_KIND, PING, PanelLink } from "@/lib/cab/panel-link";
 import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
 import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { takeShared } from "@/lib/cab/card-file";
 import { GUIDE_STEPS, type GuideStep, type Phone, SetupGuide, fromIcon, hasBluetooth, panelCode, thisPhone } from "@/components/cab/setup-guide";
+import { Face38, type Shown } from "@/components/cab/face38";
 import { LeaveAt, MapWatchSheet, useMapWatch } from "@/components/cab/map-watch";
 import { MAP_ID } from "@/lib/cab/watch";
 import { type RouteAnswer, type SavedRoute, loadRoutes, storeRoutes } from "@/lib/cab/truck-map";
@@ -25,6 +27,10 @@ import {
   NO_TURNS,
   fwAtLeast,
   FW_QUEUES,
+  LIGHT_COLOURS,
+  type Light,
+  lightBody,
+  lightFrom,
 } from "@/lib/cab/model";
 const STORAGE = "cab-card-v1";
 const MAX_TRAILERS = MAX_SHARED;
@@ -43,6 +49,8 @@ function picked2(p: Pick): Spec | null {
 const SETTLE_MS = 10_000;
 /** After the panel was asked back to its height page it may still report the old one for this long: it draws first. */
 const PAGE_SETTLE_MS = 6000;
+/** After a tap on the light the answers already under way are not listened to. */
+const LIGHT_SETTLE_MS = 1500;
 /** Longest wait for the panel's answers to be switched on before the first question goes out. */
 const ANSWERS_MS = 1000;
 function matches(e: Echo, s: Sent) {
@@ -236,7 +244,7 @@ function loadSaved(): Saved {
 }
 
 /** The pages. Settings has pages of its own; Back goes one step up. */
-type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "guide";
+type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "guide";
 const TITLES: Record<Exclude<Page, "home">, string> = {
   roads: "Roads",
   time: "Time",
@@ -247,6 +255,7 @@ const TITLES: Record<Exclude<Page, "home">, string> = {
   picture: "Picture",
   warnings: "Road warnings",
   screen: "Screen",
+  light: "Panel light",
   guide: "Setup",
 };
 const picTime = (s: number) => (s === 0 ? "Off" : s === 60 ? "1 min" : `${s} s`);
@@ -427,6 +436,7 @@ export function CabApp() {
   // The phone's own Back goes one page up instead of leaving the app. An open window closes first; the map has its own way out.
   const onBack = useRef(() => {});
   onBack.current = () => {
+    if (closePad()) return window.history.pushState({ cab: page }, "");
     if (mapOpen || quickOpen || qrOpen) {
       window.history.pushState({ cab: page }, "");
       if (mapOpen) return;
@@ -435,9 +445,18 @@ export function CabApp() {
       setQrOpen(false);
       return;
     }
+    if (!depth.current) guard.current = false;
     depth.current = Math.max(0, depth.current - 1);
     setPage(above(page));
   };
+  // A window on the main page needs a step of its own in the history, else Back would leave the app.
+  const guard = useRef(false);
+  const anyOpen = mapOpen || quickOpen || qrOpen;
+  useEffect(() => {
+    if (!anyOpen || depth.current || guard.current) return;
+    guard.current = true;
+    window.history.pushState({ cab: "home" }, "");
+  }, [anyOpen]);
   useEffect(() => {
     const go = () => onBack.current();
     window.addEventListener("popstate", go);
@@ -485,7 +504,18 @@ export function CabApp() {
     if (!linkRef.current || !rxRef.current || !deviceRef.current?.gatt?.connected) return Promise.resolve(false);
     return linkRef.current.send(kind, body, accept);
   }
+  /** The light in the panel's case. Null until the panel says that it can switch one (fw 3.10+). */
+  const [light, setLight] = useState<Light | null>(null);
+  const lightAsked = useRef(0);
+  function changeLight(part: Partial<Light>) {
+    if (!light) return;
+    const next = { ...light, ...part };
+    lightAsked.current = Date.now();
+    setLight(next);
+    void writePanel("led", lightBody(next)).catch(() => undefined);
+  }
   function dropLink() {
+    setLight(null);
     linkRef.current?.close();
     linkRef.current = null;
     rxRef.current = null;
@@ -515,6 +545,9 @@ export function CabApp() {
         if (linkRef.current) linkRef.current.queues = fwAtLeast(msg.fw, FW_QUEUES);
       }
       if (typeof msg.page === "number") keepOnHeight(msg.page);
+      // An answer from before the last tap is not what the light does now.
+      const lamp = lightFrom(msg);
+      if (lamp && Date.now() - lightAsked.current > LIGHT_SETTLE_MS) setLight(lamp);
       if (typeof msg.feet !== "number" || typeof msg.inches !== "number") return;
       const said: Echo = { feet: msg.feet, inches: msg.inches, trailer: String(msg.trailer ?? "") };
       linkRef.current?.echo(said);
@@ -1128,9 +1161,10 @@ export function CabApp() {
     </button>
   );
   const count = Object.keys(saved.trailers).length;
+  const shown: Shown = { imperial: height.imperial, trailer: sent?.trailer ?? "", fromList: sent?.fromList ?? false, heightSet: !!sent };
   const picture = (
     <Picture
-      p={{ imperial: height.imperial, trailer: sent?.trailer ?? "", fromList: sent?.fromList ?? false, heightSet: !!sent }}
+      p={shown}
       pic={saved.pic}
       turning={page === "home"}
       watch={watch}
@@ -1189,6 +1223,13 @@ export function CabApp() {
                   {badge === "off" ? <span>!</span> : null}
                 </button>
               )}
+              {light ? (
+                <button type="button" className={light.on ? "icon lamp on" : "icon lamp"} aria-label="Panel light" aria-pressed={light.on} onClick={() => changeLight({ on: !light.on })}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M9 17.5h6M10 21h4M9 17.5c0-2.5-3-4-3-8a6 6 0 0 1 12 0c0 4-3 5.5-3 8" />
+                  </svg>
+                </button>
+              ) : null}
               <button type="button" className="icon" aria-label="Settings" onClick={() => open("settings")}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <circle cx="12" cy="12" r="3.1" />
@@ -1261,6 +1302,7 @@ export function CabApp() {
                 {line("Panel", noPanel ? "none" : linkStatus === "on" ? "connected" : "not connected", () => open("panel"))}
                 {line("Invite a driver", "QR code", () => setQrOpen(true))}
                 {line("Team and name", !shared.view.code ? "not shared" : shared.state === "bad-code" ? "wrong code" : "shared", () => open("team"))}
+                {light ? line("Panel light", light.on ? "on" : "off", () => open("light")) : null}
                 {line("Picture", saved.pic.every ? `changes every ${picTime(saved.pic.every)}` : "height only", () => open("picture"))}
                 {line("Road warnings", saved.onlySerious ? "closures only" : "all", () => open("warnings"))}
                 {line("Screen", saved.awake ? "stays on" : "may sleep", () => open("screen"))}
@@ -1273,6 +1315,7 @@ export function CabApp() {
               <div className="field">
                 <label htmlFor="new-trailer">Add a trailer</label>
                 <input
+                  {...pad("num")}
                   id="new-trailer"
                   value={newId}
                   maxLength={10}
@@ -1440,6 +1483,37 @@ export function CabApp() {
               </>
             ) : null}
 
+            {page === "light" ? (
+              light ? (
+                <>
+                  <div className="toggle">
+                    <strong>Light</strong>
+                    <button type="button" className={light.on ? "ghost switch on" : "ghost switch"} aria-label="Light" aria-pressed={light.on} onClick={() => changeLight({ on: !light.on })}>
+                      {light.on ? "On" : "Off"}
+                    </button>
+                  </div>
+                  <p className="step">Brightness</p>
+                  <div className="chips">
+                    {[10, 25, 50, 75, 100].map((br) => (
+                      <button key={br} type="button" className={light.br === br ? "chip on" : "chip"} onClick={() => changeLight({ br, on: true })}>
+                        {br}%
+                      </button>
+                    ))}
+                  </div>
+                  <p className="step">Colour</p>
+                  <div className="chips">
+                    {LIGHT_COLOURS.map(({ name, rgb: [r, g, b] }) => (
+                      <button key={name} type="button" className={light.r === r && light.g === g && light.b === b ? "chip on" : "chip"} onClick={() => changeLight({ r, g, b, on: true })}>
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="fine">The panel is not connected.</p>
+              )
+            ) : null}
+
             {page === "team" ? <SharedPanel sync={shared} /> : null}
 
             {page === "picture" ? (
@@ -1517,6 +1591,7 @@ export function CabApp() {
       ) : null}
       {quickOpen ? (
         <QuickEntry
+          face={<Face38 p={shown} turn={{ kind: "height" }} onQuick={() => {}} />}
           start={sent?.trailer ?? ""}
           sending={!noPanel}
           trailers={saved.trailers}
@@ -1529,11 +1604,13 @@ export function CabApp() {
           }}
         />
       ) : null}
+      <Keypad />
     </main>
   );
 }
 
 function QuickEntry({
+  face,
   start,
   sending,
   trailers,
@@ -1542,6 +1619,8 @@ function QuickEntry({
   onOk,
   onClose,
 }: {
+  /** The height and trailer as they are now. */
+  face: ReactNode;
   start: string;
   /** false without a panel: the height only shows on the phone. */
   sending: boolean;
@@ -1557,14 +1636,13 @@ function QuickEntry({
   const [pick, setPick] = useState<Pick>(NO_PICK);
   /** "No trailer" was tapped. An empty field alone never sends the truck height. */
   const [bare, setBare] = useState(false);
-  const [letters, setLetters] = useState(/[A-Z]/.test(start));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
-  }, [letters]);
+  }, []);
   const known = id ? trailers[id] : undefined;
   const shown: Spec | null = !id ? (bare ? tractor : null) : (known ?? picked2(pick));
   async function ok() {
@@ -1582,6 +1660,10 @@ function QuickEntry({
   }
   return (
     <div className="quick" role="dialog" aria-label="Trailer and height" onClick={busy ? undefined : onClose}>
+      {/* In landscape the keyboard stands under it, and the picture of the page is behind. */}
+      <div className="quick-face" aria-hidden="true">
+        {face}
+      </div>
       <div className="quick-box" onClick={(e) => e.stopPropagation()}>
         <div className="quick-row">
           <input
@@ -1590,7 +1672,7 @@ function QuickEntry({
             value={id}
             disabled={busy}
             maxLength={10}
-            inputMode={letters ? "text" : "numeric"}
+            {...pad("num")}
             autoCapitalize="characters"
             autoComplete="off"
             placeholder="Trailer number"
@@ -1611,9 +1693,6 @@ function QuickEntry({
               onId(next);
             }}
           />
-          <button type="button" className="ghost small" onClick={() => setLetters((v) => !v)}>
-            {letters ? "123" : "ABC"}
-          </button>
           <button type="button" className={bare && !id ? "ghost small on" : "ghost small"} disabled={busy} onClick={() => {
             setMsg("");
             setId("");

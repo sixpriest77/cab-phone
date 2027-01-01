@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { TimeField } from "@/components/cab/keypad";
 import {
   AVERAGE_MAX,
   type CardShift,
@@ -705,12 +706,12 @@ function NewShift({ onSave, onCancel }: { onSave: (start: string, end: string) =
         {["Start", "End"].map((f, i) => (
           <label key={f}>
             <span className="fine">{f}</span>
-            <input
-              type="time"
+            <TimeField
+              label={f}
               value={v[i]}
-              onChange={(e) => {
+              onChange={(t) => {
                 setMsg("");
-                setV(v.map((old, k) => (k === i ? e.target.value : old)));
+                setV(v.map((old, k) => (k === i ? t : old)));
               }}
             />
           </label>

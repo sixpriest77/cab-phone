@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { pad } from "@/components/cab/keypad";
 import { inviteLink } from "@/lib/cab/invite";
 
 /**
@@ -291,8 +292,8 @@ export function SetupGuide({
         <span ref={top} />
         <h2>{joined ? "Your name" : "Shared trailer list"}</h2>
         <p>{joined ? "Other drivers see it next to the trailers you add." : "With the team code you get every trailer height the other drivers saved."}</p>
-        {joined ? null : <input value={team} aria-label="Team code" placeholder="Team code" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={40} onChange={(e) => setTeam(e.target.value)} />}
-        <input value={name} aria-label="Your name" placeholder="Your name" autoComplete="off" maxLength={24} onChange={(e) => setName(e.target.value)} />
+        {joined ? null : <input {...pad("text")} value={team} aria-label="Team code" placeholder="Team code" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={40} onChange={(e) => setTeam(e.target.value)} />}
+        <input {...pad("text")} value={name} aria-label="Your name" placeholder="Your name" autoComplete="off" maxLength={24} onChange={(e) => setName(e.target.value)} />
         {go(
           "Next",
           () => {

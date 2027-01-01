@@ -1,3 +1,4 @@
+import { makeRoom } from "@/components/cab/keypad";
 /** Feet 13 to 16, inches 0 to 11. */
 export function clampHeight(feet: number, inches: number) {
   const f = Number.isFinite(feet) ? Math.round(feet) : 13;
@@ -37,7 +38,11 @@ export function HeightChips({
               className={n === feet ? "chip on" : "chip"}
               aria-pressed={n === feet}
               disabled={locked && n !== feet}
-              onClick={() => !locked && onFeet(n)}
+              onClick={() => {
+                // The number is typed: room for the inches and the button.
+                makeRoom();
+                if (!locked) onFeet(n);
+              }}
             >
               {`${n}'`}
             </button>

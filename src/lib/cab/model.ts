@@ -219,6 +219,23 @@ export type PanelLine = { road: string; text: string; where: string };
 /** The panel shows height and trailer only, so it never turns pages by itself. No page and no height in it: nothing is redrawn. */
 export const NO_TURNS = JSON.stringify({ rotOn: 0, rotMain: 10, rotRoad: 3, rotWeather: 3 });
 
+/** The light in the panel's case. */
+export type Light = { on: boolean; r: number; g: number; b: number; br: number };
+export const LIGHT_COLOURS: { name: string; rgb: [number, number, number] }[] = [
+  { name: "Warm", rgb: [255, 150, 40] },
+  { name: "White", rgb: [255, 255, 255] },
+  { name: "Red", rgb: [255, 0, 0] },
+];
+/** The light as the panel reports it. Null from a panel without one in its software. */
+export function lightFrom(msg: object): Light | null {
+  const m = msg as Record<string, unknown>;
+  if (typeof m.ledOn !== "number") return null;
+  const n = (v: unknown, most: number, or: number) => (typeof v === "number" ? Math.min(most, Math.max(0, Math.round(v))) : or);
+  return { on: m.ledOn === 1, r: n(m.ledR, 255, 255), g: n(m.ledG, 255, 150), b: n(m.ledB, 255, 40), br: n(m.ledBr, 100, 60) };
+}
+/** All of it every time: a newer message takes the place of one still waiting. The panel does not redraw for it. */
+export const lightBody = (l: Light) => JSON.stringify({ led: { on: l.on ? 1 : 0, r: l.r, g: l.g, b: l.b, br: l.br } });
+
 /** Calls the panel to a page. With "tap" the panel (fw 3.9.6+) shows it even if it is the page asked for last. */
 export function pageBody(page: 0 | 1 | 2): string {
   return JSON.stringify({ page, tap: 1 });

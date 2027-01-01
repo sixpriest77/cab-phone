@@ -855,3 +855,56 @@ p.leg-line { margin: 0.6rem 0 0; }
 .map-mark .ghost.danger { background: var(--color-alert); }
 .event.own { padding: 0.6rem 0.8rem; border: 0; border-radius: 0.7rem; background: #e2a21a; color: #111; }
 .event.own strong, .event.own p { color: #111; }
+
+/* ---- The app's own keyboard. --pad is the room it takes at the bottom ---- */
+.keypad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 80; display: grid; gap: 0.35rem; box-sizing: border-box; padding: 0.5rem 0.5rem max(0.5rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--color-line); background: #1b1814; touch-action: none; user-select: none; -webkit-user-select: none; }
+.keypad button { flex: 1; min-width: 0; height: var(--key, 2.9rem); border-radius: 0.55rem; background: #3a342a; color: #f6f1e6; font-size: 1.45rem; font-weight: 500; line-height: 1; touch-action: manipulation; }
+.keypad button.hit { background: var(--color-amber); color: #14120e; }
+.keypad .soft { background: #26221b; }
+.keypad .soft.on { background: var(--color-fg); color: var(--color-bg); }
+.keypad .word { font-size: 0.95rem; color: #d8d0bf; }
+.keypad .r { display: flex; gap: 0.3rem; }
+.keypad .r.in { padding: 0 4.5%; }
+.keypad .r .soft:not(.word) { flex: 1.45; }
+.keypad .r .word { flex: 1.6; }
+.keypad .r .space { flex: 3; }
+.keypad.num { --key: 3.3rem; }
+.keypad .digits { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.35rem; }
+.keypad .digits .now { grid-column: span 2; }
+.line-time input, .line-until input, .time-inputs input, .words, .reg-input, .unit-form input, .drive-input { box-sizing: border-box; padding: 0 0.7rem; border: 1px solid var(--color-line); border-radius: 0.7rem; background: var(--color-surface-2); }
+[data-typing] { outline: 2px solid var(--color-amber) !important; outline-offset: 1px; }
+input[aria-invalid="true"] { border-color: var(--color-alert); color: #ff8a73; }
+.trip-time input { width: 6.2rem; text-align: center; }
+.quick-face { display: none; }
+.icon.lamp.on { color: #14120e; background: #ffd98a; border-color: #ffd98a; }
+
+.typing .sub { padding-bottom: calc(var(--pad) + 1rem); }
+.typing .quick, .typing .route-map { bottom: var(--pad); }
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .keypad { left: 0.6rem; right: auto; bottom: 0.5rem; width: calc(50% - 1rem); padding: 0; border: 0; background: none; --key: min(2.6rem, calc((100dvh - 9.6rem) / 5 - 0.35rem)); }
+  .keypad.num { --key: min(3.6rem, calc((100dvh - 10.5rem) / 3)); }
+  .keypad .digits { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(3, var(--key)); }
+  .keypad .digits button { grid-column: auto; height: 100%; }
+  .keypad .digits button:nth-child(3n + 1):nth-child(-n + 9) { grid-column: 1; }
+  .keypad .digits button:nth-child(3n + 2):nth-child(-n + 9) { grid-column: 2; }
+  .keypad .digits button:nth-child(3n + 3):nth-child(-n + 9) { grid-column: 3; }
+  .keypad .digits button:nth-child(-n + 3) { grid-row: 1; }
+  .keypad .digits button:nth-child(n + 4):nth-child(-n + 6) { grid-row: 2; }
+  .keypad .digits button:nth-child(n + 7):nth-child(-n + 9) { grid-row: 3; }
+  .keypad .digits button:nth-child(10) { grid-area: 3 / 4; }
+  .keypad .digits button:nth-child(11) { grid-area: 1 / 4; }
+  .keypad .digits button:nth-child(12) { grid-area: 2 / 4; }
+  .keypad .digits button:nth-child(13) { grid-area: 1 / 5; }
+  .keypad .digits button.hide { grid-area: 2 / 5 / span 2; }
+  .keypad.clock .digits button.hide { grid-area: 1 / 5 / span 3; }
+  .typing .sub { padding-bottom: 0; }
+  .typing .side { align-self: start; padding-top: 0.5rem; }
+  .typing .side .back { display: none; }
+  .typing .quick { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.9rem; padding: 0.5rem 0.8rem; background: var(--color-bg); }
+  .typing .quick-face { position: relative; display: block; aspect-ratio: 792 / 272; }
+  .typing .quick-box { width: auto; gap: 0.45rem; padding: 0.6rem 0.8rem; }
+  .typing .quick-box .field label { display: none; }
+  .typing .quick-box .field { margin: 0; }
+  .typing .map-form { margin: 0 0 0 50%; width: 50%; max-width: none; padding: 0 1rem 1rem 0.4rem; }
+}

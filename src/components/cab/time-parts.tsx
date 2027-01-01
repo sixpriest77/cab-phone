@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { pad } from "@/components/cab/keypad";
 import { type Drove, HOUR, type Log, type Shift, clock, dayDriveMax, driving, floorMin, readDrive, span } from "@/lib/cab/shift-log";
 
 /** Small pieces the Time pages share. */
@@ -74,7 +75,7 @@ export function DriveInput({ value, onChange, onEnter }: { value: string; onChan
   return (
     <input
       className="drive-input"
-      inputMode="numeric"
+      {...pad("num")}
       autoComplete="off"
       enterKeyHint="done"
       placeholder="0:00"

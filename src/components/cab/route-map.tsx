@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { pad } from "@/components/cab/keypad";
 import {
   type Choice,
   MAX_CHOICES,
@@ -98,6 +99,7 @@ function AddressField({ label, hint, team, place, onPlace }: { label: string; hi
     <div className="field">
       <label htmlFor={`map-${label}`}>{label}</label>
       <input
+        {...pad("text")}
         id={`map-${label}`}
         value={text}
         placeholder={hint}
@@ -626,7 +628,7 @@ export function RouteMap({
                     ))}
                   </div>
                   <div className="map-keys">
-                    <input aria-label="A few words" placeholder="A few words, such as: left side" value={marking.mark.text} maxLength={MARK_TEXT} onChange={(e) => setMarking({ ...marking, mark: { ...marking.mark!, text: e.target.value } })} />
+                    <input {...pad("text")} aria-label="A few words" placeholder="A few words, such as: left side" value={marking.mark.text} maxLength={MARK_TEXT} onChange={(e) => setMarking({ ...marking, mark: { ...marking.mark!, text: e.target.value } })} />
                   </div>
                 </>
               )}
@@ -879,7 +881,7 @@ export function RouteMap({
 
             {trace || tap || choosing ? null : naming !== null ? (
               <div className="map-keys">
-                <input aria-label="Name of this route" value={naming} maxLength={40} onChange={(e) => setNaming(e.target.value)} />
+                <input {...pad("text")} aria-label="Name of this route" value={naming} maxLength={40} onChange={(e) => setNaming(e.target.value)} />
                 <button type="button" className="solid" disabled={!usable} onClick={() => store("new")}>
                   Save
                 </button>

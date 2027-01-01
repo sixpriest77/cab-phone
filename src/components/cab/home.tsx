@@ -70,7 +70,9 @@ export function RoadsCard({ watch, saved, onTap }: { watch: MapWatch | null; /**
   const { verdict, state, route } = watch;
   const gap = state.missing.planned || state.missing.live || state.missing.london;
   const when = state.checking ? "" : gap ? " \u00b7 not everything checked" : ` \u00b7 checked ${clock(state.at)}`;
-  return <Card name="Roads" head={verdict.tone === "hot" ? verdict.head : sentence(verdict.head)} sub={`${route.name}${when}`} tone={verdict.tone} mark={"\u203a"} onTap={onTap} />;
+  const own = watch.marks[watch.chosen.id]?.length ?? 0;
+  const warned = own ? ` \u00b7 ${own} driver ${own === 1 ? "warning" : "warnings"}` : "";
+  return <Card name="Roads" head={verdict.tone === "hot" ? verdict.head : sentence(verdict.head)} sub={`${route.name}${when}${warned}`} tone={verdict.tone} mark={"\u203a"} onTap={onTap} />;
 }
 
 export function TimeCard({ log, now, onTap }: { log: Log; now: number; onTap: () => void }) {

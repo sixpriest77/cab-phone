@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { TimeField, pad } from "@/components/cab/keypad";
 import {
   type Break,
   type CardShift,
@@ -230,6 +231,7 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
       {e.poa?.length ? <p className="fine">Availability {span(e.poa.reduce((sum, [a, b]) => sum + b - a, 0))}, not counted as work.</p> : null}
       {s.note || s.end !== null ? (
         <textarea
+          {...pad("text")}
           className="note"
           rows={2}
           maxLength={300}
@@ -461,7 +463,7 @@ function LineForm({ log, change, now, s, edit, keep, onClose }: { log: Log; chan
         <button type="button" className="ghost" aria-label="5 minutes earlier" disabled={!time} onClick={() => typing(setTime)(shiftClock(time, -5))}>
           {"\u22125"}
         </button>
-        <input type="time" aria-label="Time" value={time} onChange={(e) => typing(setTime)(e.target.value)} />
+        <TimeField label="Time" value={time} onChange={typing(setTime)} />
         <button type="button" className="ghost" aria-label="5 minutes later" disabled={!time} onClick={() => typing(setTime)(shiftClock(time, 5))}>
           +5
         </button>
@@ -480,10 +482,10 @@ function LineForm({ log, change, now, s, edit, keep, onClose }: { log: Log; chan
       {kind === "break" ? (
         <label className="line-until">
           <span className="fine">Until (empty: still running)</span>
-          <input type="time" aria-label="Break until" value={until} onChange={(e) => typing(setUntil)(e.target.value)} />
+          <TimeField label="Break until" value={until} onChange={typing(setUntil)} />
         </label>
       ) : null}
-      {kind === "unit" ? <input className="reg-input" aria-label="Registration" placeholder="Registration" autoCapitalize="characters" autoComplete="off" value={reg} onChange={(e) => typing(setReg)(e.target.value.toUpperCase())} /> : null}
+      {kind === "unit" ? <input {...pad("text")} className="reg-input" aria-label="Registration" placeholder="Registration" autoCapitalize="characters" autoComplete="off" value={reg} onChange={(e) => typing(setReg)(e.target.value.toUpperCase())} /> : null}
       {readsTacho ? (
         <div className="drive-edit">
           <label>
@@ -495,6 +497,8 @@ function LineForm({ log, change, now, s, edit, keep, onClose }: { log: Log; chan
       ) : null}
       {kind && kind !== "plan" && kind !== "sent" ? (
         <input
+          key={kind === "trailer" ? "trailer" : "words"}
+          {...pad(kind === "trailer" ? "num" : "text")}
           className="words"
           aria-label="Words"
           maxLength={200}

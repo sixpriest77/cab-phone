@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { DateField, TimeField } from "@/components/cab/keypad";
 import { DeleteButton, Notice } from "./notice";
 import { useClosures } from "./use-closures";
 import { useMarks } from "./use-marks";
@@ -76,20 +77,20 @@ export function LeaveAt({ leaveMs, planned, endMs, onChange }: { leaveMs: number
         <button type="button" className={d ? "chip" : "chip on"} onClick={() => onChange(null)}>
           Now
         </button>
-        <input
-          type="time"
-          aria-label="Leaving at"
+        <TimeField
+          whole
+          label="Leaving at"
           className={d ? "on" : ""}
           value={d ? `${two(d.getHours())}:${two(d.getMinutes())}` : ""}
-          onChange={(e) => onChange(e.target.value ? nextTime(e.target.value, Date.now()) : null)}
+          onChange={(t) => onChange(t ? nextTime(t, Date.now()) : null)}
         />
         {d ? (
-          <input
-            type="date"
-            aria-label="Day"
+          <DateField
+            whole
+            label="Day"
             value={`${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`}
-            onChange={(e) => {
-              const [y, m, day] = e.target.value.split("-").map(Number);
+            onChange={(iso) => {
+              const [y, m, day] = iso.split("-").map(Number);
               if (y && m && day) onChange(new Date(y, m - 1, day, d.getHours(), d.getMinutes()).getTime());
             }}
           />

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pad } from "@/components/cab/keypad";
 import { sharedId, type SharedChange, type SharedList } from "@/lib/cab/shared";
 
 /**
@@ -348,6 +349,7 @@ export function SharedPanel({ sync }: { sync: SharedSync }) {
       <div className="field">
         <label htmlFor="team-code">Team code</label>
         <input
+          {...pad("text")}
           id="team-code"
           value={code}
           autoComplete="off"
@@ -361,7 +363,7 @@ export function SharedPanel({ sync }: { sync: SharedSync }) {
       </div>
       <div className="field">
         <label htmlFor="driver-name">Your name (shown next to your changes)</label>
-        <input id="driver-name" value={name} maxLength={24} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Name" onChange={(e) => setName(e.target.value)} />
+        <input {...pad("text")} id="driver-name" value={name} maxLength={24} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Name" onChange={(e) => setName(e.target.value)} />
       </div>
       <div className="status-line">
         <button type="button" className="solid" disabled={!code.trim()} onClick={() => join(code, name)}>

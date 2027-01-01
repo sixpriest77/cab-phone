@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DateField, TimeField, pad } from "@/components/cab/keypad";
 import { type Log, type Unit, clock, currentShift, dayStart, nextClock, serviceSign, serviceWeek, showReg, takeUnit, tidyReg, unitOf, putUnit, weekStart } from "@/lib/cab/shift-log";
 import { Sure, dayName } from "@/components/cab/time-parts";
 
@@ -145,7 +146,7 @@ export function UnitView({ log, change, now, start, onDone }: { log: Log; change
       <div className="unit-form">
         <label>
           <span className="fine">Registration</span>
-          <input className="reg-input" aria-label="Registration" autoCapitalize="characters" autoComplete="off" value={reg} readOnly={!!start} onChange={(e) => type(e.target.value)} />
+          <input {...pad("text")} className="reg-input" aria-label="Registration" autoCapitalize="characters" autoComplete="off" value={reg} readOnly={!!start} onChange={(e) => type(e.target.value)} />
         </label>
         <div className="drive-kind">
           <button type="button" className={temp ? "chip" : "chip on"} onClick={() => setTemp(false)}>
@@ -158,13 +159,12 @@ export function UnitView({ log, change, now, start, onDone }: { log: Log; change
         {temp ? null : (
           <label>
             <span className="fine">Last 8-week inspection</span>
-            <input
-              type="date"
-              aria-label="Last inspection"
+            <DateField
+              label="Last inspection"
               max={isoDay(now)}
               value={checked}
-              onChange={(e) => {
-                setChecked(e.target.value);
+              onChange={(day) => {
+                setChecked(day);
                 setDue(null);
                 setMsg("");
               }}
@@ -189,11 +189,11 @@ export function UnitView({ log, change, now, start, onDone }: { log: Log; change
           <div className="unit-from">
             <label>
               <span className="fine">Changed at</span>
-              <input type="time" aria-label="Changed at" value={from} onChange={(e) => (setMsg(""), setFrom(e.target.value))} />
+              <TimeField label="Changed at" value={from} onChange={(t) => (setMsg(""), setFrom(t))} />
             </label>
             <label>
               <span className="fine">Why</span>
-              <input aria-label="Why" maxLength={200} autoComplete="off" placeholder="e.g. breakdown" value={words} onChange={(e) => setWords(e.target.value)} />
+              <input {...pad("text")} aria-label="Why" maxLength={200} autoComplete="off" placeholder="e.g. breakdown" value={words} onChange={(e) => setWords(e.target.value)} />
             </label>
           </div>
         ) : null}
