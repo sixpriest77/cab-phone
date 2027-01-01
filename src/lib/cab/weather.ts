@@ -1,4 +1,4 @@
-/** Weather for the panel and the app's picture of it. */
+/** Weather for the app. */
 
 export type WxIcon = "sun" | "moon" | "part" | "partn" | "cloud" | "fog" | "snow" | "storm" | "rain";
 
@@ -10,10 +10,12 @@ export type Wx = {
   /** When the phone got it, HH:MM London time. */
   upd: string;
   at: number;
-  /** The Open-Meteo answer, trimmed: the panel (firmware 3.7+) gets it over Bluetooth and reads it
-   *  with the same parser it used for its own Wi-Fi download. */
+  /** The Open-Meteo answer, trimmed. */
   raw?: { current: Record<string, number | string>; hourly: Record<string, unknown[]> };
 };
+
+/** Gusts from here on stand out. */
+export const HOT_MPH = 40;
 
 /** Rain, snow and storm show from this chance on; below it the icon is a plain cloud. */
 export const WET_PERCENT = 60;

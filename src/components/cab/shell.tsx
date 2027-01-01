@@ -1,16 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { HeightChips, PanelDeck, clampHeight } from "@/components/cab/sign";
-import { fetchNationalRoads } from "@/lib/cab/national";
-import { type Wx, fetchWx, wxWindows } from "@/lib/cab/weather";
-import { type Loc, cleanLoc, currentPosition, locMessage, metresBetween, placeName, SAME_PLACE_M } from "@/lib/cab/location";
-import { type Feed, kindLabel, linesFor } from "@/lib/cab/panel-feed";
+import { HeightChips, clampHeight } from "@/components/cab/sign";
+import { PIC_DEFAULT, PIC_TIMES, Picture, type Pic, TimeCard, RoadsCard, WeatherCard, cleanPic } from "@/components/cab/home";
+import { type Wx, fetchWx } from "@/lib/cab/weather";
+import { type Loc, cleanLoc, currentPosition, mayLocate, metresBetween, placeName, SAME_PLACE_M } from "@/lib/cab/location";
 import { type Echo, PAGE_KIND, PING, PanelLink } from "@/lib/cab/panel-link";
 import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
 import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { takeShared } from "@/lib/cab/card-file";
-import { serviceSign } from "@/lib/cab/shift-log";
 import { GUIDE_STEPS, type GuideStep, type Phone, SetupGuide, fromIcon, hasBluetooth, panelCode, thisPhone } from "@/components/cab/setup-guide";
-import { DeleteButton, Notice } from "@/components/cab/notice";
 import { LeaveAt, MapWatchSheet, useMapWatch } from "@/components/cab/map-watch";
 import { MAP_ID } from "@/lib/cab/watch";
 import { type RouteAnswer, type SavedRoute, loadRoutes, storeRoutes } from "@/lib/cab/truck-map";
@@ -23,46 +20,14 @@ import {
   NORDIC_TX,
   NORDIC_UART,
   heightFrom,
-  matchRoads,
-  mergeRoadEvents,
   heightBody,
   pageBody,
-  settingsBody,
+  NO_TURNS,
   fwAtLeast,
-  FW_APP_FEED,
   FW_QUEUES,
-  type PanelPayload,
-  type RoadEvent,
 } from "@/lib/cab/model";
-import {
-  MUTE_MS,
-  QUICK_ID,
-  evaluate,
-  exampleJourney,
-  journeyRoads,
-  liveMutes,
-  parseLegs,
-  placeOf,
-  quickJourney,
-  type Journey,
-  type Variant,
-  hitPlace,
-  tripWindow,
-  wayBack,
-  type TripTime,
-} from "@/lib/cab/route";
-import { RouteEditor, TripHours } from "./route-editor";
-
 const STORAGE = "cab-card-v1";
-const MAX_JOURNEYS = 6;
-const MAX_VARIANTS = 4;
-const CHECK_EVERY_MS = 5 * 60_000;
-
 const MAX_TRAILERS = MAX_SHARED;
-const ROT_MAIN = [5, 10, 15, 20, 30];
-const ROT_ROAD = [1, 2, 3, 4, 5];
-const ROT_WEATHER = [1, 2, 3, 4, 5];
-
 type Pair = { id: string; name: string };
 
 /** A trailer's height, saved once and then used automatically. */
@@ -76,16 +41,10 @@ function picked2(p: Pick): Spec | null {
 
 /** Right after Send the panel may still report the height before it, until it has redrawn. */
 const SETTLE_MS = 10_000;
-/** Two quick taps on the page keys become one message. */
-const PAGE_TAP_MS = 150;
-/** After a tap was sent the panel may still report the page before it for this long: it draws first. */
+/** After the panel was asked back to its height page it may still report the old one for this long: it draws first. */
 const PAGE_SETTLE_MS = 6000;
-/** A tap made without a link still goes out if the panel is back within this time. */
-const PAGE_TAP_KEEP_MS = 60_000;
 /** Longest wait for the panel's answers to be switched on before the first question goes out. */
 const ANSWERS_MS = 1000;
-/** An unchanged forecast goes out again after this, so the panel does not call it STALE (20 minutes there). */
-const WX_RESEND_MS = 9 * 60_000;
 function matches(e: Echo, s: Sent) {
   return e.feet === s.feet && e.inches === s.inches && e.trailer === s.trailer;
 }
@@ -94,47 +53,24 @@ function matches(e: Echo, s: Sent) {
 type Sent = { feet: number; inches: number; trailer: string; fromList: boolean };
 
 type Saved = {
-  /** Not used any more; kept so an older version of the app still reads this phone's settings. */
-  feet: number;
-  inches: number;
-  /** The trailer ID being typed. Not on the panel until Send. */
-  trailer: string;
   /** Known trailers by ID, upper case. Edited only in Settings. */
   trailers: Record<string, Spec>;
   sent: Sent | null;
-  /** Height of the truck with no trailer (tractor only). Used when no trailer ID is typed. */
+  /** Height of the truck with no trailer (tractor only). */
   tractor: Spec;
-  /** Page rotation, stored here and on the panel. */
-  rotOn: boolean;
-  rotMain: number;
-  rotRoad: number;
-  /** Weather page time in the rotation (panel 3.5+). */
-  rotWeather: number;
-  /** Where the panel shows the weather for. Set with "Update location". */
+  /** Where the weather is for. */
   loc: Loc | null;
   /** Keep the phone screen on while the app is open. */
   awake: boolean;
-  /** 0 height, 1 road issues, 2 weather (panel 3.5+). */
-  page: 0 | 1 | 2;
   pair: Pair | null;
-  journeys: Journey[];
+  /** The watched route, MAP_ID + its id. An older version's typed route can still stand here: then none is watched. */
   journeyId: string;
-  /** Plain delays count as a reason to change route. Closures and accidents always do. */
-  delaysSerious: boolean;
-  /** Show events whose place on the road cannot be read, marked with a ?. */
-  showUnplaced: boolean;
-  /** When the driver leaves on a route from the map. Null: now. */
-  leaveMs?: number | null;
-  /** Check the roads again every five minutes while the app is open. */
-  auto: boolean;
-  /** When the trip is driven. Only closures in these hours count. */
-  trip: TripTime;
-  /** The quick trip, one road per line. Not saved as a journey until you say so. */
-  quick: string;
-  /** List only events that are a reason to change route. */
+  /** When the driver leaves. Null: now. */
+  leaveMs: number | null;
+  /** List only closures and accidents. */
   onlySerious: boolean;
-  /** Events the driver said are not theirs, with the time they come back. */
-  muted: Record<string, number>;
+  /** What takes turns on the picture. */
+  pic: Pic;
   /** false: this driver has no panel, the height shows on the phone only. null: not asked yet. */
   hasPanel: boolean | null;
   phone: Phone | null;
@@ -142,32 +78,17 @@ type Saved = {
   guide: GuideStep | null;
 };
 
-const EXAMPLE = exampleJourney();
-
 const DEFAULTS: Saved = {
-  feet: 13,
-  inches: 6,
-  trailer: "",
   trailers: {},
   sent: null,
   tractor: { feet: 13, inches: 1 },
-  rotOn: false,
-  rotMain: 10,
-  rotRoad: 3,
-  rotWeather: 3,
   loc: null,
   awake: true,
-  page: 0,
   pair: null,
-  journeys: [EXAMPLE],
-  journeyId: EXAMPLE.id,
-  delaysSerious: false,
-  showUnplaced: true,
-  auto: true,
-  trip: { on: false, from: "22:00", to: "03:00" },
-  quick: "",
+  journeyId: "",
+  leaveMs: null,
   onlySerious: false,
-  muted: {},
+  pic: PIC_DEFAULT,
   hasPanel: null,
   phone: null,
   guide: null,
@@ -195,8 +116,6 @@ type BleChar = {
   addEventListener?: (type: string, cb: (ev: Event) => void) => void;
   value?: DataView;
 };
-
-type PageTap = { page: 0 | 1 | 2; at: number; sent: boolean };
 
 type BleService = {
   getCharacteristic: (uuid: string) => Promise<BleChar>;
@@ -238,60 +157,6 @@ type BluetoothApi = {
 
 function bluetooth(): BluetoothApi | undefined {
   return (navigator as Navigator & { bluetooth?: BluetoothApi }).bluetooth;
-}
-
-function clockNow() {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-function uid() {
-  return Math.random().toString(36).slice(2, 8);
-}
-
-function text(value: unknown, max: number, fallback: string) {
-  return typeof value === "string" && value.trim() ? value.slice(0, max) : fallback;
-}
-
-function cleanTrip(value: unknown): TripTime {
-  const t = (value ?? {}) as Partial<TripTime>;
-  const clock = (v: unknown, fallback: string) => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : fallback);
-  return { on: t.on === true, from: clock(t.from, DEFAULTS.trip.from), to: clock(t.to, DEFAULTS.trip.to) };
-}
-
-function cleanJourneys(value: unknown): Journey[] {
-  const out: Journey[] = [];
-  if (Array.isArray(value)) {
-    for (const item of value.slice(0, MAX_JOURNEYS)) {
-      const j = item as (Partial<Journey> & { reverse?: boolean }) | null;
-      if (!j || !Array.isArray(j.variants)) continue;
-      const variants: Variant[] = [];
-      for (const v of j.variants.slice(0, MAX_VARIANTS)) {
-        const variant = v as Partial<Variant> | null;
-        if (!variant) continue;
-        variants.push({
-          id: text(variant.id, 24, uid()),
-          name: text(variant.name, 11, variants.length ? "ALT" : "MAIN"),
-          // "Other way round" used to be a switch on the journey. Now the list itself is turned round.
-          text: typeof variant.text === "string" ? (j.reverse === true ? wayBack(variant.text.slice(0, 2000)) : variant.text.slice(0, 2000)) : "",
-        });
-      }
-      if (!variants.length) continue;
-      out.push({ id: text(j.id, 24, uid()), name: text(j.name, 40, "Journey"), variants });
-    }
-  }
-  return out.length ? out : [exampleJourney()];
-}
-
-function cleanMuted(value: unknown): Record<string, number> {
-  const out: Record<string, number> = {};
-  if (value && typeof value === "object") {
-    const now = Date.now();
-    for (const [id, until] of Object.entries(value as Record<string, unknown>).slice(0, 200)) {
-      if (typeof until === "number" && until > now && until < now + MUTE_MS * 2) out[id.slice(0, 80)] = until;
-    }
-  }
-  return out;
 }
 
 function trailerId(value: string) {
@@ -338,79 +203,83 @@ function heightText(spec: Spec) {
   return `${spec.feet}'${spec.inches}"`;
 }
 
-function loadSaved(): Saved {
+/** All that is stored under the key. What this version does not use (typed routes, page turns) goes back
+ *  unchanged, so an older version of the app finds it again. */
+function readStored(): Record<string, unknown> {
   try {
-    const raw = localStorage.getItem(STORAGE);
-    if (!raw) return DEFAULTS;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const clamped = clampHeight(Number(parsed.feet), Number(parsed.inches));
-    const journeys = cleanJourneys(parsed.journeys);
-    const pair = parsed.pair as Partial<Pair> | null | undefined;
-    return {
-      feet: clamped.feet,
-      inches: clamped.inches,
-      trailer: typeof parsed.trailer === "string" ? trailerId(parsed.trailer) : "",
-      trailers: cleanTrailers(parsed.trailers),
-      sent: cleanSent(parsed.sent),
-      tractor:
-        parsed.tractor && typeof parsed.tractor === "object"
-          ? clampHeight(Number((parsed.tractor as Partial<Spec>).feet), Number((parsed.tractor as Partial<Spec>).inches))
-          : DEFAULTS.tractor,
-      rotOn: parsed.rotOn === true,
-      rotMain: ROT_MAIN.includes(Number(parsed.rotMain)) ? Number(parsed.rotMain) : 10,
-      rotRoad: ROT_ROAD.includes(Number(parsed.rotRoad)) ? Number(parsed.rotRoad) : 3,
-      rotWeather: ROT_WEATHER.includes(Number(parsed.rotWeather)) ? Number(parsed.rotWeather) : 3,
-      loc: cleanLoc(parsed.loc),
-      awake: parsed.awake !== false,
-      page: parsed.page === 1 ? 1 : parsed.page === 2 ? 2 : 0,
-      pair: pair && pair.id ? { id: String(pair.id), name: String(pair.name || "Cab panel") } : null,
-      journeys,
-      journeyId:
-        parsed.journeyId === QUICK_ID || String(parsed.journeyId).startsWith(MAP_ID) || journeys.some((j) => j.id === parsed.journeyId) ? String(parsed.journeyId) : journeys[0].id,
-      delaysSerious: parsed.delaysSerious === true,
-      showUnplaced: parsed.showUnplaced !== false,
-      auto: parsed.auto !== false,
-      trip: cleanTrip(parsed.trip),
-      leaveMs: typeof parsed.leaveMs === "number" ? parsed.leaveMs : null,
-      quick: typeof parsed.quick === "string" ? parsed.quick.slice(0, 600) : "",
-      onlySerious: parsed.onlySerious === true,
-      muted: cleanMuted(parsed.muted),
-      hasPanel: typeof parsed.hasPanel === "boolean" ? parsed.hasPanel : null,
-      phone: parsed.phone === "iphone" || parsed.phone === "android" ? parsed.phone : null,
-      guide: GUIDE_STEPS.find((g) => g === parsed.guide) ?? null,
-    };
+    const raw = JSON.parse(localStorage.getItem(STORAGE) ?? "{}");
+    return raw && typeof raw === "object" ? raw : {};
   } catch {
-    return DEFAULTS;
+    return {};
   }
 }
 
+function loadSaved(): Saved {
+  const parsed = readStored();
+  const pair = parsed.pair as Partial<Pair> | null | undefined;
+  const tractor = parsed.tractor as Partial<Spec> | null | undefined;
+  return {
+    trailers: cleanTrailers(parsed.trailers),
+    sent: cleanSent(parsed.sent),
+    tractor: tractor && typeof tractor === "object" ? clampHeight(Number(tractor.feet), Number(tractor.inches)) : DEFAULTS.tractor,
+    loc: cleanLoc(parsed.loc),
+    awake: parsed.awake !== false,
+    pair: pair && pair.id ? { id: String(pair.id), name: String(pair.name || "Cab panel") } : null,
+    journeyId: typeof parsed.journeyId === "string" ? parsed.journeyId : "",
+    leaveMs: typeof parsed.leaveMs === "number" ? parsed.leaveMs : null,
+    onlySerious: parsed.onlySerious === true,
+    pic: cleanPic(parsed.pic),
+    hasPanel: typeof parsed.hasPanel === "boolean" ? parsed.hasPanel : null,
+    phone: parsed.phone === "iphone" || parsed.phone === "android" ? parsed.phone : null,
+    guide: GUIDE_STEPS.find((g) => g === parsed.guide) ?? null,
+  };
+}
+
+/** The pages. Settings has pages of its own; Back goes one step up. */
+type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "guide";
+const TITLES: Record<Exclude<Page, "home">, string> = {
+  roads: "Roads",
+  time: "Time",
+  settings: "Settings",
+  trailers: "Trailer list",
+  panel: "Panel",
+  team: "Team and name",
+  picture: "Picture",
+  warnings: "Road warnings",
+  screen: "Screen",
+  guide: "Setup",
+};
+const picTime = (s: number) => (s === 0 ? "Off" : s === 60 ? "1 min" : `${s} s`);
+const above = (page: Page): Page => (["home", "roads", "time", "settings"].includes(page) ? "home" : page === "guide" ? "panel" : "settings");
 
 export function CabApp() {
   const [saved, setSaved] = useState<Saved>(DEFAULTS);
   const [ready, setReady] = useState(false);
-  const [tab, setTab] = useState<"height" | "roads" | "weather" | "settings" | "time">("height");
-  /** The page's menu is shut by default: only the panel picture and the big page buttons show. */
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [page, setPage] = useState<Page>("home");
+  /** How many pages the phone's own Back can undo. */
+  const depth = useRef(0);
+  const open = (next: Page) => {
+    window.history.pushState({ cab: next }, "");
+    depth.current++;
+    setPage(next);
+  };
+  const back = () => {
+    if (depth.current > 0) window.history.back();
+    else setPage("home");
+  };
   /** Working time log. Kept on this phone; nothing of it goes to the panel or the shared list. */
   const shiftLog = useShiftLog();
-  const service = serviceSign(shiftLog.log, Date.now());
   /** Card files that came through the phone's Share list. */
   const [sharedCard, setSharedCard] = useState<Blob[] | null>(null);
   useEffect(() => {
     void takeShared().then((files) => {
       if (!files) return;
       setSharedCard(files);
-      setTab("time");
-      setMenuOpen(true);
+      setPage("time");
     });
     navigator.serviceWorker?.register("/sw.js").catch(() => undefined);
   }, []);
   const [now, setNow] = useState(() => new Date());
-  const [events, setEvents] = useState<RoadEvent[]>([]);
-  const [feed, setFeed] = useState<Feed | null>(null);
-  const [roadNote, setRoadNote] = useState("Not checked yet. An empty list is not an all-clear.");
-  const [checkedAt, setCheckedAt] = useState("");
-  const [updated, setUpdated] = useState("--");
   const [linkMsg, setLinkMsg] = useState("");
   // Bluetooth diagnostics, shown in Settings > Panel: why the app could not reconnect by itself.
   const [bleDiag, setBleDiag] = useState<string[]>([]);
@@ -420,22 +289,13 @@ export function CabApp() {
     setBleDiag((d) => [`${hhmmss} ${line}`, ...d].slice(0, 6));
   };
   const [linkStatus, setLinkStatus] = useState<"off" | "connecting" | "on">("off");
-  const [sendMsg, setSendMsg] = useState("");
   const [newId, setNewId] = useState("");
   const [newSpec, setNewSpec] = useState<Pick>(NO_PICK);
-  /** New trailer on the Height page, and "No trailer" chosen by a tap (an empty field alone means nothing). */
-  const [pick, setPick] = useState<Pick>(NO_PICK);
-  const [bare, setBare] = useState(false);
   const [quickId, setQuickId] = useState("");
   /** The panel has answered once on this link, so its firmware and height are known. */
   const [panelReady, setPanelReady] = useState(false);
-  /** The page on the panel: what it reports, or what was just tapped. null = not known, then no page button is lit. */
-  const [panelPage, setPanelPage] = useState<0 | 1 | 2 | null>(null);
-  /** The last page tap. A new object for every tap, so the same page can be asked for again. */
-  const [pageTap, setPageTap] = useState<PageTap | null>(null);
-  const lastTap = useRef<PageTap | null>(null);
-  /** Without the panel's answers nothing says the roads arrived, so opening the Roads page sends them again. */
-  /** The roads went out on this link. While they still wait, sending them again would only put them last. */
+  /** When the panel was last asked back to its height page. */
+  const askedHeight = useRef(0);
   /** Kept, so the browser does not drop it together with its listener. */
   const txRef = useRef<BleChar | null>(null);
   const answer = useRef("");
@@ -444,23 +304,9 @@ export function CabApp() {
   const [editId, setEditId] = useState<string | null>(null);
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   const [listMsg, setListMsg] = useState("");
-  const [busy, setBusy] = useState(false);
   const [confirmChange, setConfirmChange] = useState(false);
   const [invitedTeam, setInvitedTeam] = useState("");
   const [qrOpen, setQrOpen] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmHide, setConfirmHide] = useState<string | null>(null);
-  const [viewId, setViewId] = useState<string | null>(null);
-  const [quickName, setQuickName] = useState("");
-  const [editRoute, setEditRoute] = useState(false);
-  /** A road is being picked: the rest of the page steps aside. */
-  const [picking, setPicking] = useState(false);
-  useEffect(() => {
-    setViewId(null);
-    setEditRoute(false);
-    setPicking(false);
-  }, [saved.journeyId]);
-  useEffect(() => setPicking(false), [tab, viewId]);
   const rxRef = useRef<BleChar | null>(null);
   const deviceRef = useRef<BleDevice | null>(null);
   const wantLink = useRef(false);
@@ -485,11 +331,8 @@ export function CabApp() {
   /** This phone cannot reach the saved panel by itself: the driver has to pick it from the list. */
   const [needsTap, setNeedsTap] = useState(false);
   const [fw, setFw] = useState("");
-  /** The weather place name the panel says it has (from its notify), null until it says. */
-  const [panelLoc, setPanelLoc] = useState<string | null>(null);
   const [locMsg, setLocMsg] = useState("");
   const [locBusy, setLocBusy] = useState(false);
-  const [locFailed, setLocFailed] = useState(false);
   /** Weather for the preview, fetched by the phone the same way the panel does. */
   // The last good forecast stays on show (with its own time and place) until a newer one arrives, as on the panel.
   const [wx, setWx] = useState<(Wx & { place: string }) | null>(null);
@@ -502,10 +345,6 @@ export function CabApp() {
     }
   }, []);
   const booted = useRef(false);
-  const firstLoad = useRef(true);
-  const lastSig = useRef("");
-  const lastStamp = useRef(0);
-  const lastCheck = useRef(0);
 
   useEffect(() => {
     const invite = readInvite(window.location.hash);
@@ -516,8 +355,7 @@ export function CabApp() {
     setSaved(first);
     // Only a new driver is led to the guide; for everyone else it waits in Settings.
     if (first.guide !== "done") {
-      setTab("settings");
-      setMenuOpen(true);
+      setPage("guide");
     }
     setReady(true);
     // The same address with another # does not load the page again by itself.
@@ -530,7 +368,7 @@ export function CabApp() {
 
   useEffect(() => {
     if (!ready) return;
-    localStorage.setItem(STORAGE, JSON.stringify(saved));
+    localStorage.setItem(STORAGE, JSON.stringify({ ...readStored(), ...saved }));
   }, [saved, ready]);
 
   useEffect(() => {
@@ -542,15 +380,12 @@ export function CabApp() {
   const sent = saved.sent;
   const height = useMemo(() => heightFrom(sent?.feet ?? 13, sent?.inches ?? 0), [sent?.feet, sent?.inches]);
 
-  // What is being prepared on the Height page.
-  const draftId = trailerId(saved.trailer);
-  const known = draftId ? saved.trailers[draftId] : undefined;
   // Shared trailer list on the website: uploads local changes, fills in trailers other drivers saved.
   const listed = sent?.trailer ? saved.trailers[sent.trailer] : undefined;
   const shared = useSharedTrailers({
     ready,
     trailers: saved.trailers,
-    draftId: quickId || draftId,
+    draftId: quickId,
     setTrailers: (next) => setSaved((s) => ({ ...s, trailers: next })),
   });
   // A team code that came with a scanned QR code. A phone that is on a shared list already stays on it.
@@ -560,30 +395,6 @@ export function CabApp() {
     setInvitedTeam("");
     if (!shared.view.code) join(invitedTeam, shared.view.name);
   }, [invitedTeam, shared.view, join]);
-  // No trailer typed: the truck alone, with the height set in Settings (13'1" unless changed). Locked.
-  const noTrailer = !draftId && bare;
-  const draft: Spec | null = noTrailer ? saved.tractor : draftId ? (known ?? picked2(pick)) : null;
-  const draftLine = !draft
-    ? draftId
-      ? `${draftId}: new trailer, choose the height`
-      : "Type the trailer number, or tap No trailer"
-    : noTrailer
-    ? `No trailer \u2192 ${heightText(draft)} (truck only)`
-    : `${draftId} \u2192 ${heightText(draft)}${known ? " (from list)" : " (new, saved on Send)"}`;
-  const draftSame =
-    !!sent && !!draft && sent.feet === draft.feet && sent.inches === draft.inches && sent.trailer === draftId && sent.fromList === !!known;
-
-  const quickOn = saved.journeyId === QUICK_ID;
-  const journey = useMemo(
-    () => (quickOn ? quickJourney(saved.quick) : (saved.journeys.find((j) => j.id === saved.journeyId) ?? saved.journeys[0])),
-    [quickOn, saved.quick, saved.journeys, saved.journeyId],
-  );
-  const mutedIds = useMemo(() => liveMutes(saved.muted, now.getTime()), [saved.muted, now]);
-  const shownEvents = useMemo(() => events.filter((e) => !mutedIds.has(e.id)), [events, mutedIds]);
-  const hiddenEvents = useMemo(() => events.filter((e) => mutedIds.has(e.id)), [events, mutedIds]);
-  const roads = useMemo(() => journeyRoads(journey), [journey]);
-  const roadsKey = roads.join(",");
-
   // Routes drawn on the truck map. They live in their own storage on this phone.
   const [mapRoutes, setMapRoutes] = useState<SavedRoute[]>(() => (typeof window === "undefined" ? [] : loadRoutes()));
   const watch = useMapWatch({
@@ -609,149 +420,46 @@ export function CabApp() {
     storeRoutes(next);
   };
 
-  const typed = useMemo(
-    () =>
-      evaluate(journey.variants, shownEvents, {
-        delaysSerious: saved.delaysSerious,
-        showUnplaced: saved.showUnplaced,
-        onlySerious: saved.onlySerious,
-        nowMs: now.getTime(),
-        window: tripWindow(saved.trip, now.getTime()),
-      }),
-    [journey, shownEvents, saved.delaysSerious, saved.showUnplaced, saved.onlySerious, saved.trip, now],
-  );
-
-  const report = watch?.report ?? typed;
-  const noRoads = (report.variants[report.pick]?.legs.length ?? 0) === 0;
-  const typedLines = useMemo(() => linesFor(typed, feed), [typed, feed]);
-  const lines = watch?.lines ?? typedLines;
-  const roadsAt = watch?.updated ?? updated;
-
-  const payload: PanelPayload = {
-    page: saved.page,
-    feet: height.feet,
-    inches: height.inches,
-    imperial: height.imperial,
-    metres: height.metres,
-    trailer: sent?.trailer ?? "",
-    fromList: sent?.fromList ?? false,
-    heightSet: !!sent,
-    rotOn: saved.rotOn,
-    rotMain: saved.rotMain,
-    rotRoad: saved.rotRoad,
-    rotWeather: saved.rotWeather,
-    lines,
-    updated: roadsAt,
-  };
-
-  async function loadRoads(auto = false, lock = true) {
-    if (watch) return watch.closures.again();
-    if (lock) setBusy(true);
-    lastCheck.current = Date.now();
-    try {
-      const [tflResult, nhResult] = await Promise.allSettled([
-        fetch("https://api.tfl.gov.uk/Road/all/Disruption").then(async (res) => {
-          if (!res.ok) throw new Error("tfl");
-          return res.json();
-        }),
-        fetchNationalRoads({ data: { roads } }),
-      ]);
-      const tflOk = tflResult.status === "fulfilled";
-      const national = nhResult.status === "fulfilled" ? nhResult.value : null;
-      const nhOk = !!national?.live;
-      const closureOk = !!national?.closures;
-      const next: Feed = { live: nhOk, closures: closureOk, tfl: tflOk };
-      setFeed(next);
-      if (!tflOk && !nhOk && !closureOk) {
-        // Keep the last list and its time. The panel gets a "no data" line on top.
-        setRoadNote("Road feeds did not answer. The list below is from the last good check. Try again in a minute. An empty list is not an all-clear.");
-        return;
-      }
-      const tflEvents = tflOk ? matchRoads(roads, Array.isArray(tflResult.value) ? tflResult.value : []) : [];
-      const nhEvents = national?.ok ? national.events : [];
-      const merged = mergeRoadEvents([nhEvents, tflEvents]);
-      setEvents(merged);
-      setCheckedAt(clockNow());
-      // The panel repaints when this changes, so an unchanged automatic check leaves it alone for half an hour.
-      const sig = merged
-        .map((event) => event.id)
-        .sort()
-        .join("|");
-      const stamp = Date.now();
-      if (!auto || sig !== lastSig.current || stamp - lastStamp.current > 30 * 60_000) {
-        setUpdated(clockNow());
-        lastStamp.current = stamp;
-      }
-      lastSig.current = sig;
-      const sources = [
-        nhOk && closureOk ? "National Highways" : null,
-        nhOk && !closureOk ? "National Highways live events (planned closures missed)" : null,
-        !nhOk && closureOk ? "National Highways planned closures only (live events missed)" : null,
-        !nhOk && !closureOk ? "National Highways did not answer" : null,
-        tflOk ? "TfL London" : "TfL did not answer",
-      ].filter(Boolean);
-      setRoadNote(`${sources.join(" · ")}. Only the roads in this journey are checked. An empty list is not an all-clear.`);
-    } finally {
-      if (lock) setBusy(false);
-    }
-  }
-
-  const loadRef = useRef(loadRoads);
-  loadRef.current = loadRoads;
-
-  // First check when the app opens, and again a moment after the roads of the journey change.
-  useEffect(() => {
-    if (!ready) return;
-    const timer = window.setTimeout(() => void loadRef.current(true, false), firstLoad.current ? 300 : 900);
-    firstLoad.current = false;
-    return () => window.clearTimeout(timer);
-  }, [ready, roadsKey, watching]);
-
-  useEffect(() => {
-    if (!ready || !saved.auto) return;
-    const id = window.setInterval(() => void loadRef.current(true, false), CHECK_EVERY_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible" && Date.now() - lastCheck.current > CHECK_EVERY_MS) {
-        void loadRef.current(true, false);
-      }
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [ready, saved.auto]);
-
-  async function refreshScreens() {
-    setSendMsg("");
-    await loadRoads(false, true);
-  }
-
-  /** The only way a height or trailer reaches the panel. A new trailer goes on the list here. */
   const [quickOpen, setQuickOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [mapStart, setMapStart] = useState<string>();
   const [mapAlt, setMapAlt] = useState(false);
+  // The phone's own Back goes one page up instead of leaving the app. An open window closes first; the map has its own way out.
+  const onBack = useRef(() => {});
+  onBack.current = () => {
+    if (mapOpen || quickOpen || qrOpen) {
+      window.history.pushState({ cab: page }, "");
+      if (mapOpen) return;
+      setQuickOpen(false);
+      setQuickId("");
+      setQrOpen(false);
+      return;
+    }
+    depth.current = Math.max(0, depth.current - 1);
+    setPage(above(page));
+  };
+  useEffect(() => {
+    const go = () => onBack.current();
+    window.addEventListener("popstate", go);
+    return () => window.removeEventListener("popstate", go);
+  }, []);
   const openMap = (route?: string, alt = false) => {
     setMapStart(route);
     setMapAlt(alt);
     setMapOpen(true);
   };
-  /** Resolves to "" once the height has gone out, else to what is wrong. The picture then shows what was sent,
+  /** The only way a height or trailer reaches the panel. A new trailer goes on the list here.
+   *  Resolves to "" once the height has gone out, else to what is wrong. The picture then shows what was sent,
    *  and goes back to the panel's own height if the panel reports another one. */
-  async function sendNow(over?: { id: string; spec: Spec; fromList: boolean }): Promise<string> {
-    const id = over ? over.id : draftId;
-    const spec = over ? over.spec : draft;
-    const isKnown = over ? over.fromList : !!known;
-    if (!spec) return draftId ? "Choose the feet and the inches first." : "Type the trailer number, or tap No trailer.";
+  async function sendNow({ id, spec, fromList: isKnown }: { id: string; spec: Spec; fromList: boolean }): Promise<string> {
     // A number this phone does not know may already be on the shared list.
     if (id && !isKnown) {
       const row = await shared.lookup(id);
       if (row) return `${id} is already on the shared list: ${heightText(row)}. Check it, then send again.`;
     }
     const noPanel = saved.hasPanel === false;
-    // The quick window never opens the Bluetooth list; the Send button on the Height page still may.
-    if (!noPanel && (!deviceRef.current?.gatt?.connected || !rxRef.current)) await reconnectFromTap(!over, true);
+    // Never opens the Bluetooth list.
+    if (!noPanel && (!deviceRef.current?.gatt?.connected || !rxRef.current)) await reconnectFromTap(false, true);
     const next: Sent = { feet: spec.feet, inches: spec.inches, trailer: id, fromList: isKnown };
     const changes = panelChanges.current;
     if (!noPanel) justSent.current = { next, until: Date.now() + SETTLE_MS };
@@ -765,11 +473,8 @@ export function CabApp() {
     setSaved((s) => ({
       ...s,
       sent: next,
-      // The quick window also leaves the Height page showing what was sent.
-      ...(over ? { trailer: id } : {}),
       trailers: isNew && !s.trailers[id] && Object.keys(s.trailers).length < MAX_TRAILERS ? { ...s.trailers, [id]: { feet: next.feet, inches: next.inches } } : s.trailers,
     }));
-    setBare(!id);
     shiftLog.sent({ trailer: id, feet: next.feet, inches: next.inches });
     return "";
   }
@@ -780,39 +485,18 @@ export function CabApp() {
     if (!linkRef.current || !rxRef.current || !deviceRef.current?.gatt?.connected) return Promise.resolve(false);
     return linkRef.current.send(kind, body, accept);
   }
-  /** What this connection last got, by kind. A new connection starts empty, so the panel then gets everything once. */
-  const delivered = useRef(new Map<string, { sig: string; at: number }>());
-  /** Send, unless this connection already got the same content (sig) less than maxAge ago: every message can redraw the panel. */
-  async function writeOnce(kind: "loc" | "feed" | "wx" | "settings", body: string, sig = body, maxAge = Infinity): Promise<boolean> {
-    const had = delivered.current.get(kind);
-    if (had && had.sig === sig && Date.now() - had.at < maxAge) return true;
-    const mark = { sig, at: Date.now() };
-    delivered.current.set(kind, mark);
-    let ok = false;
-    try {
-      ok = await writePanel(kind, body);
-      return ok;
-    } finally {
-      if (!ok && delivered.current.get(kind) === mark) delivered.current.delete(kind);
-    }
-  }
   function dropLink() {
-    delivered.current.clear();
     linkRef.current?.close();
     linkRef.current = null;
     rxRef.current = null;
     setPanelReady(false);
-    if (!lastTap.current || lastTap.current.sent) setPanelPage(null);
   }
 
-  /** The panel said which page it shows; it also changes page by itself and by its own buttons. */
-  function followPage(page: number) {
-    if (page !== 0 && page !== 1 && page !== 2) return;
-    const tap = lastTap.current;
-    if (tap && tap.page !== page && (!tap.sent || Date.now() - tap.at < PAGE_SETTLE_MS)) return;
-    lastTap.current = null;
-    setPanelPage(page);
-    setSaved((s) => (s.page === page ? s : { ...s, page }));
+  /** The panel shows nothing but height and trailer: from any other page (its own buttons) it is called back. */
+  function keepOnHeight(page: number) {
+    if (page === 0 || Date.now() - askedHeight.current < PAGE_SETTLE_MS) return;
+    askedHeight.current = Date.now();
+    void writePanel(PAGE_KIND, pageBody(0)).catch(() => undefined);
   }
 
   function applyFromPanel(part: string) {
@@ -825,14 +509,12 @@ export function CabApp() {
       text = `${head[0]}}`;
     }
     try {
-      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; loc?: unknown };
+      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number };
       if (typeof msg.fw === "string") {
         setFw(msg.fw);
         if (linkRef.current) linkRef.current.queues = fwAtLeast(msg.fw, FW_QUEUES);
       }
-      if (typeof msg.loc === "string") setPanelLoc(msg.loc);
-      else if (msg.loc && typeof msg.loc === "object") setPanelLoc(String((msg.loc as { name?: unknown }).name ?? ""));
-      if (typeof msg.page === "number") followPage(msg.page);
+      if (typeof msg.page === "number") keepOnHeight(msg.page);
       if (typeof msg.feet !== "number" || typeof msg.inches !== "number") return;
       const said: Echo = { feet: msg.feet, inches: msg.inches, trailer: String(msg.trailer ?? "") };
       linkRef.current?.echo(said);
@@ -1172,13 +854,11 @@ export function CabApp() {
     wantLink.current = false;
     forceChooser.current = false;
     justSent.current = null;
-    lastTap.current = null;
     const old = [deviceRef.current, attaching.current];
     deviceRef.current = null;
     attaching.current = null;
     dropLink();
     for (const device of old) device?.gatt?.disconnect?.();
-    setPanelPage(null);
     setNeedsTap(false);
     setFw("");
     setLinkStatus("off");
@@ -1200,8 +880,7 @@ export function CabApp() {
   /** The guide is part of Settings; when it ends, the main page is free again. */
   function goGuide(guide: GuideStep) {
     setLinkMsg("");
-    setTab("settings");
-    setMenuOpen(guide !== "done");
+    setPage(guide === "done" ? "home" : "guide");
     setSaved((s) => ({ ...s, guide }));
   }
 
@@ -1303,26 +982,7 @@ export function CabApp() {
     return () => window.clearInterval(timer);
   }, [ready, linkStatus, saved.pair]);
 
-  const settings = settingsBody(saved);
-
-  // After each (re)connect: send the weather place once, unless the panel already reports the same name.
-  useEffect(() => {
-    if (linkStatus !== "on") {
-      setPanelLoc(null);
-      return;
-    }
-    const loc = saved.loc;
-    if (!loc || !panelReady) return;
-    const timer = window.setTimeout(() => {
-      if (panelLocRef.current === loc.name) return;
-      void writeOnce("loc", locMessage(loc)).catch(() => undefined);
-    }, 2500);
-    return () => window.clearTimeout(timer);
-  }, [linkStatus, panelReady, saved.loc]);
-  const panelLocRef = useRef<string | null>(null);
-  panelLocRef.current = panelLoc;
-
-  // Weather: when the place changes, when the weather page opens (updateLocation), then every 10 minutes.
+  // Weather: when the place changes, then every 10 minutes. The phone looks where it is first, if it may.
   const locKey = saved.loc ? `${saved.loc.lat},${saved.loc.lon}` : "";
   const wxLoad = useRef(async () => {});
   wxLoad.current = async () => {
@@ -1339,35 +999,15 @@ export function CabApp() {
   useEffect(() => {
     if (!ready || !locKey) return;
     void wxLoad.current();
-    const id = window.setInterval(() => void wxLoad.current(), 10 * 60_000);
-    return () => window.clearInterval(id);
   }, [ready, locKey]);
-
-  // Firmware 3.7+: the panel no longer downloads on Wi-Fi; the app sends what it has.
-  // {"feed"} has the same shape as the /api/panel answer, {"wx"} the same as the Open-Meteo answer,
-  // so the panel reads them with the parsers it already has. Older panels never get these messages.
-  // Some phones never deliver the panel's answer whole, so its version stays unknown: send then too. Only a
-  // panel that says it is older goes without.
-  const appFeed = linkStatus === "on" && panelReady && (!fw || fwAtLeast(fw, FW_APP_FEED));
-  const feedBody = useMemo(() => {
-    if (roadsAt === "--") return "";
-    const ok = watch ? (watch.feed.closures || watch.feed.live ? 1 : 0) : feed ? (feed.live || feed.closures || feed.tfl ? 1 : 0) : 0;
-    const serious = [...new Set(report.variants.flatMap((v) => v.serious.map((h) => h.event.id)))].slice(0, 20);
-    return JSON.stringify({ feed: { ok, lines: lines.slice(0, 6), updated: roadsAt, serious } });
-  }, [lines, roadsAt, feed, report, watch?.feed.closures, watch?.feed.live]); // eslint-disable-line react-hooks/exhaustive-deps
-  const wxBody = wx?.raw ? JSON.stringify({ wx: { ...wx.raw, name: wx.place || "", upd: wx.upd } }) : "";
-  // The same forecast fetched again is not news, except when "in 1 hour" moves on to the next full hour.
-  const wxSig = wx?.raw ? JSON.stringify([wx.raw, wx.place, wxWindows(wx).next?.time]) : "";
+  const locate = useRef(async () => {});
+  locate.current = async () => ((await mayLocate()) ? updateLocation() : wxLoad.current());
   useEffect(() => {
-    if (!appFeed || !feedBody) return;
-    const timer = window.setTimeout(() => void writeOnce("feed", feedBody).catch(() => undefined), 1500);
-    return () => window.clearTimeout(timer);
-  }, [appFeed, feedBody]);
-  useEffect(() => {
-    if (!appFeed || !wxBody) return;
-    const timer = window.setTimeout(() => void writeOnce("wx", wxBody, wxSig, WX_RESEND_MS).catch(() => undefined), 2000);
-    return () => window.clearTimeout(timer);
-  }, [appFeed, wxBody]);
+    if (!ready) return;
+    void locate.current();
+    const id = window.setInterval(() => void locate.current(), 10 * 60_000);
+    return () => window.clearInterval(id);
+  }, [ready]);
 
   // Screen stays on while the app is in front (Settings > Screen). Chrome drops the lock when the app is hidden,
   // so it is asked for again each time the app comes back.
@@ -1397,37 +1037,18 @@ export function CabApp() {
     };
   }, [ready, saved.awake]);
 
-  const weatherBox = (
-    <div className="field">
-      <label>Weather location</label>
-      <p className="fine">
-        {saved.loc
-          ? `Weather location: ${saved.loc.name || `${saved.loc.lat}, ${saved.loc.lon}`}, set ${new Date(saved.loc.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`
-          : "No weather location yet."}
-      </p>
-      <div className="status-line">
-        <button type="button" className="solid" disabled={locBusy} onClick={() => void updateLocation()}>
-          {locBusy ? "Finding\u2026" : "Update location"}
-        </button>
-      </div>
-      {locMsg ? <p className="link-msg">{locMsg}</p> : null}
-    </div>
-  );
-
   function freshWx() {
     if (!wx || Date.now() - wx.at > 60_000) void wxLoad.current();
   }
 
   async function updateLocation() {
     setLocBusy(true);
-    setLocFailed(false);
-    setLocMsg("Finding where you are\u2026");
+    setLocMsg("");
     try {
       const pos = await currentPosition();
       const old = saved.loc;
       if (old?.name && metresBetween(old, pos) < SAME_PLACE_M) {
         setSaved((s) => (s.loc ? { ...s, loc: { ...s.loc, at: Date.now() } } : s));
-        setLocMsg(`Still at ${old.name}.`);
         freshWx();
         return;
       }
@@ -1436,45 +1057,21 @@ export function CabApp() {
       // A new position loads its own weather (locKey).
       if (old && old.lat === loc.lat && old.lon === loc.lon) freshWx();
       setSaved((s) => ({ ...s, loc }));
-      const sent = await writeOnce("loc", locMessage(loc)).catch(() => false);
-      setLocMsg(sent ? name ? `Sent to the panel: ${name}.` : "Position sent to the panel. No place name found nearby." : "Saved. It goes to the panel when it is linked.");
     } catch (err) {
       freshWx();
-      setLocFailed(true);
       setLocMsg(err instanceof Error ? err.message : "No location.");
     } finally {
       setLocBusy(false);
     }
   }
 
-  // Only a tap sends a page: opening the app or a new link leaves the panel on the page it shows.
-  useEffect(() => {
-    if (linkStatus !== "on" || !pageTap || pageTap.sent) return;
-    if (Date.now() - pageTap.at > PAGE_TAP_KEEP_MS) {
-      if (lastTap.current === pageTap) lastTap.current = null;
-      setPanelPage(null);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      writePanel(PAGE_KIND, pageBody(pageTap.page))
-        .then((ok) => {
-          if (!ok) return;
-          pageTap.sent = true;
-          pageTap.at = Date.now();
-        })
-        .catch(() => {
-          dropLink();
-          setLinkStatus("off");
-          setLinkMsg("Link dropped. Tap any button to reconnect.");
-        });
-    }, PAGE_TAP_MS);
-    return () => window.clearTimeout(timer);
-  }, [linkStatus, pageTap]);
+
 
   useEffect(() => {
     if (linkStatus !== "on" || !panelReady) return;
-    void writeOnce("settings", settings).catch(() => undefined);
-  }, [linkStatus, panelReady, settings]);
+    // The panel keeps its page turning setting: off, whatever an older version of the app had set.
+    void writePanel("settings", NO_TURNS).catch(() => undefined);
+  }, [linkStatus, panelReady]);
 
   useEffect(() => {
     if (linkStatus !== "on") return;
@@ -1488,161 +1085,21 @@ export function CabApp() {
     return () => window.clearInterval(timer);
   }, [linkStatus]);
 
-  function openTab(next: "height" | "roads" | "weather" | "settings") {
-    // Without a known panel a page button is no reason to open the Bluetooth list.
-    if (saved.pair) void reconnectFromTap(true);
-    setTab(next);
-    if (next === "settings") return;
-    const page = next === "height" ? 0 : next === "roads" ? 1 : 2;
-    const tap: PageTap = { page, at: Date.now(), sent: false };
-    lastTap.current = tap;
-    setPageTap(tap);
-    setPanelPage(page);
-    setSaved((s) => ({ ...s, page }));
-    if (next === "weather") {
-      // Opening the weather page also refreshes where the weather is for.
-      if (!locBusy) void updateLocation();
-    }
-  }
-
-  /* ---------- journeys and routes ---------- */
-
-  function hideEvent(ids: string[], serious: boolean) {
-    const id = ids[0];
-    if (serious && confirmHide !== id) {
-      setConfirmHide(id);
-      window.setTimeout(() => setConfirmHide((cur) => (cur === id ? null : cur)), 4000);
-      return;
-    }
-    setConfirmHide(null);
-    setSaved((s) => ({ ...s, muted: { ...s.muted, ...Object.fromEntries(ids.map((each) => [each, Date.now() + MUTE_MS])) } }));
-  }
-
-  function showEvent(id: string) {
-    setSaved((s) => {
-      const rest = { ...s.muted };
-      delete rest[id];
-      return { ...s, muted: rest };
-    });
-  }
-
-  function saveQuick() {
-    const parsed = parseLegs(saved.quick);
-    if (!parsed.legs.length || saved.journeys.length >= MAX_JOURNEYS) return;
-    const fresh: Journey = {
-      id: uid(),
-      name: (quickName.trim() || `Trip ${clockNow()}`).slice(0, 40),
-      variants: [{ id: uid(), name: "MAIN", text: saved.quick }],
-    };
-    setQuickName("");
-    setSaved((s) => ({ ...s, journeys: [...s.journeys, fresh], journeyId: fresh.id }));
-  }
-
-  function editJourney(id: string, change: (j: Journey) => Journey) {
-    setSaved((s) => ({ ...s, journeys: s.journeys.map((j) => (j.id === id ? change(j) : j)) }));
-  }
-
-  function editVariant(journeyId: string, variantId: string, change: (v: Variant) => Variant) {
-    editJourney(journeyId, (j) => ({ ...j, variants: j.variants.map((v) => (v.id === variantId ? change(v) : v)) }));
-  }
-
   function pickJourney(id: string) {
-    setConfirmDelete(false);
     setSaved((s) => ({ ...s, journeyId: id }));
-  }
-
-  function addJourney() {
-    if (saved.journeys.length >= MAX_JOURNEYS) return;
-    const fresh: Journey = { id: uid(), name: "New journey", variants: [{ id: uid(), name: "MAIN", text: "" }] };
-    setConfirmDelete(false);
-    setSaved((s) => ({ ...s, journeys: [...s.journeys, fresh], journeyId: fresh.id }));
-  }
-
-  function addExample() {
-    if (saved.journeys.length >= MAX_JOURNEYS) return;
-    const fresh = exampleJourney();
-    fresh.id = uid();
-    setConfirmDelete(false);
-    setSaved((s) => ({ ...s, journeys: [...s.journeys, fresh], journeyId: fresh.id }));
-  }
-
-  function removeJourney() {
-    if (saved.journeys.length < 2) return;
-    setEvents([]);
-    setSaved((s) => {
-      const rest = s.journeys.filter((j) => j.id !== journey.id);
-      return { ...s, journeys: rest, journeyId: rest[0].id };
-    });
-  }
-
-  function deleteJourney() {
-    if (confirmDelete) removeJourney();
-    setConfirmDelete(!confirmDelete);
   }
 
   function removeMapRoute(id: string) {
     const rest = loadRoutes().filter((r) => r.id !== id);
     if (!storeRoutes(rest)) return;
     setMapRoutes(rest);
-    pickJourney(rest[0] ? MAP_ID + rest[0].id : QUICK_ID);
+    pickJourney(rest[0] ? MAP_ID + rest[0].id : "");
   }
-
-  function addVariant() {
-    if (journey.variants.length >= MAX_VARIANTS) return;
-    const first = journey.variants[0];
-    const fresh: Variant = { id: uid(), name: `ALT ${journey.variants.length}`, text: first ? first.text : "" };
-    editJourney(journey.id, (j) => ({ ...j, variants: [...j.variants, fresh] }));
-  }
-
-  function removeVariant(variantId: string) {
-    editJourney(journey.id, (j) => (j.variants.length < 2 ? j : { ...j, variants: j.variants.filter((v) => v.id !== variantId) }));
-  }
-
-  const picked = report.variants[report.pick];
-  const main = report.variants[0];
-  // The list under the route rows follows the route the driver tapped; by default it is the recommended one.
-  const shown = report.variants.find((r) => r.variant.id === viewId) ?? picked;
-  const firstWhy = main?.serious[0];
-  const verdict: { tone: "idle" | "ok" | "warn" | "hot"; head: string; sub: string } = noRoads
-    ? {
-        tone: "idle",
-        head: "NO ROADS SET",
-        sub: quickOn ? "Add the roads of your trip above." : "Add the roads of this route above.",
-      }
-    : !feed
-    ? { tone: "idle", head: "NOT CHECKED YET", sub: "Tap Check roads." }
-    : report.allBlocked && report.variants.length === 1
-      ? {
-          tone: "hot",
-          head: "SERIOUS ISSUE ON ROUTE",
-          sub: firstWhy
-            ? `${firstWhy.event.road} ${hitPlace(firstWhy)} ${kindLabel(firstWhy.event)}${main.serious.length > 1 ? `, and ${main.serious.length - 1} more` : ""}.`
-            : "See the list below.",
-        }
-    : report.allBlocked
-      ? {
-          tone: "hot",
-          head: "ALL ROUTES AFFECTED",
-          sub: `Least bad: ${picked.variant.name}.${firstWhy ? ` ${firstWhy.event.road} ${hitPlace(firstWhy)} on ${main.variant.name}.` : ""}`,
-        }
-      : report.pick > 0
-        ? {
-            tone: "warn",
-            head: `USE ${picked.variant.name}`,
-            sub: firstWhy ? `${firstWhy.event.road} ${hitPlace(firstWhy)} ${kindLabel(firstWhy.event)} on ${main.variant.name}.` : `${main.variant.name} is affected.`,
-          }
-        : {
-            tone: "ok",
-            head: `${picked.variant.name}: NO SERIOUS ISSUE`,
-            sub: `${picked.hits.length} event${picked.hits.length === 1 ? "" : "s"} on this route.${hiddenEvents.length ? ` ${hiddenEvents.length} hidden by you.` : ""} An empty list is not an all-clear.`,
-          };
 
   const noPanel = saved.hasPanel === false;
-  const typedNotice = JSON.stringify([saved.journeyId, verdict, report.variants.map((r) => r.serious.map((h) => [h.event.id, h.event.where]))]);
-  const lit = noPanel ? saved.page : linkStatus === "on" ? panelPage : null;
   const guide = ready && saved.guide && saved.guide !== "done" ? saved.guide : null;
   // Someone who already uses the app and leaves Settings is done with the guide; the next time Settings is just Settings.
-  const guideLeft = !!guide && !(menuOpen && tab === "settings") && (!!saved.pair || !!sent || Object.keys(saved.trailers).length > 0);
+  const guideLeft = !!guide && page !== "guide" && (!!saved.pair || !!sent || Object.keys(saved.trailers).length > 0);
   useEffect(() => {
     if (guideLeft) setSaved((s) => ({ ...s, guide: "done" }));
   }, [guideLeft]);
@@ -1654,21 +1111,40 @@ export function CabApp() {
   };
 
   const badge = paused && linkStatus === "off" ? "paused" : linkStatus;
-  /** Shows what a tap does: crossed out = stop searching, blue = search again. Nothing to stop once connected. */
-  const searchToggle = (where: "" | " corner") =>
-    saved.pair && !needsTap && linkStatus !== "on" ? (
-      <button
-        type="button"
-        className={`search-toggle${where}`}
-        aria-label={paused ? "Search for the panel again" : "Stop searching for the panel"}
-        onClick={() => (paused ? startSearch(false) : stopSearch())}
-      >
-        <svg viewBox="0 0 32 32" aria-hidden="true">
-          {paused ? <circle cx="16" cy="16" r="15" fill="#1f6fe0" /> : null}
-          <path d="M7 7l10 10-5 4V3l5 4L7 17" transform={paused ? "translate(5.2 5.2) scale(.9)" : "translate(6.4 6.4) scale(.8)"} fill="none" stroke={paused ? "#fff" : "#f3efe4"} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-          {paused ? null : <path d="M6.5 6.5l19 19M29.5 16a13.5 13.5 0 1 1-27 0a13.5 13.5 0 1 1 27 0" fill="none" stroke="#e0463a" strokeWidth="3" />}
-        </svg>
+  const searching = saved.pair && !needsTap && linkStatus !== "on";
+  const toggle = (label: string, on: boolean, change: (s: Saved) => Partial<Saved>) => (
+    <div className="toggle">
+      <strong>{label}</strong>
+      <button type="button" className={on ? "ghost switch on" : "ghost switch"} aria-label={label} aria-pressed={on} onClick={() => setSaved((s) => ({ ...s, ...change(s) }))}>
+        {on ? "On" : "Off"}
       </button>
+    </div>
+  );
+  const line = (label: string, value: string, act: () => void, on = false) => (
+    <button key={label} type="button" className={on ? "menu-line on" : "menu-line"} onClick={act}>
+      <b>{label}</b>
+      <span>{value}</span>
+      <i aria-hidden="true">{"\u203a"}</i>
+    </button>
+  );
+  const count = Object.keys(saved.trailers).length;
+  const picture = (
+    <Picture
+      p={{ imperial: height.imperial, trailer: sent?.trailer ?? "", fromList: sent?.fromList ?? false, heightSet: !!sent }}
+      pic={saved.pic}
+      turning={page === "home"}
+      watch={watch}
+      wx={wx}
+      log={shiftLog.log}
+      now={now.getTime()}
+      onQuick={() => setQuickOpen(true)}
+    />
+  );
+  const mismatch =
+    sent?.trailer && listed && (listed.feet !== sent.feet || listed.inches !== sent.inches) ? (
+      <p className="link-msg warn" role="alert">
+        {noPanel ? "Shown" : "Panel"}: {heightText(sent)}. List: {sent.trailer} is {heightText(listed)}. Check it, then {noPanel ? "enter it" : "send"} again.
+      </p>
     ) : null;
 
   return (
@@ -1682,696 +1158,118 @@ export function CabApp() {
         void reconnectFromTap(false);
       }}
     >
-      <div className={menuOpen ? "cab-wrap open" : "cab-wrap"}>
-        <section className="top">
-          <div className="wordmark">
-            <div>
-              <h1>
-                Cab <span>Card</span>
-              </h1>
-            </div>
-            <button
-              type="button"
-              className={`link-badge ${badge}`}
-              aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : paused ? "Search stopped, tap to search again" : "Panel not connected, tap to connect"}
-              title={linkMsg || undefined}
-              hidden={noPanel}
-              onClick={tapLink}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <span>{badge === "on" || badge === "paused" ? "" : badge === "connecting" ? "\u2026" : "!"}</span>
-            </button>
-            {searchToggle("")}
-          </div>
-          <button
-            type="button"
-            className={`link-badge corner ${badge}`}
-            aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : paused ? "Search stopped, tap to search again" : "Panel not connected, tap to connect"}
-            title={linkMsg || undefined}
-            hidden={noPanel}
-            onClick={tapLink}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span>{badge === "on" || badge === "paused" ? "" : badge === "connecting" ? "\u2026" : "!"}</span>
-          </button>
-          {searchToggle(" corner")}
-          <PanelDeck
-            payload={payload}
-            onPage={(page) => openTab(page === 0 ? "height" : page === 1 ? "roads" : "weather")}
-            weather={{ wx, place: wx ? wx.place : (saved.loc?.name ?? ""), hasLoc: !!saved.loc || !!wx }}
-            tools={{
-              busy,
-              settingsOn: tab === "settings" && menuOpen,
-              onRefresh: () => void refreshScreens(),
-              onQuick: () => setQuickOpen(true),
-              onSettings: () => {
-                if (tab === "settings" && menuOpen) setMenuOpen(false);
-                else {
-                  openTab("settings");
-                  setMenuOpen(true);
-                }
-              },
-            }}
-          />
-          {sent?.trailer && listed && (listed.feet !== sent.feet || listed.inches !== sent.inches) ? (
-            <p className="link-msg warn" role="alert">
-              Panel: {heightText(sent)}. List: {sent.trailer} is {heightText(listed)}. Check it, then send again.
-            </p>
-          ) : null}
-          {lit === 2 && !menuOpen && locFailed ? (
-            <p className="link-msg warn" role="alert">
-              {locMsg}
-            </p>
-          ) : null}
-          <div className="pages" role="tablist">
-            {(
-              [
-                ["height", "Height", 0],
-                ["roads", "Roads", 1],
-                ["weather", "Weather", 2],
-              ] as const
-            ).map(([key, label, page]) => (
-              <div key={key} className="page-col">
-                <button type="button" role="tab" aria-selected={lit === page} className={lit === page ? `menu-tab ${key} on` : `menu-tab ${key}`} onClick={() => openTab(key)}>
-                  {label}
+      {page === "home" ? (
+        <div className="home">
+          <div className="home-top">
+            <h1>
+              Cab <span>Card</span>
+            </h1>
+            <div className="icons">
+              {searching ? (
+                <button type="button" className="search-toggle" aria-label={paused ? "Search for the panel again" : "Stop searching for the panel"} onClick={() => (paused ? startSearch(false) : stopSearch())}>
+                  {/* What a tap does: crossed out = stop searching, blue = search again. */}
+                  <svg viewBox="0 0 32 32" aria-hidden="true">
+                    {paused ? <circle cx="16" cy="16" r="15" fill="#1f6fe0" /> : null}
+                    <path d="M7 7l10 10-5 4V3l5 4L7 17" transform={paused ? "translate(5.2 5.2) scale(.9)" : "translate(6.4 6.4) scale(.8)"} fill="none" stroke={paused ? "#fff" : "#f3efe4"} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                    {paused ? null : <path d="M6.5 6.5l19 19M29.5 16a13.5 13.5 0 1 1-27 0a13.5 13.5 0 1 1 27 0" fill="none" stroke="#e0463a" strokeWidth="3" />}
+                  </svg>
                 </button>
+              ) : null}
+              {noPanel ? null : (
                 <button
                   type="button"
-                  className={tab === key && menuOpen ? "edit-btn on" : "edit-btn"}
-                  onClick={() => {
-                    if (tab === key && menuOpen) setMenuOpen(false);
-                    else {
-                      openTab(key);
-                      setMenuOpen(true);
-                    }
-                  }}
+                  className={`icon link ${badge}`}
+                  aria-label={linkStatus === "on" ? "Panel connected" : linkStatus === "connecting" ? "Connecting to the panel" : paused ? "Search stopped, tap to search again" : "Panel not connected, tap to connect"}
+                  title={linkMsg || undefined}
+                  onClick={tapLink}
                 >
-                  {tab === key && menuOpen ? "Close" : "Set"}
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  {badge === "off" ? <span>!</span> : null}
                 </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className={tab === "time" && menuOpen ? "menu-tab time on" : "menu-tab time"}
-              aria-expanded={tab === "time" && menuOpen}
-              onClick={() => {
-                // Only in the app: the page on the panel stays as it is.
-                setMenuOpen(!(tab === "time" && menuOpen));
-                setTab("time");
-              }}
-            >
-              Time
-              {service ? (
-                <i className={service === "soon" ? "service-sign soon" : "service-sign"} role="img" aria-label="Unit service due">
-                  !
-                </i>
-              ) : null}
-            </button>
+              )}
+              <button type="button" className="icon" aria-label="Settings" onClick={() => open("settings")}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3.1" />
+                  <path d="M10 2.5h4l.6 2.9 2 1.2 2.8-1 2 3.5-2.2 1.9v2l2.2 1.9-2 3.5-2.8-1-2 1.2-.6 2.9h-4l-.6-2.9-2-1.2-2.8 1-2-3.5 2.2-1.9v-2L2.6 9.1l2-3.5 2.8 1 2-1.2z" strokeLinejoin="round" />
+                </svg>
+              </button>
+            </div>
           </div>
-          {saved.pair && needsTap && linkStatus !== "on" && !menuOpen ? (
-            <button type="button" className="solid connect-now" onClick={tapLink}>
+          {picture}
+          {mismatch}
+          {saved.pair && needsTap && linkStatus !== "on" ? (
+            <button type="button" className="ghost wide-key" onClick={tapLink}>
               Connect to the panel
             </button>
           ) : null}
-        </section>
-
-        {qrOpen ? <InviteQr team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setQrOpen(false)} /> : null}
-        {mapOpen ? <RouteMap now={sent} team={shared.state === "bad-code" ? "" : shared.view.code} start={mapStart} alt={mapAlt} leaveMs={saved.leaveMs ?? null} onClose={(route) => {
-          const routes = loadRoutes();
-          setMapRoutes(routes);
-          setMapOpen(false);
-          if (route && routes.some((r) => r.id === route)) pickJourney(MAP_ID + route);
-        }} /> : null}
-        {quickOpen ? (
-          <QuickEntry
-            start={sent?.trailer ?? ""}
-            sending={!noPanel}
-            trailers={saved.trailers}
-            tractor={saved.tractor}
-            onId={setQuickId}
-            onOk={(over) => sendNow(over)}
-            onClose={() => {
-              setQuickOpen(false);
-              setQuickId("");
-            }}
-          />
-        ) : null}
-        {menuOpen ? (
-        <section className="panel">
-          <button type="button" className="menu-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
-            {"\u2715"}
+          <button type="button" className="solid wide-key change-trailer" onClick={() => setQuickOpen(true)}>
+            {sent ? "Change trailer" : "Enter trailer"}
           </button>
-
-          {tab === "height" && (
-            <div className="sheet height">
-              <h2>Height page</h2>
-              <div className="field">
-                <label htmlFor="trailer">Trailer ID</label>
-                <input
-                  id="trailer"
-                  value={saved.trailer}
-                  maxLength={10}
-                  autoCapitalize="characters"
-                  autoComplete="off"
-                  placeholder="C12345"
-                  enterKeyHint="send"
-                  onKeyDown={(e) => {
-                    // The keyboard's key sends the height; it never jumps to another field.
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      (e.target as HTMLInputElement).blur();
-                      void sendNow().then(setSendMsg);
-                    }
-                  }}
-                  onChange={(e) => {
-                    setSendMsg("");
-                    setPick(NO_PICK);
-                    setBare(false);
-                    setSaved((s) => ({ ...s, trailer: trailerId(e.target.value) }));
-                  }}
-                />
-                <div className="status-line">
-                  <button
-                    type="button"
-                    className={noTrailer ? "chip on" : "chip"}
-                    onClick={() => {
-                      setSendMsg("");
-                      setBare(true);
-                      setSaved((s) => ({ ...s, trailer: "" }));
-                    }}
-                  >
-                    No trailer
-                  </button>
-                </div>
-              </div>
-              <HeightChips
-                feet={draft ? draft.feet : draftId ? pick.feet : null}
-                inches={draft ? draft.inches : draftId ? pick.inches : null}
-                locked={!!known || !draftId}
-                onFeet={(feet) => setPick((p) => ({ ...p, feet }))}
-                onInches={(inches) => setPick((p) => ({ ...p, inches }))}
-              />
-              {known ? <p className="fine">Locked: from the trailer list.</p> : null}
-              {noTrailer ? <p className="fine">Truck only. Change it in Settings.</p> : null}
-              <div className="field send-bar">
-                <p className="send-preview">{draftLine}</p>
-                <p className="fine">
-                  {noPanel ? "Showing now" : "On the panel now"}: {sent ? `${sent.trailer || "no trailer"} \u2192 ${heightText(sent)}${sent.fromList ? " (from list)" : ""}` : noPanel ? "nothing yet" : "not sent yet"}.
-                  {draftSame ? " Same as above." : ""}
-                </p>
-                <div className="shift-row">
-                  <button type="button" className="solid" disabled={!draft} onClick={() => void sendNow().then(setSendMsg)}>
-                    {noPanel ? "Show" : "Send"}
-                  </button>
-                </div>
-                {sendMsg ? <p className="link-msg">{sendMsg}</p> : null}
-              </div>
-            </div>
-          )}
-
-          {tab === "time" && <TimeSheet data={shiftLog} shared={sharedCard} onSharedDone={() => setSharedCard(null)} />}
-
-          {tab === "weather" && (
-            <div className="sheet weather">
-              <h2>Weather page</h2>
-              {weatherBox}
-            </div>
-          )}
-
-          {tab === "roads" && (
-            <div className="sheet roads">
-              <h2>Roads page</h2>
-              <div className="chips">
-                {mapRoutes.map((r) => (
-                  <button key={r.id} type="button" className={r.id === watching ? "chip on" : "chip"} onClick={() => pickJourney(MAP_ID + r.id)}>
-                    {r.name}
-                  </button>
-                ))}
-                <button type="button" className={mapRoutes.length ? "chip" : "solid"} onClick={() => openMap()}>
-                  + New route on map
-                </button>
-              </div>
-              {watch ? (
-                <>
-                  <LeaveAt leaveMs={saved.leaveMs ?? null} planned={watch.when.planned} endMs={watch.when.endMs} onChange={(leaveMs) => setSaved((s) => ({ ...s, leaveMs }))} />
-                  <MapWatchSheet watch={watch} now={sent} onPick={pickWay} onMap={() => openMap(watching)} onAlt={() => openMap(watching, true)} onDelete={() => removeMapRoute(watching)} />
-                  {!watch.state.checking && Object.values(watch.state.missing).some(Boolean) ? (
-                    <button type="button" className="solid" onClick={watch.closures.again}>
-                      Try again
-                    </button>
-                  ) : null}
-                </>
-              ) : null}
-              {mapRoutes.length ? <p className="step">Typed routes</p> : null}
-              <div className="chips">
-                <button type="button" className={quickOn ? "chip on" : "chip"} onClick={() => pickJourney(QUICK_ID)}>
-                  Quick trip
-                </button>
-                {saved.journeys.map((j) => (
-                  <button key={j.id} type="button" className={!watch && !quickOn && j.id === journey.id ? "chip on" : "chip"} onClick={() => pickJourney(j.id)}>
-                    {j.name}
-                  </button>
-                ))}
-              </div>
-
-              {watch ? null : (() => {
-                const variant = journey.variants.find((v) => v.id === shown?.variant.id) ?? journey.variants[0];
-                const write = (value: string) =>
-                  quickOn ? setSaved((s) => ({ ...s, quick: value })) : editVariant(journey.id, variant.id, (v) => ({ ...v, text: value }));
-                const editing = editRoute || !variant.text.trim();
-                return (
-                  <>
-                    {editing ? (
-                      <>
-                        {picking ? null : <p className="step">{journey.variants.length > 1 ? `Roads of ${variant.name}, in order` : "Roads, in order"}</p>}
-                        <RouteEditor key={variant.id} text={variant.text} onChange={(value) => { setEditRoute(true); write(value); }} onEditing={setPicking} />
-                      </>
-                    ) : (
-                      <div className="shift-row">
-                        <span className="leg-line">{parseLegs(variant.text).legs.map((leg) => leg.road).join(" → ") || "Not readable"}</span>
-                        <button type="button" className="ghost" onClick={() => setEditRoute(true)}>
-                          Change
-                        </button>
-                        {!quickOn && saved.journeys.length > 1 ? <DeleteButton key={journey.id} onDelete={removeJourney} /> : null}
-                      </div>
-                    )}
-                    {editing && !picking && variant.text.trim() ? (
-                      <>
-                        {quickOn ? (
-                          <div className="shift-row under">
-                            <input aria-label="Name to save this trip under" value={quickName} maxLength={40} placeholder="Name, to keep it" onChange={(e) => setQuickName(e.target.value)} />
-                            <button type="button" className="ghost" disabled={!parseLegs(saved.quick).legs.length || saved.journeys.length >= MAX_JOURNEYS} onClick={saveQuick}>
-                              Keep
-                            </button>
-                          </div>
-                        ) : null}
-                        <div className="status-line">
-                          {quickOn ? (
-                            <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, quick: "" }))}>
-                              Clear
-                            </button>
-                          ) : null}
-                          <button type="button" className="ghost" onClick={() => setEditRoute(false)}>
-                            Done
-                          </button>
-                        </div>
-                      </>
-                    ) : null}
-                  </>
-                );
-              })()}
-
-              {picking || watch ? null : (
-              <>
-              <TripHours trip={saved.trip} onChange={(trip) => setSaved((s) => ({ ...s, trip }))} />
-
-              <div className="status-line">
-                <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, onlySerious: !s.onlySerious }))}>
-                  {saved.onlySerious ? "Serious only" : "All events"}
-                </button>
-                <button type="button" className="solid" disabled={busy} onClick={() => void loadRoads()}>
-                  {busy ? "Checking…" : "Check roads"}
-                </button>
-              </div>
-
-              {verdict.tone === "hot" ? (
-                <Notice key={typedNotice} id={typedNotice} head={verdict.head} className="verdict hot">
-                  <strong>{verdict.head}</strong>
-                  <p>{verdict.sub}</p>
-                </Notice>
-              ) : (
-                <div className={`verdict ${verdict.tone}`}>
-                  <strong>{verdict.head}</strong>
-                  <p>{verdict.sub}</p>
-                </div>
-              )}
-              <p className="fine">
-                {checkedAt ? `Checked ${checkedAt}. ` : ""}
-                {roadNote}
-              </p>
-
-              {report.variants.length > 1 ? (
-                <div className="route-list">
-                  {report.variants.map((r, index) => (
-                    <button
-                      type="button"
-                      key={r.variant.id}
-                      aria-pressed={r === shown}
-                      className={r === shown ? "route-row on" : "route-row"}
-                      onClick={() => setViewId(r.variant.id)}
-                    >
-                      <b>{r.variant.name}</b>
-                      <span>
-                        {r.serious.length} serious · {r.hits.length - r.serious.length} other
-                      </span>
-                      {index === report.pick && feed ? <i>{report.allBlocked ? "LEAST BAD" : "USE"}</i> : null}
-                    </button>
-                  ))}
-                  <p className="fine">
-                    {shown === picked
-                      ? `${shown.variant.name}.`
-                      : `${shown.variant.name}. Panel follows ${picked.variant.name}.`}
-                  </p>
-                </div>
-              ) : null}
-
-              {shown && shown.errors.length && !noRoads ? (
-                <p className="link-msg warn">
-                  One road is not readable, so it is not checked. Tap Change above.
-                </p>
-              ) : null}
-
-              {feed && shown && !noRoads && shown.hits.length === 0 ? (
-                <p className="fine">Nothing on {shown.variant.name}. Not an all-clear.</p>
-              ) : null}
-              {shown?.hits.map((h) => (
-                <article key={h.event.id} className={h.serious ? "event serious" : "event"}>
-                  <strong>
-                    {h.event.road} · {kindLabel(h.event)}
-                    {h.placed ? "" : " · place unknown"}
-                  </strong>
-                  <p>{hitPlace(h)}</p>
-                  {h.event.detail ? <p>{h.event.detail}</p> : null}
-                  <button type="button" className="ghost small" onClick={() => hideEvent(h.ids, h.serious)}>
-                    {confirmHide === h.event.id ? "This is a closure. Tap again to hide" : "Not mine"}
-                  </button>
-                </article>
-              ))}
-              {saved.onlySerious && feed ? <p className="fine">Only reasons to change route.</p> : null}
-
-              {hiddenEvents.length ? (
-                <details className="off">
-                  <summary>Hidden by you ({hiddenEvents.length})</summary>
-                  {hiddenEvents.map((event) => (
-                    <article key={event.id} className="event">
-                      <strong>
-                        {event.road} · {kindLabel(event)}
-                      </strong>
-                      <p>{placeOf(event)}</p>
-                      <button type="button" className="ghost small" onClick={() => showEvent(event.id)}>
-                        Show again
-                      </button>
-                    </article>
-                  ))}
-                </details>
-              ) : null}
-
-              {report.off.length ? (
-                <details className="off">
-                  <summary>Not on your route ({report.off.length})</summary>
-                  {report.off.slice(0, 40).map((event) => (
-                    <article key={event.id} className="event">
-                      <strong>
-                        {event.road} · {kindLabel(event)}
-                      </strong>
-                      <p>{placeOf(event)}</p>
-                    </article>
-                  ))}
-                  {report.off.length > 40 ? <p className="fine">and {report.off.length - 40} more.</p> : null}
-                </details>
-              ) : null}
-              </>
-              )}
-            </div>
-          )}
-
-          {tab === "settings" && (
-            <div className="sheet settings">
-              {guide ? (
-                <SetupGuide
-                  step={guide}
-                  phone={saved.phone ?? thisPhone()}
-                  hasPanel={saved.hasPanel}
-                  code={panelCode(saved.pair?.name)}
-                  connecting={linkStatus === "connecting"}
-                  message={linkStatus === "off" ? linkMsg : ""}
-                  teamCode={shared.view.code}
-                  named={!!shared.view.name}
-                  onPhone={(phone) => setSaved((s) => ({ ...s, phone }))}
-                  onHasPanel={(yes) => {
-                    setHasPanel(yes);
-                    const iphone = (saved.phone ?? thisPhone()) === "iphone";
-                    goGuide(yes ? (linkStatus === "on" ? "mine" : hasBluetooth() ? "connect" : "browser") : iphone && !fromIcon() ? "icon" : shared.view.code && shared.view.name ? "ready" : "team");
-                  }}
-                  onStep={goGuide}
-                  onConnect={(all) => void pairNew(all)}
-                  onChange={() => {
-                    goGuide("connect");
-                    changePanel();
-                  }}
-                  onJoin={shared.join}
-                  onTrailer={() => setQuickOpen(true)}
-                />
-              ) : null}
-              <button type="button" className="solid invite-open" onClick={() => setQrOpen(true)}>
-                Show QR code for another driver
+          <div className="now-cards">
+            <RoadsCard watch={watch} saved={mapRoutes.length} onTap={() => open("roads")} />
+            <TimeCard log={shiftLog.log} now={now.getTime()} onTap={() => open("time")} />
+            <WeatherCard wx={wx} place={wx?.place ?? saved.loc?.name ?? ""} busy={locBusy} trouble={locMsg} now={now.getTime()} onTap={() => void updateLocation()} />
+          </div>
+        </div>
+      ) : (
+        <div className="sub">
+          <div className="side">
+            {picture}
+            <div className="back">
+              <button type="button" className="ghost" onClick={back}>
+                {"\u2039"} Back
               </button>
-              <details className="group">
-                <summary>Journeys</summary>
-                <div className="group-body">
-              <div className="chips">
-                {saved.journeys.map((j) => (
-                  <button key={j.id} type="button" className={!quickOn && j.id === journey.id ? "chip on" : "chip"} onClick={() => pickJourney(j.id)}>
-                    {j.name}
-                  </button>
-                ))}
-              </div>
-              {quickOn ? (
-                <p className="fine">
-                  Quick trip active (edit on Roads).
-                </p>
-              ) : (
+              <h2>{TITLES[page]}</h2>
+            </div>
+          </div>
+          <div className={`body ${page}`} key={page}>
+            {mismatch}
+            {page === "time" ? <TimeSheet data={shiftLog} shared={sharedCard} onSharedDone={() => setSharedCard(null)} /> : null}
+
+            {page === "roads" ? (
               <>
-              <div className="field">
-                <label htmlFor="journey-name">Journey name</label>
-                <input
-                  id="journey-name"
-                  value={journey.name}
-                  maxLength={40}
-                  onChange={(e) => editJourney(journey.id, (j) => ({ ...j, name: e.target.value }))}
-                />
-              </div>
-              {journey.variants.map((variant, index) => {
-                return (
-                  <div key={variant.id} className="variant">
-                    <div className="shift-row">
-                      <input
-                        aria-label="Route name"
-                        value={variant.name}
-                        maxLength={11}
-                        onChange={(e) => editVariant(journey.id, variant.id, (v) => ({ ...v, name: e.target.value.toUpperCase() }))}
-                      />
-                      {index > 0 ? (
-                        <button type="button" className="ghost" onClick={() => removeVariant(variant.id)}>
-                          Remove
+                {watch ? (
+                  <>
+                    <div className="menu-line on">
+                      <b>{watch.route.name}</b>
+                      <span>watching</span>
+                    </div>
+                    <MapWatchSheet watch={watch} now={sent} onPick={pickWay} onMap={() => openMap(watching)} onAlt={() => openMap(watching, true)} onDelete={() => removeMapRoute(watching)}>
+                      <LeaveAt leaveMs={saved.leaveMs} planned={watch.when.planned} endMs={watch.when.endMs} onChange={(leaveMs) => setSaved((s) => ({ ...s, leaveMs }))} />
+                      {!watch.state.checking && Object.values(watch.state.missing).some(Boolean) ? (
+                        <button type="button" className="solid" onClick={watch.closures.again}>
+                          Try again
                         </button>
                       ) : null}
-                    </div>
-                    <p className="fine">{variant.text.split("\n").filter((line) => line.trim()).join(" · ") || "No roads yet."}</p>
-                  </div>
-                );
-              })}
-              <div className="status-line">
-                <button type="button" className="solid" disabled={journey.variants.length >= MAX_VARIANTS} onClick={addVariant}>
-                  Add alternative
-                </button>
-                <button type="button" className="ghost" disabled={saved.journeys.length >= MAX_JOURNEYS} onClick={addJourney}>
-                  New journey
-                </button>
-              </div>
-              <div className="status-line">
-                <button type="button" className="ghost" disabled={saved.journeys.length >= MAX_JOURNEYS} onClick={addExample}>
-                  Add example
-                </button>
-                <button type="button" className="ghost" disabled={saved.journeys.length < 2} onClick={deleteJourney}>
-                  {confirmDelete ? "Tap again to delete" : "Delete journey"}
-                </button>
-              </div>
-              </>
-              )}
-<p className="fine">Pick the roads on the Roads page. The first route is the one you want to use. If it is blocked, the panel says to use the next clear one.</p>
-
-              <div className="toggle">
-                <div>
-                  <strong>Check every 5 minutes</strong>
-                </div>
-                <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, auto: !s.auto }))}>
-                  {saved.auto ? "On" : "Off"}
-                </button>
-              </div>
-              <div className="toggle">
-                <div>
-                  <strong>Delays change the route</strong>
-                  <p className="fine">
-                    On: any delay counts too.
-                  </p>
-                </div>
-                <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, delaysSerious: !s.delaysSerious }))}>
-                  {saved.delaysSerious ? "On" : "Off"}
-                </button>
-              </div>
-              <div className="toggle">
-                <div>
-                  <strong>Show events with an unclear place</strong>
-                </div>
-                <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, showUnplaced: !s.showUnplaced }))}>
-                  {saved.showUnplaced ? "On" : "Off"}
-                </button>
-              </div>
-                </div>
-              </details>
-              <details className="group">
-                <summary>Page rotation</summary>
-                <div className="group-body">
-              <div className="toggle">
-                <div>
-                  <strong>Switch pages by itself</strong>
-                  <p className="fine">
-                    {"Height \u2192 roads \u2192 weather \u2192 height."}
-                  </p>
-                </div>
-                <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, rotOn: !s.rotOn }))}>
-                  {saved.rotOn ? "On" : "Off"}
-                </button>
-              </div>
-              <div className="field">
-                <label>Height page stays (minutes)</label>
-                <div className="chips">
-                  {ROT_MAIN.map((n) => (
-                    <button key={n} type="button" className={saved.rotMain === n ? "chip on" : "chip"} onClick={() => setSaved((s) => ({ ...s, rotMain: n }))}>
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="field">
-                <label>Road issues stay (minutes)</label>
-                <div className="chips">
-                  {ROT_ROAD.map((n) => (
-                    <button key={n} type="button" className={saved.rotRoad === n ? "chip on" : "chip"} onClick={() => setSaved((s) => ({ ...s, rotRoad: n }))}>
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="field">
-                <label>Weather page stays (minutes)</label>
-                <div className="chips">
-                  {ROT_WEATHER.map((n) => (
-                    <button key={n} type="button" className={saved.rotWeather === n ? "chip on" : "chip"} onClick={() => setSaved((s) => ({ ...s, rotWeather: n }))}>
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {weatherBox}
-                </div>
-              </details>
-              <details className="group">
-                <summary>Panel</summary>
-                <div className="group-body">
-              <p className="fine">
-                {noPanel ? "Used without a panel." : saved.pair ? `Saved panel: ${saved.pair.name}.` : "No panel saved yet."}{" "}
-                {noPanel ? "" : linkStatus === "on" ? "Connected." : linkStatus === "connecting" ? "Connecting…" : "Not connected."}
-              </p>
-              {bleDiag.length ? (
-                <p className="fine ble-diag">
-                  {typeof window !== "undefined" && window.matchMedia?.("(display-mode: standalone)").matches ? "App icon. " : "Browser tab. "}
-                  {bleDiag.map((line, i) => (
-                    <span key={i} style={{ display: "block" }}>
-                      {line}
-                    </span>
-                  ))}
-                </p>
-              ) : null}
-              <div className="status-line">
-                {noPanel ? (
-                  <button
-                    type="button"
-                    className="solid"
-                    onClick={() => {
-                      setHasPanel(true);
-                      goGuide(hasBluetooth() ? "connect" : "browser");
-                    }}
-                  >
-                    I have a panel now
-                  </button>
-                ) : saved.pair ? (
-                  <>
-                    {linkStatus !== "on" ? (
-                      <button type="button" className="solid" onClick={tapLink}>
-                        {linkStatus === "connecting" ? "Connecting\u2026" : "Connect saved"}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="ghost"
-                      onClick={() => {
-                        if (!confirmChange) {
-                          setConfirmChange(true);
-                          window.setTimeout(() => setConfirmChange(false), 4000);
-                          return;
-                        }
-                        setConfirmChange(false);
-                        changePanel();
-                      }}
-                    >
-                      {confirmChange ? "Tap again to forget this panel" : "Change panel"}
-                    </button>
+                    </MapWatchSheet>
                   </>
                 ) : (
-                  <button type="button" className="solid" onClick={() => void pairNew()}>
-                    {linkStatus === "connecting" ? "Connecting\u2026" : "Connect a panel"}
-                  </button>
+                  <p className="fine lead">{mapRoutes.length ? "Tap the route you drive. Its closures are watched from then on." : "Draw your route on the map once and save it. Its closures are watched from then on."}</p>
                 )}
-                {!noPanel && linkStatus !== "on" && hasBluetooth() ? (
-                  <button type="button" className="ghost" onClick={() => void pairNew(true)}>
-                    Show all Bluetooth devices
-                  </button>
-                ) : null}
-                {!noPanel && !saved.pair ? (
-                  <button type="button" className="ghost" onClick={() => setHasPanel(false)}>
-                    Use without a panel
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => {
-                    goGuide("ask");
-                  }}
-                >
-                  Setup guide
+                {mapRoutes.filter((r) => r.id !== watching).map((r) => line(r.name, "", () => pickJourney(MAP_ID + r.id)))}
+                <button type="button" className={watch ? "ghost wide-key" : "solid wide-key"} onClick={() => openMap()}>
+                  + New route
                 </button>
-              </div>
-              <p className="fine">
-                
-                {fw ? ` Panel software ${fw}.` : ""}
-              </p>
-                </div>
-              </details>
-              <details className="group">
-                <summary>Trailer list</summary>
-                <div className="group-body">
-              <SharedPanel sync={shared} />
-              <p className="fine">
-                Heights here are locked on the Height page.
-              </p>
-              <div className="field">
-                <label>Truck without a trailer</label>
-                <p className="fine">Used when no trailer ID is typed. Now {heightText(saved.tractor)}.</p>
-              </div>
-              <HeightChips
-                feet={saved.tractor.feet}
-                inches={saved.tractor.inches}
-                locked={false}
-                onFeet={(feet) => setSaved((s) => ({ ...s, tractor: clampHeight(feet, s.tractor.inches) }))}
-                onInches={(inches) => setSaved((s) => ({ ...s, tractor: clampHeight(s.tractor.feet, inches) }))}
-              />
+              </>
+            ) : null}
+
+            {page === "settings" ? (
+              <>
+                {line("Trailer list", `${count} trailer${count === 1 ? "" : "s"}`, () => open("trailers"))}
+                {line("Panel", noPanel ? "none" : linkStatus === "on" ? "connected" : "not connected", () => open("panel"))}
+                {line("Invite a driver", "QR code", () => setQrOpen(true))}
+                {line("Team and name", !shared.view.code ? "not shared" : shared.state === "bad-code" ? "wrong code" : "shared", () => open("team"))}
+                {line("Picture", saved.pic.every ? `changes every ${picTime(saved.pic.every)}` : "height only", () => open("picture"))}
+                {line("Road warnings", saved.onlySerious ? "closures only" : "all", () => open("warnings"))}
+                {line("Screen", saved.awake ? "stays on" : "may sleep", () => open("screen"))}
+              </>
+            ) : null}
+
+            {page === "trailers" ? (
+              <>
+
               <div className="field">
                 <label htmlFor="new-trailer">Add a trailer</label>
                 <input
@@ -2444,39 +1342,197 @@ export function CabApp() {
                 </label>
               </div>
               {listMsg ? <p className="link-msg">{listMsg}</p> : null}
-                </div>
-              </details>
-              <details className="group">
-                <summary>Screen</summary>
-                <div className="group-body">
-                  <div className="toggle">
-                    <div>
-                      <strong>Keep the screen on</strong>
-                    </div>
-                    <button type="button" className="ghost" onClick={() => setSaved((s) => ({ ...s, awake: !s.awake }))}>
-                      {saved.awake ? "On" : "Off"}
-                    </button>
-                  </div>
-                </div>
-              </details>
-            </div>
-          )}
+              <div className="field">
+                <label>Truck without a trailer</label>
+                <p className="fine">Shown as SOLO. Now {heightText(saved.tractor)}.</p>
+              </div>
+              <HeightChips
+                feet={saved.tractor.feet}
+                inches={saved.tractor.inches}
+                locked={false}
+                onFeet={(feet) => setSaved((s) => ({ ...s, tractor: clampHeight(feet, s.tractor.inches) }))}
+                onInches={(inches) => setSaved((s) => ({ ...s, tractor: clampHeight(s.tractor.feet, inches) }))}
+              />
+              </>
+            ) : null}
 
-          {linkMsg && tab !== "time" ? <p className="link-msg">{linkMsg}</p> : null}
-        </section>
-        ) : null}
-      </div>
+            {page === "panel" ? (
+              <>
+
+              <p className="fine">
+                {noPanel ? "Used without a panel." : saved.pair ? `Saved panel: ${saved.pair.name}.` : "No panel saved yet."}{" "}
+                {noPanel ? "" : linkStatus === "on" ? "Connected." : linkStatus === "connecting" ? "Connecting…" : "Not connected."}
+              </p>
+              <div className="status-line">
+                {noPanel ? (
+                  <button
+                    type="button"
+                    className="solid"
+                    onClick={() => {
+                      setHasPanel(true);
+                      goGuide(hasBluetooth() ? "connect" : "browser");
+                    }}
+                  >
+                    I have a panel now
+                  </button>
+                ) : saved.pair ? (
+                  <>
+                    {linkStatus !== "on" ? (
+                      <button type="button" className="solid" onClick={tapLink}>
+                        {linkStatus === "connecting" ? "Connecting\u2026" : "Connect saved"}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => {
+                        if (!confirmChange) {
+                          setConfirmChange(true);
+                          window.setTimeout(() => setConfirmChange(false), 4000);
+                          return;
+                        }
+                        setConfirmChange(false);
+                        changePanel();
+                      }}
+                    >
+                      {confirmChange ? "Tap again to forget this panel" : "Change panel"}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="solid" onClick={() => void pairNew()}>
+                    {linkStatus === "connecting" ? "Connecting\u2026" : "Connect a panel"}
+                  </button>
+                )}
+                {!noPanel && linkStatus !== "on" && hasBluetooth() ? (
+                  <button type="button" className="ghost" onClick={() => void pairNew(true)}>
+                    Show all Bluetooth devices
+                  </button>
+                ) : null}
+                {!noPanel && !saved.pair ? (
+                  <button type="button" className="ghost" onClick={() => setHasPanel(false)}>
+                    Use without a panel
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    setLinkMsg("");
+                    setSaved((s) => ({ ...s, guide: "ask" }));
+                    open("guide");
+                  }}
+                >
+                  Setup guide
+                </button>
+              </div>
+              {linkMsg ? <p className="link-msg">{linkMsg}</p> : null}
+              {fw ? <p className="fine">Panel software {fw}.</p> : null}
+              {bleDiag.length ? (
+                <p className="fine ble-diag">
+                  {typeof window !== "undefined" && window.matchMedia?.("(display-mode: standalone)").matches ? "App icon. " : "Browser tab. "}
+                  {bleDiag.map((line, i) => (
+                    <span key={i} style={{ display: "block" }}>
+                      {line}
+                    </span>
+                  ))}
+                </p>
+              ) : null}
+              </>
+            ) : null}
+
+            {page === "team" ? <SharedPanel sync={shared} /> : null}
+
+            {page === "picture" ? (
+              <>
+                <p className="step">Changes every</p>
+                <div className="chips">
+                  {PIC_TIMES.map((t) => (
+                    <button key={t} type="button" className={saved.pic.every === t ? "chip on" : "chip"} onClick={() => setSaved((s) => ({ ...s, pic: { ...s.pic, every: t } }))}>
+                      {picTime(t)}
+                    </button>
+                  ))}
+                </div>
+                <p className="step">Shows, besides the height</p>
+                {toggle("Roads", saved.pic.roads, (s) => ({ pic: { ...s.pic, roads: !s.pic.roads } }))}
+                {toggle("Weather", saved.pic.weather, (s) => ({ pic: { ...s.pic, weather: !s.pic.weather } }))}
+                {toggle("Working time", saved.pic.time, (s) => ({ pic: { ...s.pic, time: !s.pic.time } }))}
+                <p className="fine">Only on this phone. {noPanel ? "" : "The panel always shows the height and the trailer."}</p>
+              </>
+            ) : null}
+
+            {page === "warnings" ? (
+              <>
+                {toggle("Show roadworks and lane closures", !saved.onlySerious, (s) => ({ onlySerious: !s.onlySerious }))}
+                <p className="fine">Closures and accidents are always shown. Checked again every few minutes while the app is open.</p>
+              </>
+            ) : null}
+
+            {page === "screen" ? toggle("Keep the screen on", saved.awake, (s) => ({ awake: !s.awake })) : null}
+
+            {page === "guide" && guide ? (
+                <SetupGuide
+                  step={guide}
+                  phone={saved.phone ?? thisPhone()}
+                  hasPanel={saved.hasPanel}
+                  code={panelCode(saved.pair?.name)}
+                  connecting={linkStatus === "connecting"}
+                  message={linkStatus === "off" ? linkMsg : ""}
+                  teamCode={shared.view.code}
+                  named={!!shared.view.name}
+                  onPhone={(phone) => setSaved((s) => ({ ...s, phone }))}
+                  onHasPanel={(yes) => {
+                    setHasPanel(yes);
+                    const iphone = (saved.phone ?? thisPhone()) === "iphone";
+                    goGuide(yes ? (linkStatus === "on" ? "mine" : hasBluetooth() ? "connect" : "browser") : iphone && !fromIcon() ? "icon" : shared.view.code && shared.view.name ? "ready" : "team");
+                  }}
+                  onStep={goGuide}
+                  onConnect={(all) => void pairNew(all)}
+                  onChange={() => {
+                    goGuide("connect");
+                    changePanel();
+                  }}
+                  onJoin={shared.join}
+                  onTrailer={() => setQuickOpen(true)}
+                />
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {qrOpen ? <InviteQr team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setQrOpen(false)} /> : null}
+      {mapOpen ? (
+        <RouteMap
+          now={sent}
+          team={shared.state === "bad-code" ? "" : shared.view.code}
+          start={mapStart}
+          alt={mapAlt}
+          leaveMs={saved.leaveMs}
+          onClose={(route) => {
+            const routes = loadRoutes();
+            setMapRoutes(routes);
+            setMapOpen(false);
+            if (route && routes.some((r) => r.id === route)) pickJourney(MAP_ID + route);
+          }}
+        />
+      ) : null}
+      {quickOpen ? (
+        <QuickEntry
+          start={sent?.trailer ?? ""}
+          sending={!noPanel}
+          trailers={saved.trailers}
+          tractor={saved.tractor}
+          onId={setQuickId}
+          onOk={sendNow}
+          onClose={() => {
+            setQuickOpen(false);
+            setQuickId("");
+          }}
+        />
+      ) : null}
     </main>
   );
 }
 
-
-
-
-
-/** Tap on the height or trailer number in the panel picture: type the trailer, OK sends it.
- *  Known trailer: its height from the list, locked. New trailer: pick the height; OK saves it to the list.
- *  Empty: no trailer (truck only). Closing without OK changes nothing. */
 function QuickEntry({
   start,
   sending,

@@ -1,4 +1,4 @@
-/** Weather location for the panel (firmware 3.5+): the phone's position plus a short place name. */
+/** Where the weather is for: the phone's position plus a short place name. */
 
 export type Loc = { lat: number; lon: number; name: string; at: number };
 
@@ -6,7 +6,7 @@ export function round3(n: number) {
   return Math.round(n * 1000) / 1000;
 }
 
-/** Below this the phone has not really moved: the saved place stays, so nothing goes to the panel. */
+/** Below this the phone has not really moved: the saved place stays. */
 export const SAME_PLACE_M = 500;
 
 export function metresBetween(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
@@ -59,8 +59,13 @@ export function currentPosition(): Promise<{ lat: number; lon: number }> {
     );
 }
 
-export function locMessage(loc: Loc) {
-  return JSON.stringify({ loc: { lat: loc.lat, lon: loc.lon, name: loc.name } });
+/** The driver has allowed the location already, so looking again asks nothing. */
+export async function mayLocate(): Promise<boolean> {
+  try {
+    return (await navigator.permissions.query({ name: "geolocation" })).state === "granted";
+  } catch {
+    return false;
+  }
 }
 
 export function cleanLoc(v: unknown): Loc | null {

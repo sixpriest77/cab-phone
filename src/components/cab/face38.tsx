@@ -1,15 +1,19 @@
-/** The app's picture of the panel, firmware 3.9.2 layout: one SVG in panel pixels (792 x 272),
- *  Anton for numbers and big text, Fira Sans Bold for labels. Sizes are the panel's (cap heights in px). */
-import type { PanelLine, PanelPayload } from "@/lib/cab/model";
+/** The app's picture of the panel: one SVG in panel pixels (792 x 272), Anton for numbers and big text, Fira Sans
+ *  Bold for labels. The height page is the panel's own (sizes are cap heights in px). On the phone it takes turns
+ *  with the road, the weather and the next break; height and trailer number then stand in the left corner. */
+import type { PanelLine } from "@/lib/cab/model";
+import { type Next, clock } from "@/lib/cab/shift-log";
 import { ANTON_CAP, ANTON_W, FIRA_CAP, FIRA_W } from "@/lib/cab/panel-metrics";
-import { type Wx, type WxWindow, wxWindows } from "@/lib/cab/weather";
+import { HOT_MPH, type Wx, type WxWindow, wxWindows } from "@/lib/cab/weather";
 import { PAPER, WindGlyph, WxGlyph } from "./wx-icons";
 
 const W = 792;
 const H = 272;
-const HOT_MPH = 40;
 const ANTON = "Anton, 'Panel Narrow', sans-serif";
 const FIRA = "'Fira Sans', 'Panel Sans', sans-serif";
+
+export type Shown = { imperial: string; trailer: string; /** The height came from the trailer list: a tick. */ fromList: boolean; /** False until a height was sent or the panel told its own. */ heightSet: boolean };
+export type Turn = { kind: "height" } | { kind: "roads"; lines: PanelLine[]; updated: string } | { kind: "weather"; wx: Wx } | { kind: "time"; next: Next };
 
 type Font = "anton" | "fira";
 
@@ -72,15 +76,21 @@ function ellipsize(font: Font, s: string, cap: number, maxW: number) {
   return `${t.trimEnd()}..`;
 }
 
-function heightText(p: PanelPayload) {
+function heightText(p: Shown) {
   return p.heightSet ? p.imperial : "--";
 }
 
-/** Left height box on the road and weather pages: x 6..296, split line at 300. */
-function SideHeight({ p }: { p: PanelPayload }) {
+/** Left box of the turns: the height, the trailer number under it. x 6..296, split line at 300. */
+function Corner({ p }: { p: Shown }) {
   return (
     <>
-      <T s={heightText(p)} x={151} y={19 + 234} cap={234} anchor="middle" maxW={286} />
+      <T s={heightText(p)} x={151} y={160} cap={142} anchor="middle" maxW={286} />
+      {p.heightSet ? (
+        <>
+          <rect x={16} y={178} width={270} height={2} fill="#000" />
+          <Trailer id={p.trailer} x={151} y={226} cap={64} maxW={270} />
+        </>
+      ) : null}
       <rect x={299} y={0} width={2} height={H} fill="#000" />
     </>
   );
@@ -99,44 +109,50 @@ const TRAILER_CAP = 110; // 19.3 mm
 const TRAILER_W = 214;
 
 /** Digits and dashes, e.g. 62-7749: the dash is a bar the panel draws itself (its big font has none). */
-function TrailerNumber({ id }: { id: string }) {
+function TrailerNumber({ id, x: mid, y, cap: most, maxW }: Place) {
   const DASH = 100 / 226; // of the cap height
   const parts = id.split(/(-)/).filter(Boolean);
   const width = (part: string, cap: number) => (part === "-" ? DASH * cap : textWidth("anton", part, cap));
   const natural1 = parts.reduce((sum, part) => sum + width(part, 1), 0);
   // Largest cap that fits with at most 20 % narrowing.
-  const cap = Math.min(TRAILER_CAP, Math.floor(TRAILER_W / (natural1 * 0.8)));
-  const k = Math.min(1, TRAILER_W / (natural1 * cap));
+  const cap = Math.min(most, Math.floor(maxW / (natural1 * 0.8)));
+  const k = Math.min(1, maxW / (natural1 * cap));
   const thick = cap * 0.16;
-  let x = 675 - (natural1 * cap * k) / 2;
+  let x = mid - (natural1 * cap * k) / 2;
   return parts.map((part, i) => {
     const at = x;
     const w = width(part, cap) * k;
     x += w;
     return part === "-" ? (
-      <rect key={i} x={at + w * 0.18} y={157 - thick / 2} width={w * 0.64} height={thick} fill="#000" />
+      <rect key={i} x={at + w * 0.18} y={y - thick / 2} width={w * 0.64} height={thick} fill="#000" />
     ) : (
-      <T key={i} s={part} x={at} y={157 + cap / 2} cap={cap} narrow={k} />
+      <T key={i} s={part} x={at} y={y + cap / 2} cap={cap} narrow={k} />
     );
   });
 }
 
 /** SOLO, or a number with letters: the panel stretches its 57 px letters upwards, the width stays. */
-function TrailerText({ s }: { s: string }) {
-  const cap = Math.min(TRAILER_CAP, Math.floor(TRAILER_W / (textWidth("anton", s, 1) * 0.8)));
-  const w = Math.min(TRAILER_W, textWidth("anton", s, Math.min(cap, 57)));
-  return <T s={s} x={675} y={157 + cap / 2} cap={cap} anchor="middle" narrow={w / textWidth("anton", s, cap)} />;
+function TrailerText({ id: s, x, y, cap: most, maxW }: Place) {
+  const cap = Math.min(most, Math.floor(maxW / (textWidth("anton", s, 1) * 0.8)));
+  const w = Math.min(maxW, textWidth("anton", s, Math.min(cap, 57)));
+  return <T s={s} x={x} y={y + cap / 2} cap={cap} anchor="middle" narrow={w / textWidth("anton", s, cap)} />;
 }
 
-function MainPage({ p }: { p: PanelPayload }) {
-  const id = p.trailer || (p.heightSet ? "SOLO" : "-");
+/** x and y: the middle. No number: SOLO. */
+type Place = { id: string; x: number; y: number; cap: number; maxW: number };
+function Trailer({ id, ...at }: Place) {
+  const s = id || "SOLO";
+  return /^[\d-]*\d[\d-]*$/.test(s) ? <TrailerNumber id={s} {...at} /> : <TrailerText id={s} {...at} />;
+}
+
+function MainPage({ p }: { p: Shown }) {
   return (
     <>
       <T s={heightText(p)} x={281} y={19 + 234} cap={234} anchor="middle" maxW={538} />
       <rect x={559} y={0} width={2} height={H} fill="#000" />
       <T s="TRAILER" x={660} y={39.5} cap={29} anchor="middle" />
       {p.fromList ? <polyline points="717,27 727,36 746,13" fill="none" stroke="#000" strokeWidth={4} /> : null}
-      {/^[\d-]*\d[\d-]*$/.test(id) ? <TrailerNumber id={id} /> : <TrailerText s={id} />}
+      <Trailer id={p.heightSet ? p.trailer : "-"} x={675} y={157} cap={TRAILER_CAP} maxW={TRAILER_W} />
     </>
   );
 }
@@ -153,8 +169,7 @@ export function placeToken(where: string) {
   return words[0] ?? "";
 }
 
-function RoadPage({ p, stale }: { p: PanelPayload; stale: boolean }) {
-  const all = p.lines;
+function RoadPage({ p, lines: all, updated }: { p: Shown; lines: PanelLine[]; updated: string }) {
   const more = all.length > 4 ? all.length - 3 : 0;
   const rows: PanelLine[] = more ? all.slice(0, 3) : all.slice(0, 4);
   const cells = rows.map((l) => ({ road: l.road, kind: l.text.split(/\s+/)[0] ?? "", place: placeToken(l.where) }));
@@ -175,8 +190,8 @@ function RoadPage({ p, stale }: { p: PanelPayload; stale: boolean }) {
   const rowTop = (i: number) => 29 + i * 59;
   return (
     <>
-      <SideHeight p={p} />
-      <Head left="ROAD" upd={`${stale ? "STALE  " : ""}UPD ${p.updated}`} />
+      <Corner p={p} />
+      <Head left="ROAD" upd={`UPD ${updated}`} />
       {cells.length === 0 ? (
         <>
           <T s="NONE" x={x0} y={150} cap={57} />
@@ -198,7 +213,7 @@ function RoadPage({ p, stale }: { p: PanelPayload; stale: boolean }) {
       {more ? (
         <>
           <rect x={x0} y={rowTop(3)} width={x1 - x0} height={1} fill="#000" />
-          <T s={`+${more} MORE ON THE PHONE`} x={x0} y={rowTop(3) + (59 + 18) / 2} cap={18} font="fira" />
+          <T s={`+${more} MORE UNDER ROADS`} x={x0} y={rowTop(3) + (59 + 18) / 2} cap={18} font="fira" />
         </>
       ) : null}
     </>
@@ -246,57 +261,47 @@ function WeatherWindow({ x, title, right, w }: { x: number; title: string; right
   );
 }
 
-function WeatherPage({ p, wx, place, hasLoc, stale }: { p: PanelPayload; wx: Wx | null; place: string; hasLoc: boolean; stale: boolean }) {
-  if (!wx) {
-    const title = place ? place.toUpperCase() : hasLoc ? "WEATHER" : "SET LOCATION IN APP";
-    return (
-      <>
-        <SideHeight p={p} />
-        <Head left={title} upd="" />
-        <T s="NO WEATHER" x={314} y={150} cap={57} />
-        <T s={hasLoc ? "OPEN THE APP NEAR THE PANEL" : "TAP UPDATE LOCATION IN THE APP"} x={314} y={190} cap={18} font="fira" />
-      </>
-    );
-  }
+function WeatherPage({ p, wx }: { p: Shown; wx: Wx }) {
   const { now, next } = wxWindows(wx);
   return (
     <>
-      <SideHeight p={p} />
-      <WeatherWindow x={302} title="NOW" right={`${stale ? "STALE" : "UPD"} ${wx.upd}`} w={now} />
+      <Corner p={p} />
+      <WeatherWindow x={302} title="NOW" right={`UPD ${wx.upd}`} w={now} />
       <rect x={543} y={32} width={2} height={236} fill="#000" />
       {next ? <WeatherWindow x={546} title="IN 1 HOUR" right={next.time} w={next} /> : null}
     </>
   );
 }
 
-export function Face38({
-  p,
-  weather,
-  onQuick,
-}: {
-  p: PanelPayload;
-  weather?: { wx: Wx | null; place: string; hasLoc: boolean };
-  /** Tap on the height or the trailer number: the quick trailer window. */
-  onQuick?: () => void;
-}) {
-  const wx = weather?.wx ?? null;
-  const wxStale = !!wx && Date.now() - wx.at > 60 * 60_000;
+/** The next break: what and by when. */
+function TimePage({ p, next }: { p: Shown; next: Next }) {
+  const label = next.label.toUpperCase();
+  // At most 15 % narrowing, then smaller letters.
+  const cap = Math.min(52, Math.floor(460 / (textWidth("anton", label, 1) * 0.85)));
+  return (
+    <>
+      <Corner p={p} />
+      {next.tone === "hot" ? <rect x={301} y={0} width={W - 301} height={104} fill="#000" /> : null}
+      <T s={label} x={547} y={52 + cap / 2} cap={cap} anchor="middle" maxW={460} fill={next.tone === "hot" ? PAPER : "#000"} />
+      <T s={clock(next.at)} x={547} y={250} cap={128} anchor="middle" />
+    </>
+  );
+}
+
+export function Face38({ p, turn, onQuick }: { p: Shown; turn: Turn; /** A tap anywhere: the trailer window. */ onQuick: () => void }) {
   return (
     <svg className="face38" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Panel">
-      {p.page === 0 ? (
+      <rect width={W} height={H} rx={14} fill={PAPER} />
+      {turn.kind === "height" ? (
         <MainPage p={p} />
-      ) : p.page === 2 ? (
-        <WeatherPage p={p} wx={wx} place={weather?.place || ""} hasLoc={!!weather?.hasLoc} stale={wxStale} />
+      ) : turn.kind === "roads" ? (
+        <RoadPage p={p} lines={turn.lines} updated={turn.updated} />
+      ) : turn.kind === "weather" ? (
+        <WeatherPage p={p} wx={turn.wx} />
       ) : (
-        <RoadPage p={p} stale={false} />
+        <TimePage p={p} next={turn.next} />
       )}
-      {onQuick ? (
-        p.page === 0 ? (
-          <rect className="hit" x={0} y={0} width={W} height={H} onClick={onQuick} aria-label="Change trailer and height" role="button" />
-        ) : (
-          <rect className="hit" x={0} y={0} width={300} height={H} onClick={onQuick} aria-label="Change trailer and height" role="button" />
-        )
-      ) : null}
+      <rect className="hit" width={W} height={H} onClick={onQuick} aria-label="Change trailer and height" role="button" />
     </svg>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { DeleteButton, Notice } from "./notice";
 import { useClosures } from "./use-closures";
 import { isSerious, nextTime, tripFrom } from "@/lib/cab/closures";
@@ -9,7 +9,7 @@ const clockNow = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit",
 /** An unchanged list goes to the panel again only after this: the panel repaints for it. */
 const SAME_MS = 30 * 60_000;
 
-/** Watches the saved route that is picked on the Roads page. Null when a typed one is. */
+/** Watches the saved route that is picked on the Roads page. Null when none is. */
 export function useMapWatch(o: { routes: SavedRoute[]; journeyId: string; team: string; now: Height | null; /** When the driver leaves; null for now. */ leaveMs: number | null; onlySerious: boolean; nowMs: number; /** A saved way with its heights looked up. */ onChecked: (route: string, choice: string, drawn: RouteAnswer, was: RouteAnswer) => void }) {
   const route = o.journeyId.startsWith(MAP_ID) ? o.routes.find((r) => MAP_ID + r.id === o.journeyId) : undefined;
   const chosen = route && (route.choices.find((c) => c.id === route.pick) ?? route.choices[0]);
@@ -67,8 +67,8 @@ export function LeaveAt({ leaveMs, planned, endMs, onChange }: { leaveMs: number
   const end = new Date(endMs);
   return (
     <>
-      <p className="step">When do you leave?</p>
       <div className="chips trip-time">
+        <span className="fine">Leaving</span>
         <button type="button" className={d ? "chip" : "chip on"} onClick={() => onChange(null)}>
           Now
         </button>
@@ -99,7 +99,7 @@ export function LeaveAt({ leaveMs, planned, endMs, onChange }: { leaveMs: number
 }
 
 /** The picked route: its roads, what is shut, and the spares. */
-export function MapWatchSheet({ watch: w, now, onPick, onMap, onAlt, onDelete }: { watch: MapWatch; now: Height | null; onPick: (choice: string) => void; onMap: () => void; /** Other ways, closure or not. */ onAlt: () => void; onDelete: () => void }) {
+export function MapWatchSheet({ watch: w, now, onPick, onMap, onAlt, onDelete, children }: { watch: MapWatch; now: Height | null; onPick: (choice: string) => void; onMap: () => void; /** Other ways, closure or not. */ onAlt: () => void; onDelete: () => void; /** When the driver leaves. */ children?: ReactNode }) {
   const names = roadNames(w.chosen.drawn.roads, w.chosen.drawn.metres);
   const ready = !w.state.checking && !w.state.missing.planned;
   const shown = w.report.variants[0];
@@ -133,15 +133,16 @@ export function MapWatchSheet({ watch: w, now, onPick, onMap, onAlt, onDelete }:
       ) : (
         <div className={`verdict ${w.verdict.tone}`}>{told}</div>
       )}
-      <div className="shift-row route-keys">
-        <span className="leg-line">{names.join(" \u2192 ") || `${Math.round(w.chosen.drawn.metres / 1609.344)} miles`}</span>
+      {children}
+      <p className="leg-line">{names.join(" \u2192 ") || `${Math.round(w.chosen.drawn.metres / 1609.344)} miles`}</p>
+      <div className="route-keys">
         <button type="button" className="ghost" onClick={onMap}>
           Map
         </button>
         <button type="button" className="ghost" onClick={onAlt}>
-          Alt
+          Other ways
         </button>
-        <DeleteButton key={w.route.id} label="Del" onDelete={onDelete} />
+        <DeleteButton key={w.route.id} onDelete={onDelete} />
       </div>
       {w.route.choices.length > 1 ? (
         <div className="route-list">

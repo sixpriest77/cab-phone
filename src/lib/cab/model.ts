@@ -216,34 +216,10 @@ function clipDetail(raw: string) {
 
 export type PanelLine = { road: string; text: string; where: string };
 
-export type PanelPayload = {
-  page: 0 | 1 | 2;
-  feet: number;
-  inches: number;
-  imperial: string;
-  metres: string;
-  trailer: string;
-  /** The height came from the trailer list. The panel shows a tick next to TRAILER. */
-  fromList: boolean;
-  /** False until the driver has pressed Send once (or the panel told us its height).
-   *  Then height and trailer are left out, so the panel keeps what it shows. */
-  heightSet: boolean;
-  /** Page rotation on the panel (panel 3.3.0+): main page rotMain minutes, then road issues rotRoad minutes (max 5). */
-  rotOn: boolean;
-  rotMain: number;
-  rotRoad: number;
-  /** Panel 3.5+: weather page minutes in the rotation, 1 to 5. */
-  rotWeather: number;
-  lines: PanelLine[];
-  updated: string;
-};
+/** The panel shows height and trailer only, so it never turns pages by itself. No page and no height in it: nothing is redrawn. */
+export const NO_TURNS = JSON.stringify({ rotOn: 0, rotMain: 10, rotRoad: 3, rotWeather: 3 });
 
-/** Rotation settings for the panel. No page and no height in it, so it changes nothing on the screen. */
-export function settingsBody(p: { rotOn: boolean; rotMain: number; rotRoad: number; rotWeather: number }): string {
-  return JSON.stringify({ rotOn: p.rotOn ? 1 : 0, rotMain: p.rotMain, rotRoad: p.rotRoad, rotWeather: p.rotWeather });
-}
-
-/** The driver tapped a page. With "tap" the panel (fw 3.9.6+) shows it even if it is the page asked for last. */
+/** Calls the panel to a page. With "tap" the panel (fw 3.9.6+) shows it even if it is the page asked for last. */
 export function pageBody(page: 0 | 1 | 2): string {
   return JSON.stringify({ page, tap: 1 });
 }
@@ -272,10 +248,6 @@ export function fwAtLeast(fw: string, min: string): boolean {
   }
   return true;
 }
-
-/** From this firmware on, the panel takes road info and weather from the app ({"feed"} and {"wx"})
- *  instead of downloading them on Wi-Fi. Older panels never get these messages. */
-export const FW_APP_FEED = "3.7.0";
 
 /** From this firmware on, the panel queues messages that arrive while it draws, instead of dropping them. */
 export const FW_QUEUES = "3.9.0";

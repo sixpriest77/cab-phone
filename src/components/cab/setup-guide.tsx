@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { inviteLink } from "@/lib/cab/invite";
 
 /**
- * Leads a new driver through the setup, one card at a time, at the top of Settings. It never covers the panel
- * picture or the page buttons. A new driver gets Settings opened on it; anyone else finds it under Settings > Panel.
+ * Leads a new driver through the setup, one card at a time, on a page of its own under the panel
+ * picture. A new driver gets the app opened on it; anyone else finds it under Settings > Panel.
  */
 export type Phone = "iphone" | "android";
 export type GuideStep = "ask" | "browser" | "connect" | "help" | "mine" | "icon" | "team" | "ready" | "done";
