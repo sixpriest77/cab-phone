@@ -55,6 +55,32 @@ function metresToSegment(p: Pt, a: Pt, b: Pt): number {
   return Math.hypot(ax + t * (bx - ax), ay + t * (by - ay));
 }
 
+export function metresToLine(p: Pt, line: Pt[]): number {
+  let best = Infinity;
+  for (let i = 0; i + 1 < line.length; i++) best = Math.min(best, metresToSegment(p, line[i], line[i + 1]));
+  return best;
+}
+
+/** The limit that most of a red part lies on. Streets beside it have limits of their own, so the nearest one counts. */
+export function limitOn(part: Pt[], roads: { limit: string; line: Pt[] }[]): string {
+  const votes = new Map<string, number>();
+  for (let i = 0; i + 1 < part.length; i++) {
+    const [a, b] = [part[i], part[i + 1]];
+    const steps = Math.ceil(Math.hypot(...flat(a)(b)) / 20);
+    for (let n = 0; n < steps; n++) {
+      const t = (n + 0.5) / steps;
+      const at: Pt = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+      let near = { limit: "", d: 10 };
+      for (const r of roads) {
+        const d = metresToLine(at, r.line);
+        if (d < near.d) near = { limit: r.limit, d };
+      }
+      if (near.limit) votes.set(near.limit, (votes.get(near.limit) ?? 0) + 1);
+    }
+  }
+  return [...votes].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "";
+}
+
 /** Which place in `vias` a new point gets when the line is grabbed at `p`: it must stay in driving order. */
 export function insertAt(p: Pt, drawn: Pick<RouteAnswer, "line" | "cuts">): number {
   let best = Infinity;

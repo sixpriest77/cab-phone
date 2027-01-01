@@ -1,13 +1,15 @@
 import { useEffect, useRef } from "react";
-import { type GeoJSONSource, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
+import { type GeoJSONSource, LngLatBounds, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { NEAR_IN, type Plan, type Pt, type RouteAnswer, insertAt } from "@/lib/cab/truck-map";
+import { NEAR_IN, type Plan, type Pt, type RouteAnswer, feetText, insertAt, limitOn, thin } from "@/lib/cab/truck-map";
 
 setWorkerUrl(workerUrl);
 
 const ROUTE = "#1f6feb";
 const RED = "#d01f1a";
+/** A sign this close to the route counts as beside it. */
+const BESIDE_M = 150;
 const FONT = ["Panel Narrow"];
 const xy = (p: Pt): [number, number] => [p[1], p[0]];
 
@@ -20,7 +22,28 @@ const inches = ["to-number", ["get", "max_height"], 9999];
 const limitText = ["concat", ["to-string", ["floor", ["/", inches, 12]]], "'", ["to-string", ["%", inches, 12]], '"'] as unknown as Expr;
 const isLimit = ["all", ["has", "max_height"], ["==", ["to-string", ["get", "max_height_unit"]], "9"]];
 const upTo = (n: number) => ["all", ...isLimit.slice(1), ["<=", inches, n]] as unknown as Expr;
-const noLorry = ["any", ["has", "max_weight"], ["has", "no_entry_icon"], ["has", "max_width"], ["has", "max_length"]] as unknown as Expr;
+const noLorry = ["any", ["has", "max_weight"], ["has", "no_entry_icon"], ["has", "max_width"], ["has", "max_length"]];
+/** In London nearly every street has a night limit, which would cover the map: those show only from close up. */
+const always = ["all", noLorry, ["!", ["has", "max_weight_period"]]] as unknown as Expr;
+const sometimes = ["all", noLorry, ["has", "max_weight_period"]] as unknown as Expr;
+
+/** Signs beside the route from far out, all others only from close up. The lowest gets its place first. */
+function signs(height: number, line: Pt[] | null): StyleSpecification["layers"] {
+  const near = line && ["<", ["distance", { type: "LineString", coordinates: line.map(xy) }], BESIDE_M];
+  const low = upTo(height);
+  const close = ["all", upTo(height + NEAR_IN), [">", inches, height]];
+  const layer = (id: string, filter: unknown, minzoom: number, image: string): StyleSpecification["layers"][number] => ({
+    id, type: "symbol", source: "t", "source-layer": "roads", minzoom, filter: filter as Expr,
+    layout: { "symbol-placement": "point", "icon-image": image, "icon-size": by([[9, 0.75], [13, 1]]), "text-field": limitText, "text-font": FONT, "text-size": by([[9, 10.5], [13, 14]]), "icon-padding": 1, "text-padding": 0, "symbol-sort-key": inches as unknown as Expr },
+    paint: { "text-color": "#111" },
+  });
+  return [
+    layer("near", close, 14, "near"),
+    layer("low", low, 13, "low"),
+    layer("near-route", near ? ["all", close, near] : false, 11, "near"),
+    layer("low-route", near ? ["all", low, near] : false, 9, "low"),
+  ];
+}
 
 function style(height: number): StyleSpecification {
   const road = (id: string, names: string[], color: string, width: [number, number][], minzoom = 0): StyleSpecification["layers"] => [
@@ -44,19 +67,18 @@ function style(height: number): StyleSpecification {
       ...road("b", ["tertiary", "secondary"], "#ffffff", [[8, 0.6], [12, 2.2], [15, 7], [18, 20]], 9),
       ...road("a", ["primary", "trunk"], "#f8dd8a", [[6, 0.8], [10, 2], [14, 7], [18, 24]]),
       ...road("m", ["motorway"], "#f0a45c", [[6, 1.4], [10, 3], [14, 9], [18, 28]]),
-      { id: "no-lorry", type: "line", source: "t", "source-layer": "roads", minzoom: 11, filter: noLorry, paint: { "line-color": RED, "line-opacity": 0.65, "line-dasharray": [2, 2], "line-width": by([[11, 1], [15, 3]]) } },
+...([["no-lorry", always, 12], ["no-lorry-night", sometimes, 14.5]] as const).map(([id, filter, minzoom]): StyleSpecification["layers"][number] => ({
+        id, type: "line", source: "t", "source-layer": "roads", minzoom, filter, paint: { "line-color": RED, "line-opacity": 0.65, "line-dasharray": [2, 2], "line-width": by([[12, 1], [15, 3]]) },
+      })),
       { id: "route-edge", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#0b2f73", "line-width": by([[6, 5], [12, 8], [16, 13]]), "line-opacity": ["case", ["get", "old"], 0.3, 1] } },
       { id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["case", ["get", "bad"], RED, ROUTE], "line-width": by([[6, 3.4], [12, 5.6], [16, 10]]), "line-opacity": ["case", ["get", "old"], 0.35, 1] } },
       { id: "route-hit", type: "line", source: "route", paint: { "line-color": "#000", "line-opacity": 0, "line-width": 34 } },
       { id: "street-name", type: "symbol", source: "t", "source-layer": "roads", minzoom: 14, filter: ["has", "name"], layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": FONT, "text-size": 13 }, paint: { "text-color": "#4b463b", "text-halo-color": "#fff", "text-halo-width": 1.5 } },
       { id: "road-number", type: "symbol", source: "t", "source-layer": "roads", minzoom: 7, filter: ["has", "shield_icon_text_0"], layout: { "symbol-placement": "line", "symbol-spacing": 320, "text-rotation-alignment": "viewport", "text-field": ["get", "shield_icon_text_0"], "text-font": FONT, "text-size": 13, "text-padding": 14 }, paint: { "text-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], ["M", "A"], "#fff", "#111"], "text-halo-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], "M", "#1c4f9c", "A", "#1d6b3f", "#fff"], "text-halo-width": 3 } },
       { id: "place", type: "symbol", source: "t", "source-layer": "places", maxzoom: 14, layout: { "text-field": ["get", "name"], "text-font": FONT, "text-size": ["interpolate", ["linear"], ["to-number", ["get", "display_class"], 12], 5, 19, 12, 13], "symbol-sort-key": ["to-number", ["get", "priority"], 200], "text-padding": 8 }, paint: { "text-color": "#26231c", "text-halo-color": "#fff", "text-halo-width": 2 } },
-      ...(["near", "low"] as const).map((id): StyleSpecification["layers"][number] => ({
-        id, type: "symbol", source: "t", "source-layer": "roads", minzoom: 9,
-        filter: id === "low" ? upTo(height) : (["all", upTo(height + NEAR_IN), [">", inches, height]] as unknown as Expr),
-        layout: { "symbol-placement": "point", "icon-image": id, "icon-size": by([[9, 0.55], [13, 1]]), "icon-rotation-alignment": "viewport", "text-rotation-alignment": "viewport", "text-field": limitText, "text-font": FONT, "text-size": by([[9, 8], [13, 14]]), "icon-allow-overlap": id === "low", "text-allow-overlap": id === "low", "icon-padding": 0, "text-padding": 0, "symbol-sort-key": inches as unknown as Expr },
-        paint: { "text-color": "#111" },
-      })),
+      // Every low bridge keeps its dot, also where its sign has no room.
+      { id: "dot", type: "symbol", source: "t", "source-layer": "roads", minzoom: 10, filter: upTo(height), layout: { "symbol-placement": "point", "icon-image": "dot", "icon-size": by([[10, 0.6], [14, 1]]), "icon-allow-overlap": true, "icon-ignore-placement": true } },
+      ...signs(height, null),
     ],
   };
 }
@@ -75,6 +97,21 @@ function sign(ring: string) {
   g.fillStyle = "#fff";
   g.fill();
   return g.getImageData(0, 0, 84, 84);
+}
+
+function dot() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 20;
+  const g = c.getContext("2d")!;
+  g.beginPath();
+  g.arc(10, 10, 9, 0, 7);
+  g.fillStyle = "#fff";
+  g.fill();
+  g.beginPath();
+  g.arc(10, 10, 7, 0, 7);
+  g.fillStyle = RED;
+  g.fill();
+  return g.getImageData(0, 0, 20, 20);
 }
 
 function pin(label: string, cls: string) {
@@ -100,15 +137,19 @@ export type MapViewProps = {
   /** Trailer height in inches. */
   height: number;
   team: string;
+  /** Goes up by one to show the next red part. */
+  look: number;
   onPlan: (next: Plan) => void;
   onTrouble: (message: string) => void;
+  /** The limits found on the red parts. */
+  onWhy: (limits: string) => void;
 };
 
-export default function MapView({ plan, drawn, old, height, team, onPlan, onTrouble }: MapViewProps) {
+export default function MapView({ plan, drawn, old, height, team, look, onPlan, onTrouble, onWhy }: MapViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
-  const live = useRef({ plan, drawn, old, onPlan, onTrouble });
-  live.current = { plan, drawn, old, onPlan, onTrouble };
+  const live = useRef({ plan, drawn, old, onPlan, onTrouble, onWhy });
+  live.current = { plan, drawn, old, onPlan, onTrouble, onWhy };
   const framed = useRef("");
 
   const paint = () => {
@@ -151,6 +192,7 @@ export default function MapView({ plan, drawn, old, height, team, onPlan, onTrou
     map.current = m;
     m.touchZoomRotate.disableRotation();
     m.setMissingStyleImageResolver((id) => {
+      if (id === "dot") m.addImage(id, dot(), { pixelRatio: 2 });
       if (id === "low" || id === "near") m.addImage(id, sign(id === "low" ? RED : "#e2a21a"), { pixelRatio: 2 });
     });
     m.on("load", paint);
@@ -211,11 +253,52 @@ export default function MapView({ plan, drawn, old, height, team, onPlan, onTrou
     const m = map.current;
     if (!m) return;
     const set = () => {
-      for (const l of style(height).layers) if ((l.id === "low" || l.id === "near") && "filter" in l) m.setFilter(l.id, l.filter);
+      m.setFilter("dot", upTo(height));
+      // Coarser than the drawn line: this runs for every sign.
+      for (const l of signs(height, drawn && thin(drawn, 30).line)) if ("filter" in l) m.setFilter(l.id, l.filter);
     };
     if (m.isStyleLoaded()) set();
     else m.once("load", set);
-  }, [height]);
+    return () => void m.off("load", set);
+  }, [height, drawn]);
+
+  // What TomTom has on the red parts, read from the map once it is there.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !drawn?.bad.length) return;
+    const read = () => {
+      const found = new Set<string>();
+      for (const [a, b] of drawn.bad) {
+        const part = drawn.line.slice(a, b + 1);
+        if (part.length < 2) continue;
+        const near = ["<", ["distance", { type: "LineString", coordinates: part.map(xy) }], 15];
+        const roads = m
+          .querySourceFeatures("t", { sourceLayer: "roads", filter: ["all", near, ["any", noLorry, upTo(height)]] as unknown as Expr })
+          .flatMap(({ properties: p, geometry: g }) => {
+            const low = p.max_height_unit === "9" && Number(p.max_height) <= height;
+            const limit = low ? `${feetText(Number(p.max_height))} bridge` : p.max_weight ? `${p.max_weight} t${p.max_weight_period ? `, ${p.max_weight_period}` : ""}` : "no trucks sign";
+            const shape = g as { type: string; coordinates: unknown };
+            const lines = (shape.type === "LineString" ? [shape.coordinates] : shape.type === "MultiLineString" ? shape.coordinates : []) as [number, number][][];
+            return lines.map((l) => ({ limit, line: l.map(([lon, lat]): Pt => [lat, lon]) }));
+          });
+        const limit = limitOn(part, roads);
+        if (limit) found.add(limit);
+      }
+      if (found.size) live.current.onWhy([...found].join("; "));
+    };
+    m.on("idle", read);
+    return () => void m.off("idle", read);
+  }, [drawn, height]);
+
+  useEffect(() => {
+    const [a, b] = drawn?.bad[look % drawn.bad.length] ?? [0, 0];
+    const m = map.current;
+    if (!look || !m || !drawn) return;
+    const bounds = new LngLatBounds();
+    for (const p of drawn.line.slice(a, b + 1)) bounds.extend(xy(p));
+    m.fitBounds(bounds, { padding: 70, maxZoom: 15.5 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [look]);
 
   // The two ends and the pulled points can be moved too. A tap on a pulled point takes it away.
   useEffect(() => {

@@ -129,6 +129,8 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
   const [open, setOpen] = useState<{ route: string; choice: string } | null>(null);
   const [error, setError] = useState("");
   const [trouble, setTrouble] = useState("");
+  const [why, setWhy] = useState<{ drawn: RouteAnswer; limits: string } | null>(null);
+  const [look, setLook] = useState(0);
   const [again, setAgain] = useState(0);
   const [naming, setNaming] = useState<string | null>(null);
   const [drop, setDrop] = useState("");
@@ -267,7 +269,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
       ) : (
         <div className="map-body">
           <Suspense fallback={<div className="map-box" />}>
-            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} onPlan={change} onTrouble={setTrouble} />
+            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} onPlan={change} onTrouble={setTrouble} onWhy={(limits) => drawn && setWhy((w) => (w?.drawn === drawn.answer && w.limits === limits ? w : { drawn: drawn.answer, limits }))} />
           </Suspense>
           <div className="map-foot">
             {error ? (
@@ -280,7 +282,12 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
             ) : !usable ? (
               <p className="map-note">Drawing for {feetText(height)}…</p>
             ) : drawn.answer.bad.length ? (
-              <p className="map-note bad">Red part: no truck route known there. Check it or pull the route away.</p>
+<div className="map-note bad">
+                {why?.drawn === drawn.answer ? `Red part: ${why.limits}.` : "Red part: a truck limit there."} Check the signs, or pull the route away.{" "}
+                <button type="button" className="ghost small" onClick={() => setLook((n) => n + 1)}>
+                  Show
+                </button>
+              </div>
             ) : turnsBack(drawn.answer) ? (
               <p className="map-note bad">The route turns round at a white point. Move the point, or tap it to take it away.</p>
             ) : (
@@ -363,7 +370,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
                 )}
               </div>
             )}
-            <p className="map-warn">Not every bridge is on this map. The road sign decides. Closures are not shown here.</p>
+            <p className="map-warn">Signs are roads beside your route, unless a part is red. Not every bridge is on this map. The road sign decides. Closures are not shown here.</p>
           </div>
         </div>
       )}

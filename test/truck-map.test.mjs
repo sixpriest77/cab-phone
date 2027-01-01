@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { onRequest } from "../functions/api/map.ts";
-import { backwards, insertAt, loadRoutes, storeRoutes, thin, tooLowFor, turnsBack } from "../src/lib/cab/truck-map.ts";
+import { backwards, insertAt, limitOn, loadRoutes, storeRoutes, thin, tooLowFor, turnsBack } from "../src/lib/cab/truck-map.ts";
 
 const env = { TEAM_CODE: "team", TOMTOM_KEY: "secret-key" };
 const real = globalThis.fetch;
@@ -104,4 +104,11 @@ test("a pulled point on a dead end is noticed", () => {
   assert.ok(turnsBack({ line: spur, cuts: [2] }));
   assert.ok(!turnsBack({ line: spur.slice(0, 3).concat([[52.02, -0.99]]), cuts: [2] }));
   assert.ok(!turnsBack({ line: spur, cuts: [] }));
+});
+
+test("the reason for a red part comes from its own road, not the one beside it", () => {
+  const at = (lon) => [[51.54, lon], [51.545, lon]];
+  const roads = [{ limit: "7.5 t", line: at(-0.2001) }, { limit: "18 t, 12-7am", line: at(-0.2) }, { limit: "15'9\" bridge", line: [[51.542, -0.205], [51.542, -0.195]] }];
+  assert.equal(limitOn(at(-0.20001), roads), "18 t, 12-7am");
+  assert.equal(limitOn(at(-0.21), roads), "");
 });
