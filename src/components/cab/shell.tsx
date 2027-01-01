@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, clampHeight } from "@/components/cab/sign";
+import { LightCard, LightKeys, LightSwitch, TimerPage, timerText } from "@/components/cab/light";
+import { FW_TIMER, type LampTimer, NO_PLAN, TIMER_OFF, cleanTimer, planBody, timerSet } from "@/lib/cab/lamp-timer";
 import { PIC_DEFAULT, PIC_TIMES, Picture, type Pic, TimeCard, RoadsCard, WeatherCard, cleanPic } from "@/components/cab/home";
 import { type Wx, fetchWx } from "@/lib/cab/weather";
 import { type Loc, cleanLoc, currentPosition, mayLocate, metresBetween, placeName, SAME_PLACE_M } from "@/lib/cab/location";
@@ -28,7 +30,6 @@ import {
   fwAtLeast,
   FW_QUEUES,
   FW_LIGHT,
-  LIGHT_COLOURS,
   LIGHT_START,
   type Light,
   lightBody,
@@ -81,6 +82,8 @@ type Saved = {
   onlySerious: boolean;
   /** What takes turns on the picture. */
   pic: Pic;
+  /** The daily timer of the panel's light. */
+  timer: LampTimer;
   /** false: this driver has no panel, the height shows on the phone only. null: not asked yet. */
   hasPanel: boolean | null;
   phone: Phone | null;
@@ -99,6 +102,7 @@ const DEFAULTS: Saved = {
   leaveMs: null,
   onlySerious: false,
   pic: PIC_DEFAULT,
+  timer: TIMER_OFF,
   hasPanel: null,
   phone: null,
   guide: null,
@@ -239,6 +243,7 @@ function loadSaved(): Saved {
     leaveMs: typeof parsed.leaveMs === "number" ? parsed.leaveMs : null,
     onlySerious: parsed.onlySerious === true,
     pic: cleanPic(parsed.pic),
+    timer: cleanTimer(parsed.timer),
     hasPanel: typeof parsed.hasPanel === "boolean" ? parsed.hasPanel : null,
     phone: parsed.phone === "iphone" || parsed.phone === "android" ? parsed.phone : null,
     guide: GUIDE_STEPS.find((g) => g === parsed.guide) ?? null,
@@ -246,7 +251,7 @@ function loadSaved(): Saved {
 }
 
 /** The pages. Settings has pages of its own; Back goes one step up. */
-type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "guide";
+type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "timer" | "guide";
 const TITLES: Record<Exclude<Page, "home">, string> = {
   roads: "Roads",
   time: "Time",
@@ -258,10 +263,11 @@ const TITLES: Record<Exclude<Page, "home">, string> = {
   warnings: "Road warnings",
   screen: "Screen",
   light: "Panel light",
+  timer: "Light timer",
   guide: "Setup",
 };
 const picTime = (s: number) => (s === 0 ? "Off" : s === 60 ? "1 min" : `${s} s`);
-const above = (page: Page): Page => (["home", "roads", "time", "settings"].includes(page) ? "home" : page === "guide" ? "panel" : "settings");
+const above = (page: Page): Page => (["home", "roads", "time", "settings"].includes(page) ? "home" : page === "guide" ? "panel" : page === "timer" ? "light" : "settings");
 
 export function CabApp() {
   const [saved, setSaved] = useState<Saved>(DEFAULTS);
@@ -522,8 +528,35 @@ export function CabApp() {
     setLight(next);
     void writePanel("led", lightBody(next)).catch(() => undefined);
   }
+  /** How many switches the panel still has on its list. Null until it says so (fw 3.12+). */
+  const [planLeft, setPlanLeft] = useState<number | null>(null);
+  const canTime = linkStatus === "on" && (planLeft !== null || fwAtLeast(fw, FW_TIMER));
+  const place = saved.loc ? { lat: Math.round(saved.loc.lat * 10) / 10, lon: Math.round(saved.loc.lon * 10) / 10 } : null;
+  function changeTimer(part: Partial<LampTimer>) {
+    setSaved((s) => {
+      const next = { ...s.timer, ...part };
+      return { ...s, timer: { ...next, clear: !timerSet(next) && (timerSet(s.timer) || s.timer.clear) } };
+    });
+  }
+  // The coming week goes to the panel on connecting, after a change and once a day.
+  const timerKey = JSON.stringify([saved.timer, place, now.toDateString()]);
+  useEffect(() => {
+    if (!canTime || !panelReady) return;
+    const { timer } = saved;
+    const id = window.setTimeout(() => {
+      const body = timerSet(timer) ? planBody(timer, place, Date.now()) : timer.clear ? NO_PLAN : "";
+      if (!body) return;
+      void writePanel("led-plan", body)
+        .then((ok) => {
+          if (ok && body === NO_PLAN) setSaved((s) => (timerSet(s.timer) ? s : { ...s, timer: { ...s.timer, clear: false } }));
+        })
+        .catch(() => undefined);
+    }, 800);
+    return () => window.clearTimeout(id);
+  }, [canTime, panelReady, timerKey]);
   function dropLink() {
     setLight(null);
+    setPlanLeft(null);
     linkRef.current?.close();
     linkRef.current = null;
     rxRef.current = null;
@@ -547,7 +580,7 @@ export function CabApp() {
       text = `${head[0]}}`;
     }
     try {
-      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; name?: string };
+      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; name?: string; ledPlan?: number };
       if (typeof msg.fw === "string") {
         setFw(msg.fw);
         if (linkRef.current) linkRef.current.queues = fwAtLeast(msg.fw, FW_QUEUES);
@@ -556,6 +589,7 @@ export function CabApp() {
       if (typeof name === "string" && panelCode(name)) setSaved((s) => (s.pair && s.pair.name !== name ? { ...s, pair: { ...s.pair, name } } : s));
       if (typeof msg.page === "number") keepOnHeight(msg.page);
       // An answer from before the last tap is not what the light does now.
+      if (typeof msg.ledPlan === "number") setPlanLeft(msg.ledPlan);
       const told = lightFrom(msg);
       if (told && Date.now() - lightAsked.current > LIGHT_SETTLE_MS) setLight(told);
       if (typeof msg.feet !== "number" || typeof msg.inches !== "number") return;
@@ -1181,6 +1215,7 @@ export function CabApp() {
         {panelCode(saved.pair.name)} not in the list? Show every panel
       </button>
     ) : null;
+  const timerLine = line("Timer", timerText(saved.timer), () => open("timer"));
   const count = Object.keys(saved.trailers).length;
   const shown: Shown = { imperial: height.imperial, trailer: sent?.trailer ?? "", fromList: sent?.fromList ?? false, heightSet: !!sent };
   const picture = (
@@ -1270,10 +1305,11 @@ export function CabApp() {
           <button type="button" className="solid wide-key change-trailer" onClick={() => setQuickOpen(true)}>
             {sent ? "Change trailer" : "Enter trailer"}
           </button>
-          <div className="now-cards">
+          <div className={noPanel ? "now-cards" : "now-cards four"}>
             <RoadsCard watch={watch} saved={mapRoutes.length} onTap={() => open("roads")} />
             <TimeCard log={shiftLog.log} now={now.getTime()} onTap={() => open("time")} />
             <WeatherCard wx={wx} place={wx?.place ?? saved.loc?.name ?? ""} busy={locBusy} trouble={locMsg} now={now.getTime()} onTap={() => void updateLocation()} />
+            {noPanel ? null : <LightCard lamp={lamp} why={noLamp} timer={timerText(saved.timer)} change={changeLight} onOpen={() => open("light")} />}
           </div>
         </div>
       ) : (
@@ -1511,26 +1547,10 @@ export function CabApp() {
                 <>
                   <div className="toggle">
                     <strong>Light</strong>
-                    <button type="button" className={lamp.on ? "ghost switch on" : "ghost switch"} aria-label="Light" aria-pressed={lamp.on} onClick={() => changeLight({ on: !lamp.on })}>
-                      {lamp.on ? "On" : "Off"}
-                    </button>
+                    <LightSwitch lamp={lamp} change={changeLight} />
                   </div>
-                  <p className="step">Brightness</p>
-                  <div className="chips">
-                    {[10, 25, 50, 75, 100].map((br) => (
-                      <button key={br} type="button" className={lamp.br === br ? "chip on" : "chip"} onClick={() => changeLight({ br, on: true })}>
-                        {br}%
-                      </button>
-                    ))}
-                  </div>
-                  <p className="step">Colour</p>
-                  <div className="chips">
-                    {LIGHT_COLOURS.map(({ name, rgb: [r, g, b] }) => (
-                      <button key={name} type="button" className={lamp.r === r && lamp.g === g && lamp.b === b ? "chip on" : "chip"} onClick={() => changeLight({ r, g, b, on: true })}>
-                        {name}
-                      </button>
-                    ))}
-                  </div>
+                  <LightKeys lamp={lamp} change={changeLight} />
+                  {timerLine}
                 </>
               ) : (
                 <>
@@ -1541,8 +1561,20 @@ export function CabApp() {
                     </button>
                   ) : null}
                   {everyPanel}
+                  {timerLine}
                 </>
               )
+            ) : null}
+
+            {page === "timer" ? (
+              <TimerPage
+                timer={saved.timer}
+                place={place}
+                now={now.getTime()}
+                status={canTime ? (planLeft ? "The panel has the timer." : "") : linkStatus === "on" && fw ? `The software on this panel (${fw}) cannot keep a timer yet.` : "The panel gets it at the next connection."}
+                change={changeTimer}
+                onPlace={() => void updateLocation()}
+              />
             ) : null}
 
             {page === "team" ? <SharedPanel sync={shared} /> : null}

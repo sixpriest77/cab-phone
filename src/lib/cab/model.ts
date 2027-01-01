@@ -223,10 +223,15 @@ export const NO_TURNS = JSON.stringify({ rotOn: 0, rotMain: 10, rotRoad: 3, rotW
 
 /** The light in the panel's case. */
 export type Light = { on: boolean; r: number; g: number; b: number; br: number };
-export const LIGHT_COLOURS: { name: string; rgb: [number, number, number] }[] = [
-  { name: "Warm", rgb: [255, 150, 40] },
-  { name: "White", rgb: [255, 255, 255] },
-  { name: "Red", rgb: [255, 0, 0] },
+/** rgb goes to the LEDs, show is how the phone paints the button. */
+export const LIGHT_COLOURS: { name: string; rgb: [number, number, number]; show: string }[] = [
+  { name: "Warm", rgb: [255, 150, 40], show: "#ffc27a" },
+  { name: "White", rgb: [255, 255, 255], show: "#ffffff" },
+  { name: "Amber", rgb: [255, 90, 0], show: "#ff8a00" },
+  { name: "Red", rgb: [255, 0, 0], show: "#ff3b30" },
+  { name: "Green", rgb: [0, 255, 40], show: "#3ddc5b" },
+  { name: "Blue", rgb: [0, 60, 255], show: "#3f7bff" },
+  { name: "Purple", rgb: [150, 0, 255], show: "#b25cff" },
 ];
 /** From this firmware on, the panel can switch the light in its case. */
 export const FW_LIGHT = "3.10.0";
