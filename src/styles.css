@@ -1255,7 +1255,7 @@ span.chip {
 .map-box { position: relative; flex: 1; min-height: 0; min-width: 0; background: #efece3; color: #111; }
 .map-box > div { position: absolute; inset: 0; }
 .map-hint { position: absolute; left: 0.5rem; bottom: 0.5rem; margin: 0; padding: 0.3rem 0.6rem; border-radius: 0.6rem; background: #111c; color: #fff; font-size: 0.85rem; pointer-events: none; }
-.map-foot { display: grid; gap: 0.5rem; padding: 0.6rem 0.8rem; align-content: start; overflow-y: auto; }
+.map-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.6rem 0.8rem; align-content: start; overflow-y: auto; }
 .map-foot .chips { margin: 0; }
 .map-note { margin: 0; padding: 0.55rem 0.8rem; border-radius: 0.7rem; background: #3b4858; color: #fff; }
 .map-note .map-keys { margin-top: 0.5rem; }
@@ -1281,3 +1281,13 @@ span.chip {
   .map-body { flex-direction: row; }
   .map-foot { width: 17rem; padding-top: 4.9rem; }
 }
+
+/* Red notices that can be closed */
+.notice { position: relative; padding-right: 3rem; }
+.notice-x { position: absolute; top: 0; right: 0; width: 2.9rem; height: 2.9rem; font-size: 1.2rem; font-weight: 700; color: inherit; }
+.notice-mark { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.5rem; margin: 0.3rem 0; padding: 0 0.7rem; border: 1px solid #b3201a; border-radius: 0.7rem; text-align: left; font-size: 0.9rem; }
+.notice-mark b { flex: none; display: grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: 50%; background: #b3201a; color: #fff; }
+.notice-mark span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.notice-mark i { font-style: normal; text-decoration: underline; }
+.map-foot .notice-mark { margin: 0; }
+.ghost.danger { background: var(--color-alert); color: #fff; }

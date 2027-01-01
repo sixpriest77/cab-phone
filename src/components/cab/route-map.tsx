@@ -19,6 +19,8 @@ import {
   turnsBack,
 } from "@/lib/cab/truck-map";
 
+import { DeleteButton, Notice } from "./notice";
+
 const drawWay = () => import("@/lib/cab/draw-way");
 const MapView = lazy(() => import("./map-view"));
 
@@ -168,6 +170,9 @@ export function RouteMap({
   const usable = current && !!now && !tooLowFor(drawn.answer, now) && (!drawn.answer.bad.length || !!drawn.answer.why) && !!drawn.answer.roads;
   const reasons = drawn?.answer.why ?? [];
   const red = reasons.filter((w) => !(permit && w.night));
+  const redText = `Red part: ${[...new Set(red.map((w) => [w.text || "a truck limit there", w.roads?.join(", ")].filter(Boolean).join(" on ")))].join("; ")}`;
+  /** Another route or another limit is a new notice. */
+  const redNote = drawn ? JSON.stringify([redText, drawn.plan.from.name, drawn.plan.to.name, drawn.answer.metres, drawn.answer.feet, drawn.answer.inches]) : "";
   const night = [...new Set(reasons.filter((w) => w.night).map((w) => w.text))].join("; ");
   const allow = (on: boolean) => {
     setPermit(on);
@@ -250,7 +255,17 @@ export function RouteMap({
   const draw = async () => {
     if (!trace?.line.length || !plan || !drawn || !usable) return;
     setTrace({ ...trace, busy: true });
-    const r = await (await drawWay()).useWay(plan, drawn.answer, trace.line, trace.blur, height, team).catch(() => ({ problem: FAILED, at: undefined }));
+    const ask = (vias: Pt[]) =>
+      call<RouteAnswer>("route", team, { points: vias, free: vias.slice(1).map((_, i) => i), feet, inches: inch })
+        .then((a) => a.line)
+        .catch((e: Error) => {
+          if (e.message === TROUBLE["no-route"]) return null;
+          throw e;
+        });
+    const mine = ++turn.current;
+    const r = await (await drawWay()).useWay(plan, drawn.answer, trace.line, trace.blur, height, team, ask).catch((e: Error) => ({ problem: e.message || FAILED, at: undefined }));
+    // Cancelled, or another route was opened meanwhile.
+    if (mine !== turn.current) return;
     setTrace(null);
     if ("problem" in r) {
       setTrouble(r.problem);
@@ -317,9 +332,7 @@ export function RouteMap({
                         {r.choices.length > 1 ? `, route ${r.choices.indexOf(c) + 1} of ${r.choices.length}` : ""}
                       </span>
                     </button>
-                    <button type="button" className={drop === r.id ? "ghost small danger" : "ghost small"} onClick={() => (drop === r.id ? (keep(routes.filter((x) => x.id !== r.id)), setDrop("")) : setDrop(r.id))}>
-                      {drop === r.id ? "Sure?" : "Delete"}
-                    </button>
+                    <DeleteButton className="ghost small" onDelete={() => keep(routes.filter((x) => x.id !== r.id))} />
                   </div>
                 );
               })}
@@ -351,8 +364,8 @@ export function RouteMap({
             ) : !usable ? (
               <p className="map-note">Drawing for {feetText(height)}…</p>
             ) : red.length ? (
-              <div className="map-note bad">
-                Red part: {[...new Set(red.map((w) => [w.text || "a truck limit there", w.roads?.join(", ")].filter(Boolean).join(" on ")))].join("; ")}. {red.every((w) => w.own) ? "You drew this part. Your permit or access must cover it." : "Check the signs, or draw another way."}
+              <Notice key={redNote} id={redNote} head={redText} className="map-note bad">
+                {redText}. {red.every((w) => w.own) ? "You drew this part. Your permit or access must cover it." : "Check the signs, or draw another way."}
                 <div className="map-keys">
                   <button type="button" className="ghost small" onClick={() => setLook((n) => n + 1)}>
                     Show
@@ -363,9 +376,9 @@ export function RouteMap({
                     </button>
                   ) : null}
                 </div>
-              </div>
+              </Notice>
             ) : turnsBack(drawn.answer) ? (
-              <p className="map-note bad">{plan.free?.length ? "The route turns round on the way you drew. Press Undo and draw that part again, closer in." : "The route turns round at a white point. Move the point, or tap it to take it away."}</p>
+              <Notice key={`turn-${redNote}`} id={`turn-${redNote}`} head="The route turns round" className="map-note bad">{plan.free?.length ? "The route turns round on the way you drew. Press Undo and draw that part again, closer in." : "The route turns round at a white point. Move the point, or tap it to take it away."}</Notice>
             ) : (
               <div className="map-note ok">
                 {miles(drawn.answer.metres)}, about {hours(drawn.answer.seconds)}. Drawn for {feetText(inchesOf(drawn.answer))}.
@@ -384,11 +397,18 @@ export function RouteMap({
                 ) : null}
               </div>
             )}
-            {trouble ? <p className="map-note bad">{trouble}</p> : null}
+            {trouble ? (
+              <div className="map-note bad notice">
+                <button type="button" className="notice-x" aria-label="Close this notice" onClick={() => setTrouble("")}>
+                  {"\u2715"}
+                </button>
+                {trouble}
+              </div>
+            ) : null}
 
             {trace ? (
               <div className="map-keys">
-                <button type="button" className="ghost small" onClick={() => setTrace(null)}>
+                <button type="button" className="ghost small" onClick={() => (turn.current++, setTrace(null))}>
                   Cancel
                 </button>
                 {trace.line.length && !trace.busy ? (

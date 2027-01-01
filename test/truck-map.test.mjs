@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { onRequest } from "../functions/api/map.ts";
 import { limitFrom } from "../src/lib/cab/road-tiles.ts";
-import { limitsOn, onRoads, withLimits, withTrace } from "../src/lib/cab/trace.ts";
+import { limitsOn, onRoads, pointsFor, withLimits, withTrace } from "../src/lib/cab/trace.ts";
 import { backwards, loadRoutes, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
 
 const env = { TEAM_CODE: "team", TOMTOM_KEY: "secret-key" };
@@ -185,4 +185,30 @@ test("only the 18 t night limit in London counts as the one a permit covers", ()
   assert.equal(limitFrom({ max_weight: "18" }, at(-0.2)).night, false);
   assert.ok(!limitFrom({ ...nightly, no_entry_icon: "x" }, at(-0.2)).night);
   assert.equal(limitFrom({ name: "x" }, at(-0.2)), null);
+});
+
+test("a road that only crosses on a bridge is not a turning", () => {
+  const along = road([[52, -1], [52.005, -1], [52.01, -1]]);
+  const over = road([[52.005, -1.01], [52.005, -1], [52.005, -0.99]], { oneWay: false });
+  const slip = road([[52.0035, -1], [52.004, -0.9995], [52.005, -0.9992]]);
+  const way = onRoads([[52.001, -1], [52.0035, -1], [52.0045, -0.9994], [52.005, -0.9992], [52.005, -0.995]], [along, over, slip], 192, 12);
+  assert.ok(way.path.some((p) => Math.abs(p[0] - 52.004) < 1e-6 && Math.abs(p[1] + 0.9995) < 1e-6));
+});
+
+test("points are added only where the planner goes another way, and a point on the wrong road is given up", async () => {
+  const path = [[52, -1], [52.02, -1]];
+  const spots = Array.from({ length: 200 }, (_, i) => [52 + i * 0.0001, -1]);
+  const way = { path, spots, clear: spots.map(() => 30) };
+  const asked = [];
+  assert.equal((await pointsFor(way, async (v) => (asked.push(v), [v[0], v.at(-1)]))).length, 2);
+  assert.equal(asked.length, 1);
+  // Goes round by the east unless it is held in the middle.
+  const round = (v) => v.flatMap((p, i) => (i && p[0] - v[i - 1][0] > 0.012 ? [[p[0] - 0.005, -0.99], p] : [p]));
+  const held = await pointsFor(way, async (v) => round(v));
+  assert.equal(held.length, 3);
+  // The place the first try takes for its start lies on another road.
+  const first = asked[0][0];
+  const spur = await pointsFor(way, async (v) => (v.some((p) => p === first) ? [first, [first[0], -0.995], ...v] : v));
+  assert.ok(!spur.includes(first));
+  assert.equal(await pointsFor(way, async () => null), null);
 });

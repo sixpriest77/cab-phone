@@ -1,5 +1,5 @@
 import { type Road, roadsIn, tileOf } from "./road-tiles.ts";
-import { farthest, inOrder, limitsOn, onRoads, tilesAlong, withLimits, withTrace } from "./trace.ts";
+import { farthest, inOrder, limitsOn, onRoads, pointsFor, tilesAlong, withLimits, withTrace } from "./trace.ts";
 import { type Plan, type Pt, type RouteAnswer, type Why, feetText, metresToLine } from "./truck-map.ts";
 
 /** Drawing by finger, with the map tiles fetched by the phone. */
@@ -22,8 +22,8 @@ async function roadsFor(names: string[], team: string): Promise<Road[]> {
   return all.flat();
 }
 
-/** The plan with the drawn way in it, or a message why not. */
-export async function useWay(plan: Plan, drawn: RouteAnswer, trace: Pt[], blur: number, height: number, team: string): Promise<{ plan: Plan; path: Pt[] } | { problem: string; at?: Pt }> {
+/** The plan with the drawn way in it, or a message why not. `ask` is the route planner: see pointsFor. */
+export async function useWay(plan: Plan, drawn: RouteAnswer, trace: Pt[], blur: number, height: number, team: string, ask: (vias: Pt[]) => Promise<Pt[] | null>): Promise<{ plan: Plan; path: Pt[] } | { problem: string; at?: Pt }> {
   const line = inOrder(trace, drawn.line);
   let roads: Road[];
   try {
@@ -34,7 +34,9 @@ export async function useWay(plan: Plan, drawn: RouteAnswer, trace: Pt[], blur: 
   const way = onRoads(line, roads, height, blur);
   if (!way) return { problem: "No road found along your line. Zoom in and draw it again." };
   if ("low" in way) return { problem: `${lowText(way.low, way.name, height)} The route was not changed.`, at: way.at };
-  return { plan: withTrace(plan, drawn, way), path: way.path };
+  const vias = await pointsFor(way, ask);
+  if (!vias) return { problem: "No truck route along your line. The route was not changed." };
+  return { plan: withTrace(plan, drawn, { path: way.path, vias }), path: way.path };
 }
 
 export const lowText = (low: number, road: string, height: number) => `HEIGHT LIMIT ${feetText(low)}${road ? ` on ${road}` : ""}. Your trailer is ${feetText(height)}. You cannot go this way.`;

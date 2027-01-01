@@ -102,9 +102,9 @@ export function PanelDeck({
             </svg>
           </button>
           <button type="button" aria-label="Settings" className={tools?.settingsOn ? "on" : ""} disabled={!tools} onClick={tools?.onSettings}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-              <circle cx="12" cy="12" r="3.2" />
-              <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" strokeLinecap="round" />
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="3.1" />
+              <path d="M10 2.5h4l.6 2.9 2 1.2 2.8-1 2 3.5-2.2 1.9v2l2.2 1.9-2 3.5-2.8-1-2 1.2-.6 2.9h-4l-.6-2.9-2-1.2-2.8 1-2-3.5 2.2-1.9v-2L2.6 9.1l2-3.5 2.8 1 2-1.2z" strokeLinejoin="round" />
             </svg>
           </button>
         </div>

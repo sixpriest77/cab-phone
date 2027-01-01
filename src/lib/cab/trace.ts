@@ -7,12 +7,18 @@ type XY = [number, number];
 
 /** Two road ends this close may be one: the tiles cut and round the lines. */
 const GAP_M = 12;
-const STEP_M = 250;
+const SPOT_M = 10;
+/** This far from the drawn way the route is on another road. */
+const OFF_M = 25;
+/** Changing to a road where the map shows no junction. */
+const HOP = 100;
 export const MAX_POINTS = 60;
 /** Ending this close to A or B means: up to there. */
 const AT_END_M = 120;
 
-export type Traced = { path: Pt[]; vias: Pt[] } | { low: number; name: string; at: Pt } | null;
+/** `spots`: points along the path, each with the metres to the nearest other road, up to 30. */
+export type Way = { path: Pt[]; spots: Pt[]; clear: number[] };
+export type Traced = Way | { low: number; name: string; at: Pt } | null;
 
 /** The tiles around a line. */
 export function tilesAlong(line: Pt[]): string[] {
@@ -65,14 +71,16 @@ function follow(trace: XY[], lines: { road: Road; line: XY[] }[], blur: number, 
   const nodes: XY[] = [];
   const edges: Edge[][] = [];
   const known = grid<number>(2);
+  const ends = grid<XY>(50);
+  // A junction is where a road ends. Two lines that only cross may be a bridge: joined below, at a price.
   const node = (q: XY) => {
-    const same = known.near(q).find((n) => Math.hypot(nodes[n][0] - q[0], nodes[n][1] - q[1]) < 1.6);
+    const junction = ends.near(q).some((e) => Math.hypot(e[0] - q[0], e[1] - q[1]) < 1.6);
+    const same = junction ? known.near(q).find((n) => Math.hypot(nodes[n][0] - q[0], nodes[n][1] - q[1]) < 1.6) : undefined;
     if (same !== undefined) return same;
-    known.put(q, nodes.length);
+    if (junction) known.put(q, nodes.length);
     edges.push([]);
     return nodes.push(q) - 1;
   };
-  const ends = grid<XY>(50);
   for (const { line } of lines) for (const e of [line[0], line[line.length - 1]]) ends.put(e, e);
   for (const { road, line } of lines) {
     const full: XY[] = [line[0]];
@@ -87,6 +95,7 @@ function follow(trace: XY[], lines: { road: Road; line: XY[] }[], blur: number, 
         full.push(...cuts.sort((x, y) => x.t - y.t).map((c) => c.q), e);
       }
     }
+    const ids = full.map(node);
     for (let i = 0; i + 1 < full.length; i++) {
       const [a, b] = [full[i], full[i + 1]];
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -95,7 +104,7 @@ function follow(trace: XY[], lines: { road: Road; line: XY[] }[], blur: number, 
       const [hx, hy] = [trace[k + 1][0] - trace[k][0], trace[k + 1][1] - trace[k][1]];
       const along = ((b[0] - a[0]) * hx + (b[1] - a[1]) * hy) / (len * Math.hypot(hx, hy) || 1);
       const cost = (c: number) => len * ((road.main ? 1 : 1.15) + (d / blur) ** 2 + (c < -0.3 ? 4 : 0));
-      const [u, v] = [node(a), node(b)];
+      const [u, v] = [ids[i], ids[i + 1]];
       if (u === v) continue;
       edges[u].push({ to: v, cost: cost(along), road });
       if (!road.oneWay) edges[v].push({ to: u, cost: cost(-along), road });
@@ -109,7 +118,7 @@ function follow(trace: XY[], lines: { road: Road; line: XY[] }[], blur: number, 
       if (n === i || d > GAP_M) continue;
       // Never over a piece that was left out because it is too low.
       const over = walls.some((w) => w.some((a, j) => w[j + 1] && gap(q, a, w[j + 1]).d < 3) && w.some((a, j) => w[j + 1] && gap(nodes[n], a, w[j + 1]).d < 3));
-      if (!over) edges[i].push({ to: n, cost: 25 + 8 * d, road: null });
+      if (!over) edges[i].push({ to: n, cost: HOP + 8 * d, road: null });
     }
   });
 
@@ -196,26 +205,77 @@ export function onRoads(drawn: Pt[], roads: Road[], height: number, blur: number
   if (way.path.length < 2) return null;
 
   const path = way.path.map(back);
-  const spots = points(path, 10);
-  const step = Math.max(STEP_M, (spots.length * 10) / 40);
-  const mine = new Set(way.roads);
-  const others = lines.filter((l) => !mine.has(l.road));
-  // Where no other road runs close, so that the point cannot be taken for a point on that one.
+  // Where no other road runs close, so that the point cannot be taken for a point on that one. Also the road the way
+  // has just left: beside a slip the main road goes on.
+  const onWay = grid<XY>(50);
+  for (const p of points(path, 5)) onWay.put(to(p), to(p));
+  const fromWay = (q: XY) => Math.min(Infinity, ...onWay.near(q).map((w) => Math.hypot(w[0] - q[0], w[1] - q[1])));
+  const others = grid<XY>(50);
+  for (const { line } of lines)
+    for (let i = 0; i + 1 < line.length; i++) {
+      const n = Math.max(1, Math.ceil(Math.hypot(line[i + 1][0] - line[i][0], line[i + 1][1] - line[i][1]) / 8));
+      for (let j = 0; j < n; j++) {
+        const q: XY = [line[i][0] + ((j + 0.5) / n) * (line[i + 1][0] - line[i][0]), line[i][1] + ((j + 0.5) / n) * (line[i + 1][1] - line[i][1])];
+        const d = fromWay(q);
+        if (d > 1.5 && d < 50) others.put(q, q);
+      }
+    }
   const clear = (p: Pt) => {
     const q = to(p);
-    let d = 30;
-    for (const { line } of others) for (let i = 0; i + 1 < line.length; i++) d = Math.min(d, gap(q, line[i], line[i + 1]).d);
-    return d;
+    return Math.min(30, ...others.near(q).map((o) => Math.hypot(o[0] - q[0], o[1] - q[1])));
   };
-  const vias: Pt[] = [];
-  const edge = Math.min(3, Math.floor(spots.length / 3));
-  for (let m = edge * 10; m <= (spots.length - 1 - edge) * 10; m += step) {
-    const round = spots.slice(Math.max(edge, Math.round(m / 10) - 6), Math.min(spots.length - edge, Math.round(m / 10) + 7));
-    vias.push(round.map((p) => ({ p, d: clear(p) })).reduce((a, b) => (b.d > a.d ? b : a)).p);
+  const spots = points(path, SPOT_M);
+  return { path, spots, clear: spots.map(clear) };
+}
+
+/**
+ * The fewest points that keep the planner on the way: every point can be taken for one on the road beside it, so there is
+ * one only where the planner would go another way. `ask` gives the planner's line through the points, null when it has none.
+ */
+export async function pointsFor({ path, spots, clear }: Way, ask: (vias: Pt[]) => Promise<Pt[] | null>, rounds = 7): Promise<Pt[] | null> {
+  const n = spots.length;
+  const pick = (a: number, b: number, not: Set<number>) => {
+    const mid = (a + b) / 2;
+    let best = -1;
+    let most = -Infinity;
+    for (let i = Math.max(0, a); i <= Math.min(n - 1, b); i++) {
+      // The clearest place, and of those alike the one nearest the middle.
+      const v = clear[i] - Math.abs(i - mid) / (b - a + 1);
+      if (!not.has(i) && v > most) [best, most] = [i, v];
+    }
+    return best;
+  };
+  const tried = new Set<number>();
+  const edge = Math.max(1, Math.min(12, n >> 2));
+  let at = [pick(0, edge, tried), pick(n - 1 - edge, n - 1, tried)];
+  let best: { at: number[]; score: number } | null = null;
+  for (let round = 0; round < rounds; round++) {
+    at = [...new Set(at)].filter((i) => i >= 0).sort((a, b) => a - b);
+    if (at.length < 2) break;
+    const line = await ask(at.map((i) => spots[i]));
+    at.forEach((i) => tried.add(i));
+    const off = line ? spots.map((p, i) => i >= at[0] && i <= at[at.length - 1] && metresToLine(p, line) > OFF_M) : [];
+    // Where the line leaves the way, and between which two points.
+    const astray = line ? points(line, SPOT_M).filter((p) => metresToLine(p, path) > OFF_M) : [];
+    const score = line ? off.filter(Boolean).length + astray.length : Infinity;
+    if (!best || score < best.score) best = { at: [...at], score };
+    if (score < 4) break;
+    const runs: [number, number][] = [];
+    off.forEach((o, i) => o && (off[i - 1] ? (runs[runs.length - 1][1] = i) : runs.push([i, i])));
+    if (runs.length) {
+      // A point in the middle of each part that was left out.
+      at = [...best.at, ...runs.map(([a, b]) => pick(a + ((b - a) >> 2), b - ((b - a) >> 2), tried))];
+      continue;
+    }
+    // All of the way is driven, and something besides: the point where it goes astray lies on the wrong road.
+    const near = (i: number) => Math.min(Infinity, ...astray.map((p) => Math.hypot(...flat(p)(spots[i]))));
+    const wrong = [...at].sort((a, b) => near(a) - near(b))[0];
+    const k = at.indexOf(wrong);
+    at = at.filter((i) => i !== wrong);
+    if (k === 0) at.push(pick(wrong + 1, wrong + 15, tried));
+    else if (k === at.length) at.push(pick(wrong - 15, wrong - 1, tried));
   }
-  const end = spots[spots.length - 1 - edge];
-  if (Math.hypot(...flat(end)(vias[vias.length - 1])) > 80) vias.push(end);
-  return { path, vias };
+  return best && best.score < Infinity ? best.at.map((i) => spots[i]) : null;
 }
 
 /** Where along the line, in metres, `p` is. The line can pass twice: the first or the last time. */

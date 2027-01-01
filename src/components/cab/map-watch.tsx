@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DeleteButton, Notice } from "./notice";
 import { useClosures } from "./use-closures";
 import { isSerious, nextTime, tripFrom } from "@/lib/cab/closures";
 import { type Height, type SavedRoute, feetText, inchesOf, tooLowFor } from "@/lib/cab/truck-map";
@@ -75,21 +76,33 @@ export function LeaveAt({ leaveMs, planned, endMs, onChange }: { leaveMs: number
 }
 
 /** The picked route: its roads, what is shut, and the spares. */
-export function MapWatchSheet({ watch: w, now, onPick, onMap }: { watch: MapWatch; now: Height | null; onPick: (choice: string) => void; onMap: () => void }) {
+export function MapWatchSheet({ watch: w, now, onPick, onMap, onDelete }: { watch: MapWatch; now: Height | null; onPick: (choice: string) => void; onMap: () => void; onDelete: () => void }) {
   const names = roadNames(w.chosen.drawn.roads, w.chosen.drawn.metres);
   const ready = !w.state.checking && !w.state.missing.planned;
   const shown = w.report.variants[0];
+  const told = (
+    <>
+      <strong>{w.verdict.head}</strong>
+      <p>{w.verdict.sub}</p>
+    </>
+  );
+  const id = JSON.stringify([w.route.id, w.chosen.id, w.verdict.head, ready && shown.serious.map((h) => [h.event.id, h.event.where])]);
   return (
     <>
-      <div className={`verdict ${w.verdict.tone}`}>
-        <strong>{w.verdict.head}</strong>
-        <p>{w.verdict.sub}</p>
-      </div>
+      {/* A route drawn for a lower trailer stays told until it is drawn again. */}
+      {w.verdict.tone === "hot" && !w.state.old ? (
+        <Notice key={id} id={id} head={w.verdict.head} className="verdict hot">
+          {told}
+        </Notice>
+      ) : (
+        <div className={`verdict ${w.verdict.tone}`}>{told}</div>
+      )}
       <div className="shift-row">
         <span className="leg-line">{names.join(" \u2192 ") || `${Math.round(w.chosen.drawn.metres / 1609.344)} miles`}</span>
         <button type="button" className="ghost" onClick={onMap}>
           Map
         </button>
+        <DeleteButton key={w.route.id} onDelete={onDelete} />
       </div>
       {w.route.choices.length > 1 ? (
         <div className="route-list">
@@ -108,14 +121,25 @@ export function MapWatchSheet({ watch: w, now, onPick, onMap }: { watch: MapWatc
           })}
         </div>
       ) : null}
-      {shown.hits.map((h, i) => (
-        <article key={`${h.event.id}-${i}`} className={h.serious ? "event serious" : "event"}>
-          <strong>
-            {h.event.road} {"\u00b7"} {h.event.where}
-          </strong>
-          <p>{h.event.detail}</p>
-        </article>
-      ))}
+      {shown.hits.map((h, i) => {
+        const head = `${h.event.road} \u00b7 ${h.event.where}`;
+        const text = (
+          <>
+            <strong>{head}</strong>
+            <p>{h.event.detail}</p>
+          </>
+        );
+        const key = `${h.event.id}-${h.event.where}-${i}`;
+        return h.serious ? (
+          <Notice key={key} id={`${w.chosen.id}-${h.event.id}-${h.event.where}`} head={`${h.event.kind} ${head}`} className="event serious">
+            {text}
+          </Notice>
+        ) : (
+          <article key={key} className="event">
+            {text}
+          </article>
+        );
+      })}
       <p className="fine">National Highways and TfL. Other roads are not watched. The road sign decides.</p>
     </>
   );

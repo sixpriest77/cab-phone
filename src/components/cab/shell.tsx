@@ -10,6 +10,7 @@ import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { takeShared } from "@/lib/cab/card-file";
 import { serviceSign } from "@/lib/cab/shift-log";
 import { GUIDE_STEPS, type GuideStep, type Phone, SetupGuide, fromIcon, hasBluetooth, panelCode, thisPhone } from "@/components/cab/setup-guide";
+import { DeleteButton, Notice } from "@/components/cab/notice";
 import { LeaveAt, MapWatchSheet, useMapWatch } from "@/components/cab/map-watch";
 import { MAP_ID } from "@/lib/cab/watch";
 import { type SavedRoute, loadRoutes, storeRoutes } from "@/lib/cab/truck-map";
@@ -1556,18 +1557,25 @@ export function CabApp() {
     setSaved((s) => ({ ...s, journeys: [...s.journeys, fresh], journeyId: fresh.id }));
   }
 
-  function deleteJourney() {
+  function removeJourney() {
     if (saved.journeys.length < 2) return;
-    if (!confirmDelete) {
-      setConfirmDelete(true);
-      return;
-    }
-    setConfirmDelete(false);
     setEvents([]);
     setSaved((s) => {
-      const rest = s.journeys.filter((j) => j.id !== s.journeyId);
+      const rest = s.journeys.filter((j) => j.id !== journey.id);
       return { ...s, journeys: rest, journeyId: rest[0].id };
     });
+  }
+
+  function deleteJourney() {
+    if (confirmDelete) removeJourney();
+    setConfirmDelete(!confirmDelete);
+  }
+
+  function removeMapRoute(id: string) {
+    const rest = loadRoutes().filter((r) => r.id !== id);
+    if (!storeRoutes(rest)) return;
+    setMapRoutes(rest);
+    pickJourney(rest[0] ? MAP_ID + rest[0].id : QUICK_ID);
   }
 
   function addVariant() {
@@ -1621,6 +1629,7 @@ export function CabApp() {
           };
 
   const noPanel = saved.hasPanel === false;
+  const typedNotice = JSON.stringify([saved.journeyId, verdict, report.variants.map((r) => r.serious.map((h) => [h.event.id, h.event.where]))]);
   const lit = noPanel ? saved.page : linkStatus === "on" ? panelPage : null;
   const guide = ready && saved.guide && saved.guide !== "done" ? saved.guide : null;
   // Someone who already uses the app and leaves Settings is done with the guide; the next time Settings is just Settings.
@@ -1900,7 +1909,7 @@ export function CabApp() {
               {watch ? (
                 <>
                   <LeaveAt leaveMs={saved.leaveMs ?? null} planned={watch.when.planned} endMs={watch.when.endMs} onChange={(leaveMs) => setSaved((s) => ({ ...s, leaveMs }))} />
-                  <MapWatchSheet watch={watch} now={sent} onPick={pickWay} onMap={() => openMap(watching)} />
+                  <MapWatchSheet watch={watch} now={sent} onPick={pickWay} onMap={() => openMap(watching)} onDelete={() => removeMapRoute(watching)} />
                   {!watch.state.checking && Object.values(watch.state.missing).some(Boolean) ? (
                     <button type="button" className="solid" onClick={watch.closures.again}>
                       Try again
@@ -1938,6 +1947,7 @@ export function CabApp() {
                         <button type="button" className="ghost" onClick={() => setEditRoute(true)}>
                           Change
                         </button>
+                        {!quickOn && saved.journeys.length > 1 ? <DeleteButton key={journey.id} onDelete={removeJourney} /> : null}
                       </div>
                     )}
                     {editing && !picking && variant.text.trim() ? (
@@ -1979,10 +1989,17 @@ export function CabApp() {
                 </button>
               </div>
 
-              <div className={`verdict ${verdict.tone}`}>
-                <strong>{verdict.head}</strong>
-                <p>{verdict.sub}</p>
-              </div>
+              {verdict.tone === "hot" ? (
+                <Notice key={typedNotice} id={typedNotice} head={verdict.head} className="verdict hot">
+                  <strong>{verdict.head}</strong>
+                  <p>{verdict.sub}</p>
+                </Notice>
+              ) : (
+                <div className={`verdict ${verdict.tone}`}>
+                  <strong>{verdict.head}</strong>
+                  <p>{verdict.sub}</p>
+                </div>
+              )}
               <p className="fine">
                 {checkedAt ? `Checked ${checkedAt}. ` : ""}
                 {roadNote}
