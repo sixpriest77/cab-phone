@@ -127,6 +127,12 @@ export function turnOffs(line: Pt[]): Pt[][] {
   for (let i = 1; i < line.length; i++) m += Math.hypot(...flat(line[i - 1])(line[i]));
   return m < 15_000 ? [] : [0.42, 0.5, 0.58, 0.33, 0.67, 0.25, 0.75].map((at) => shutAt(line, [{ from: (at - 0.03) * m, to: (at + 0.03) * m }]));
 }
+/** The middle of bigger areas to shut, when the small boxes brought nothing. */
+export const areas = (line: Pt[]): Pt[] => {
+  let m = 0;
+  for (let i = 1; i < line.length; i++) m += Math.hypot(...flat(line[i - 1])(line[i]));
+  return m < 15_000 ? [] : [0.485, 0.35, 0.65].flatMap((at) => shutAt(line, [{ from: at * m, to: at * m }]).slice(0, 1));
+};
 export const shut = ([lat, lon]: Pt): Box => [lat - 0.012, lon - 0.02, lat + 0.012, lon + 0.02];
 
 /** Just the closed road, not the ones around it. */

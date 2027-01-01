@@ -123,11 +123,15 @@ function pointsFrom(value: unknown): Pt[] | null {
 type Answer = { routes?: TomTomRoute[]; detailedError?: { code?: string } };
 
 /**
- * Noon, UK time, at least a day ahead. With a depot inside a night limit TomTom finds no lawful way at night, and then
- * drops every rule: through the City, and through the areas to avoid. So it plans by day and the phone checks the night
- * limits on the way itself.
+ * Noon on a weekday, UK time, at least a day ahead. With a depot inside a night limit TomTom finds no lawful way at night,
+ * and then drops every rule: through the City, and through the areas to avoid. London's limit also runs from Saturday
+ * 1 pm to Monday 7 am, so a weekend noon is no better. The phone checks the limits on the way itself.
  */
-const nextNoon = () => `${new Date(Date.now() + 36 * 3_600_000).toISOString().slice(0, 10)}T12:00:00`;
+export function nextNoon(now = Date.now()): string {
+  let at = now + 36 * 3_600_000;
+  while ([0, 6].includes(new Date(at).getUTCDay())) at += 24 * 3_600_000;
+  return `${new Date(at).toISOString().slice(0, 10)}T12:00:00`;
+}
 
 type More = { others?: number; avoid?: Box[] };
 

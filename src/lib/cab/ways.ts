@@ -1,6 +1,6 @@
 import { checkRoute } from "./draw-way.ts";
 import { type Low, limitedMetres } from "./trace.ts";
-import { type Pt, type RouteAnswer, feetText, metresToLine, points, roundLondon, thin, throughLondon, turnOffs } from "./truck-map.ts";
+import { type Pt, type RouteAnswer, feetText, metresToLine, points, roundLondon, thin, throughLondon, areas, turnOffs } from "./truck-map.ts";
 
 /** Two or more ways to choose from. Each one has had its heights looked up; one with a low bridge is
  * never in the list, nor one with a road on the way that trucks may not use, unless there is no other. */
@@ -17,6 +17,7 @@ const SAME_LIMIT_M = 100;
 const SLOW = 1.5;
 /** Round a closure a longer way is better than none. */
 const SLOW_ROUND = 2.5;
+const AGAIN_MS = 1200;
 const off = (a: Pt[], b: Pt[], step = 200) => points(a, step).filter((p) => metresToLine(p, b) > SAME_M).length;
 export const alike = (a: RouteAnswer, b: RouteAnswer) => !off(a.line, b.line) && !off(b.line, a.line);
 
@@ -45,12 +46,15 @@ export type Ways = {
   blocked: Low | null;
   /** Why other ways were left out: "18 t, 12-7am on Hollybush Hill". */
   left: string[];
+  /** Searches made, and how many of them got no answer. */
+  asked: number;
+  silent: number;
 };
 
 /** For a saved way: what it is, the places where it is closed, and whether a way is closed somewhere. */
 export type Instead = { have: RouteAnswer | null; avoid: Pt[]; shut: (line: Pt[]) => boolean };
 
-export async function findWays(ask: (ways: "more" | "round", avoid?: Pt[]) => Promise<RouteAnswer[]>, height: number, team: string, instead?: Instead): Promise<Ways> {
+export async function findWays(ask: (ways: "more" | "round" | "else", avoid?: Pt[], block?: Pt) => Promise<RouteAnswer[]>, height: number, team: string, instead?: Instead): Promise<Ways> {
   const have = instead?.have ?? null;
   const round = !!instead?.avoid.length;
   const limits = new Map<RouteAnswer, number>();
@@ -85,37 +89,56 @@ export async function findWays(ask: (ways: "more" | "round", avoid?: Pt[]) => Pr
       if (first && !i) own = answer;
     }
   };
+  let asked = 1;
+  let silent = 0;
+  // A search that fails is tried once more, and counted: "nothing found" must not hide "nobody answered".
+  const also = async (kind: "round" | "else", avoid?: Pt[], block?: Pt): Promise<RouteAnswer[]> => {
+    asked++;
+    try {
+      return await ask(kind, avoid, block);
+    } catch {
+      await new Promise((ok) => setTimeout(ok, AGAIN_MS));
+      return ask(kind, avoid, block).catch(() => (silent++, []));
+    }
+  };
   const more = await ask("more");
   const ends = more[0] ? [more[0].line[0], more[0].line[more[0].line.length - 1]] : [];
   const passing = roundLondon(ends).length > 0;
   await add(more, true);
   const inner = more.some((r) => throughLondon(r.line));
   // The way round is a bonus: without an answer the others still count.
-  const good = () => {
-    const clean = list.filter((a) => limits.get(a)! <= allowed && !instead?.shut(a.line));
+  const good = (closed = false) => {
+    const clean = list.filter((a) => limits.get(a)! <= allowed && !!instead?.shut(a.line) === closed);
     const best = Math.min(...clean.map((a) => a.seconds), have?.seconds ?? Infinity);
     const quick = clean.filter((a) => a.seconds <= best * (round ? SLOW_ROUND : SLOW));
     // Round a closure one exit off and on again is just right.
     return round ? quick : quick.filter((a, i) => [...(have ? [have] : []), ...quick.slice(0, i)].every((b) => differs(a.line, b.line)));
   };
-  if (round || inner || good().length < 2) await add(await ask("round").catch(() => []), false);
+  if (round || inner || good().length < 2) await add(await also("round"), false);
   // Still one: leave it at another place, and see where that leads.
   const only = good();
   const first = only[0] ?? have;
-  if (first && only.length < 2)
+  if (first && only.length < 2) {
     // With a second way found, the third must leave both. Round a closure there is no room for more boxes.
     for (const sets of inPairs(turnOffs((have ?? first).line).map((set, i) => [...set, ...(have && only[0] && !round ? (turnOffs(only[0].line)[i] ?? []) : [])]))) {
-      const found = await Promise.all(sets.map((avoid) => ask("round", avoid).catch(() => [])));
+      const found = await Promise.all(sets.map((avoid) => also("round", avoid)));
       for (const ways of found) await add(ways, false);
       if (good().length > 1) break;
     }
+    // The planner may slip past a small box on a side road: shut the whole area, junctions too.
+    if (!good().length) for (const block of areas(first.line)) {
+      await add(await also("else", [], block), false);
+      if (good().length) break;
+    }
+  }
   if (!list.length && failed) throw failed;
-  if (instead) return { list: good().slice(0, MOST), own, blocked, left: [...left], limited: false };
+  // No open way: the ones with a closure are shown as well, and the list says so on each.
+  if (instead) return { asked, silent, list: [...good(), ...(good().length || round ? [] : good(true))].slice(0, MOST), own, blocked, left: [...left], limited: false };
   if (!list.length && across) throw new Error("No way found that trucks may use. The only one goes through the middle of London.");
   const clean = good();
-  if (clean.length) return { list: clean.slice(0, MOST), own, blocked, left: [...left], limited: false };
+  if (clean.length) return { asked, silent, list: clean.slice(0, MOST), own, blocked, left: [...left], limited: false };
   const least = [...list].sort((a, b) => limits.get(a)! - limits.get(b)!).slice(0, 1);
-  return { list: least, own, blocked, left: [...left], limited: least.length > 0 };
+  return { asked, silent, list: least, own, blocked, left: [...left], limited: least.length > 0 };
 }
 
 /**

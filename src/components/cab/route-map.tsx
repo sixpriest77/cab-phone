@@ -242,7 +242,7 @@ export function RouteMap({
     const height = feet * 12 + inch;
     const several = async () => {
       if (!fresh) return false;
-      const found = await (await waysLib()).findWays((kind, avoid) => call<{ ways: RouteAnswer[] }>("route", team, { points, feet, inches: inch, ways: kind, ...(avoid?.length ? { avoid } : {}) }, stop.signal).then((r) => r.ways), height, team);
+      const found = await (await waysLib()).findWays((kind, avoid, block) => call<{ ways: RouteAnswer[] }>("route", team, { points, feet, inches: inch, ways: kind, ...(avoid?.length ? { avoid } : {}), ...(block ? { block } : {}) }, stop.signal).then((r) => r.ways), height, team);
       if (mine !== turn.current) return true;
       if (!found.list.length) return false;
       setWays({ ...found, plan, feet, inches: inch });
@@ -330,7 +330,7 @@ export function RouteMap({
       const avoid = have ? shutAt(have.line, hitsOn(have.line).filter(isSerious)) : [];
       const points = [[plan.from.lat, plan.from.lon], [plan.to.lat, plan.to.lon]];
       const found = await lib.findWays(
-        (kind, also = []) => call<{ ways: RouteAnswer[] }>("route", team, { points, feet, inches: inch, ways: kind, avoid: [...avoid.slice(0, also.length ? MAX_SHUT - also.length : MAX_SHUT), ...also] }).then((r) => r.ways),
+        (kind, also = [], block) => call<{ ways: RouteAnswer[] }>("route", team, { points, feet, inches: inch, ways: kind, ...(block ? { block } : {}), avoid: [...avoid.slice(0, also.length ? MAX_SHUT - also.length : MAX_SHUT), ...also] }).then((r) => r.ways),
         height,
         team,
         { have, avoid, shut: (line) => hitsOn(line).some(isSerious) },
@@ -339,7 +339,7 @@ export function RouteMap({
       const list = have ? [have, ...found.list] : found.list;
       if (!found.list.length) {
         setChoosing("");
-        return setTrouble(`No other way found that trucks may use at this height${avoid.length ? " and that goes round the closure" : ""}.${found.left.length ? ` Left out: ${found.left.slice(0, 4).join("; ")}.` : ""} You can still draw one with Draw my way.`);
+        return setTrouble(`No other way found that trucks may use at this height${avoid.length ? " and that goes round the closure" : ""}.${found.left.length ? ` Left out: ${found.left.slice(0, 4).join("; ")}.` : ""} ${found.asked} searches${found.silent ? `, ${found.silent} got no answer: try again in a minute` : ""}. You can still draw one with Draw my way.`);
       }
       setInfo({ hits: list.map((w) => hitsOn(w.line)), missing: news.missing, saved: list.map((w) => route.choices.findIndex((c) => lib.alike(c.drawn, w))) });
       setWays({ ...found, list, plan, feet, inches: inch });

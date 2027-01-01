@@ -363,3 +363,43 @@ test("other ways for a saved route leave out the saved one and those with a clos
   assert.equal(JSON.parse(asked.find(Boolean)).avoidAreas.rectangles.length, 10);
   assert.equal((await draw({ points: [[52, -1], [52.3, -1]], feet: 16, inches: 0, ways: "round", avoid: [[1, 1]] })).status, 400);
 });
+
+test("a search without an answer is tried again and counted, then a bigger area is shut, and a closed way is still shown", async () => {
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  const way = (lon, seconds) => ({ line: [[52, -1], [52.15, lon], [52.3, -1]], cuts: [], bad: [], why: [], metres: 1, seconds, feet: 16, inches: 0 });
+  const have = way(-1, 600);
+  const areas = [];
+  let small = 0;
+  const ask = async (kind, avoid, block) => {
+    if (kind === "more") return [have];
+    if (kind === "else") return areas.push(block), [way(-1.2, 700)];
+    if (!avoid) return [];
+    small++;
+    throw new Error("limit");
+  };
+  const shutThere = (line) => line[1][1] === -1.2;
+  const now = setTimeout;
+  globalThis.setTimeout = (f) => now(f, 0);
+  try {
+    const open = await findWays(ask, 192, "t", { have, avoid: [], shut: () => false });
+    assert.deepEqual([open.list.length, open.silent, small, areas.length], [1, 7, 14, 1]);
+    const closed = await findWays(ask, 192, "t", { have, avoid: [], shut: shutThere });
+    assert.equal(closed.list.length, 1);
+    // Round a closure a way that is closed too is no help.
+    assert.equal((await findWays(ask, 192, "t", { have, avoid: [[52.15, -1]], shut: shutThere })).list.length, 0);
+  } finally {
+    globalThis.setTimeout = now;
+  }
+});
+
+test("routes are planned for noon on a weekday, never in London's weekend limit", async () => {
+  const { nextNoon } = await import("../functions/api/map.ts");
+  const from = Date.parse("2027-01-01T00:00:00Z");
+  for (let h = 0; h < 24 * 14; h++) {
+    const now = from + h * 3_600_000;
+    const day = new Date(`${nextNoon(now)}Z`);
+    assert.ok(![0, 6].includes(day.getUTCDay()) && day.getTime() - now > 23 * 3_600_000 && day.getTime() - now < 5 * 86_400_000);
+  }
+  // Friday noon used to give Sunday, when the planner kept no rule at all.
+  assert.equal(nextNoon(Date.parse("2027-01-01T12:30:00Z")), "2027-01-04T12:00:00");
+});
