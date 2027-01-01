@@ -27,7 +27,7 @@ async function nationalHighways(path: string, team: string) {
   for (let n = 0; n < MOST_PAGES; n++) {
     const res = await fetch(`/api/nh/${path}${page ? `?page=${page}` : ""}`, { headers: { "X-Team-Code": team }, signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error("nh");
-    items.push(...fromNh(await res.json()));
+    items.push(...fromNh(await res.json(), path === "unplanned"));
     made = Math.min(made, Number(res.headers.get("X-Checked-At")) || made);
     const next = res.headers.get("X-Next-Page") ?? "";
     if (!next || next === page) return { made, items };

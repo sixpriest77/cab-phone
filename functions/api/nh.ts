@@ -78,18 +78,14 @@ export async function check(env: Env, waitUntil: Ctx["waitUntil"], planned: bool
   const out: Record<string, unknown> = { status: res.status, size: text.length, morePages: res.headers.has("x-next-page") };
   if (!res.ok) out.error = text.slice(0, 60);
   // The planned list is too long to take apart here.
-  else if (planned) out.notices = text.split('"situationRecord"').length - 1;
+  else if (planned) {
+    const starts = [...text.matchAll(/"overallStartTime":\s*"([^"]+)"/g)].map((m) => Date.parse(m[1]));
+    out.notices = starts.length;
+    out.overAWeekOld = starts.filter((t) => t < Date.now() - 168 * H).length;
+  }
   else
     try {
-      const body = JSON.parse(text);
-      const items = fromNh(body);
-      const all = [body.D2Payload.situation ?? []].flat().flatMap((x) => [x.situationRecord ?? []].flat());
-      // Public road data: one notice the app could not use, to see why.
-      const unused = all.filter((r) => !fromNh({ D2Payload: { situation: [{ situationRecord: [r] }] } }).length);
-      out.notices = all.length;
-      out.unused = unused.length;
-      out.suspended = unused.filter((r) => JSON.stringify(r).includes('"suspended"')).length;
-      out.example = JSON.stringify(unused.find((r) => !JSON.stringify(r).includes('"suspended"')) ?? null).slice(0, 3500);
+      const items = fromNh(JSON.parse(text), true);
       out.pieces = items.length;
       out.closed = items.filter((i) => i.kind === "CLOSED").length;
       out.roads = [...new Set(items.map((i) => i.road))].slice(0, 12);

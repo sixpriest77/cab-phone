@@ -34,6 +34,8 @@ export type Incident = {
   /** In driving order, unless `both`. One point when that is all the feed gives. */
   line: Pt[];
   both?: boolean;
+  /** Reported now. Its end is not known, so it says nothing about a later trip. */
+  live?: boolean;
   /** An entry, exit or link road. */
   slip?: boolean;
   way?: "n" | "s" | "e" | "w";
@@ -81,8 +83,10 @@ function nhPlace(text: string, road: string): string {
   return condensePlace(text, road).replace(/\b(NB|SB|EB|WB|CW|ACW|within)\b/g, "").replace(/\u2013/g, "-").replace(/\s+/g, " ").trim();
 }
 
-/** National Highways "Road and Lane Closures", DATEX II as JSON. Throws when it is something else. */
-export function fromNh(body: unknown): Incident[] {
+/** National Highways "Road and Lane Closures", DATEX II as JSON. Throws when it is something else.
+ *  `live`: the unplanned list. Its end times are only "15 minutes after the start", while the notice stays active until it
+ *  is withdrawn ("suspended"), so there the end is left out. */
+export function fromNh(body: unknown, live = false): Incident[] {
   const payload = (body as Json | null)?.D2Payload;
   if (!payload || typeof payload !== "object") throw new Error("not DATEX");
   const out: Incident[] = [];
@@ -122,7 +126,8 @@ export function fromNh(body: unknown): Incident[] {
           slip: /\b(access|exit|entry|slip|link)\b/i.test(String(where?.locationDescription ?? "")) || undefined,
           way: point ? (/^[nsew]/.exec(String(element?.directionAtPoint ?? "").toLowerCase())?.[0] as Incident["way"]) : undefined,
           startMs: begins,
-          endMs: ends,
+          endMs: live ? undefined : ends,
+          live: live || undefined,
           text: text === "laneClosures" ? "Lanes closed by the signs" : text,
           src: "NH",
         });
@@ -245,6 +250,7 @@ export function forTrip(hits: Hit[], w: TripWindow, nowMs: number): Hit[] {
   const byId = new Map<string, Hit>();
   for (const h of hits) {
     if (h.startMs !== undefined && h.startMs > w.endMs) continue;
+    if (h.live && !soon) continue;
     if (h.endMs !== undefined ? h.endMs <= w.startMs : !soon && !(h.kind === "CLOSED" || h.kind === "WORKS")) continue;
     const had = byId.get(h.id);
     // The worst piece gives the kind and the place.

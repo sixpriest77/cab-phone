@@ -105,6 +105,14 @@ test("a National Highways notice is read, and a wrong answer is an error, not an
   assert.deepEqual(fromNh({ D2Payload: {} }), []);
 });
 
+test("a live sign counts until it is withdrawn, whatever end it names, but not for a later trip", () => {
+  const sign = nhRecord({ validity: { validityStatus: "active", validityTimeSpecification: { overallStartTime: new Date(now - 3 * H).toISOString(), overallEndTime: new Date(now - 2.75 * H).toISOString() } } });
+  const hits = onRoute(route, fromNh({ D2Payload: { situation: [{ situationRecord: [sign] }] } }, true));
+  const [hit] = forTrip(hits, { startMs: now, endMs: now + 4 * H, planned: false }, now);
+  assert.deepEqual([hit.kind, hoursText(hit, now)], ["CLOSED", "now"]);
+  assert.equal(forTrip(hits, night, now).length, 0);
+});
+
 test("TfL: shut both ways warns, one way is only shown", () => {
   const item = (directions) => ({ id: "T1", category: "Works", location: "[A40] WESTERN AVENUE (W5)", startDateTime: "2027-01-07T20:00:00Z", endDateTime: "2027-01-08T05:00:00Z", currentUpdate: "Closed for works", point: "[-1.005,52.02]", streets: [{ name: "[A40] WESTERN AVENUE", closure: "Closed", directions, segments: [{ lineString: "[[-1.005,52.02],[-1.005,52.03]]" }] }] });
   const [both] = fromTfl([item("Both directions")]);
