@@ -30,6 +30,10 @@ export type RouteAnswer = Height & {
   roads?: RoadPart[];
   metres: number;
   seconds: number;
+  /** The height in inches, margin included, whose signs were looked up along the whole line. Missing: never looked up. */
+  checked?: number;
+  /** The lowest sign found on the line that is too low for that height. */
+  low?: { low: number; road: string };
 };
 
 export type Choice = { id: string; plan: Plan; drawn: RouteAnswer };
@@ -42,10 +46,25 @@ export const MAX_CHOICES = 4;
 export const NEAR_IN = 6;
 
 export const inchesOf = (h: Height) => h.feet * 12 + h.inches;
+
+/** Spare inches wanted under a sign. 0: a sign that says just the trailer's height is already too low. */
+export const MARGIN_IN = 0;
+/** The one rule for every height limit in the app: a sign must say more than the trailer's height. Both in inches. */
+export const isTooLow = (sign: number, trailer: number) => sign <= trailer + MARGIN_IN;
 export const feetText = (inches: number) => `${Math.floor(inches / 12)}'${inches % 12}"`;
 
 /** A route drawn for a lower trailer must not be used with a higher one. */
 export const tooLowFor = (drawn: Height, now: Height) => inchesOf(drawn) < inchesOf(now);
+
+/**
+ * Why a route must not be used with this trailer, or "" when its heights are in order. "lower": drawn for a lower one,
+ * "low": a sign on it is too low, "unchecked": nobody has looked at its signs for this height.
+ */
+export function heightFault(r: Height & Pick<RouteAnswer, "checked" | "low">, now: Height): "" | "lower" | "low" | "unchecked" {
+  if (r.low && isTooLow(r.low.low, inchesOf(now))) return "low";
+  if (tooLowFor(r, now)) return "lower";
+  return r.checked !== undefined && r.checked >= inchesOf(now) + MARGIN_IN ? "" : "unchecked";
+}
 
 export function samePlan(a: Plan, b: Plan) {
   return JSON.stringify([a.from, a.to, a.vias, a.free ?? []]) === JSON.stringify([b.from, b.to, b.vias, b.free ?? []]);
@@ -100,7 +119,7 @@ export function points(line: Pt[], step: number): Pt[] {
 export function whyBad(part: Pt[], limits: Limit[], height: number): Why {
   const found = new Map<string, boolean>();
   for (const l of limits)
-    if (l.low !== undefined && l.low <= height && points(l.line, 5).filter((p) => metresToLine(p, part) < 5).length > 1) found.set(l.text, false);
+    if (l.low !== undefined && isTooLow(l.low, height) && points(l.line, 5).filter((p) => metresToLine(p, part) < 5).length > 1) found.set(l.text, false);
   // A footbridge or street that only crosses does not count; a limit along the part does, also a short one.
   const along = limits.filter((l) => {
     const all = points(l.line, 5);

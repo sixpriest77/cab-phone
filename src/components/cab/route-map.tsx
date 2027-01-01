@@ -10,12 +10,12 @@ import {
   type SavedRoute,
   backwards,
   feetText,
+  heightFault,
   inchesOf,
   loadRoutes,
   samePlan,
   storeRoutes,
   thin,
-  tooLowFor,
   turnsBack,
 } from "@/lib/cab/truck-map";
 
@@ -167,7 +167,7 @@ export function RouteMap({
   const choice = route?.choices.find((c) => c.id === open?.choice);
   const current = !!plan && !!drawn && samePlan(drawn.plan, plan);
   // A route saved before the reasons or the road names were known is drawn again, to get them.
-  const usable = current && !!now && !tooLowFor(drawn.answer, now) && (!drawn.answer.bad.length || !!drawn.answer.why) && !!drawn.answer.roads;
+  const usable = current && !!now && !heightFault(drawn.answer, now) && (!drawn.answer.bad.length || !!drawn.answer.why) && !!drawn.answer.roads;
   const reasons = drawn?.answer.why ?? [];
   const red = reasons.filter((w) => !(permit && w.night));
   const redText = `Red part: ${[...new Set(red.map((w) => [w.text || "a truck limit there", w.roads?.join(", ")].filter(Boolean).join(" on ")))].join("; ")}`;
@@ -200,17 +200,24 @@ export function RouteMap({
     const stop = new AbortController();
     setError("");
     const points = [[plan.from.lat, plan.from.lon], ...plan.vias, [plan.to.lat, plan.to.lon]];
-    call<RouteAnswer>("route", team, { points, free: plan.free ?? [], feet, inches: inch }, stop.signal)
-      .then(async (r) => {
-        const path = way.current && samePlan(way.current.plan, plan) ? way.current.path : null;
-        const checked = r.free?.length ? await (await drawWay()).checkDrawn(r, feet * 12 + inch, team, path) : { answer: r, blocked: "", off: false };
+    const path = way.current && samePlan(way.current.plan, plan) ? way.current.path : null;
+    // TomTom's answer is never trusted with the height: every sign on the way is looked up before it is shown.
+    const one = async (raise: number) => {
+      const r = await call<RouteAnswer>("route", team, { points, free: plan.free ?? [], feet, inches: inch, ...(raise ? { raise } : {}) }, stop.signal);
+      return (await drawWay()).checkRoute(r, feet * 12 + inch, team, path);
+    };
+    one(0)
+      .then(async (first) => {
+        const checked = first.blocked && mine === turn.current ? await one(2) : first;
         if (mine !== turn.current) return;
         if (checked.blocked) {
           // Never shown as a route: back to the one before, or nothing.
+          const low = (await drawWay()).lowText(checked.blocked.low, checked.blocked.road, feet * 12 + inch);
           if (plans.length > 1) {
             setPlans((all) => all.slice(0, -1));
-            setTrouble(`${checked.blocked} The route was not changed.`);
-          } else setError(checked.blocked);
+            setTrouble(`${low} The route was not changed.`);
+          } else setError(low);
+          setSpot(checked.blocked.at);
           return;
         }
         if (checked.off) setTrouble("The route leaves the way you drew. Look at it, and draw that part again closer in.");
@@ -501,7 +508,7 @@ export function RouteMap({
                 )}
               </div>
             )}
-            <p className="map-warn">Signs are roads beside your route, unless a part is red. Not every bridge is on this map. The road sign decides. Closures are not shown here.</p>
+            <p className="map-warn">Small height signs are limits near your route. Tap one to see which road it is on. Not every bridge is on this map. The road sign decides. Closures are not shown here.</p>
           </div>
         </div>
       )}

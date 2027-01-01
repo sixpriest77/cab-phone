@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type GeoJSONSource, LngLatBounds, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { NEAR_IN, type Plan, type Pt, type RouteAnswer, feetText, thin, withoutVia } from "@/lib/cab/truck-map";
+import { MARGIN_IN, NEAR_IN, isTooLow, type Plan, type Pt, type RouteAnswer, feetText, thin, withoutVia } from "@/lib/cab/truck-map";
 import { isOnRoute } from "@/lib/cab/draw-way";
 import { limitFrom } from "@/lib/cab/road-tiles";
 
@@ -35,8 +35,8 @@ const sometimes = ["all", noLorry, ["has", "max_weight_period"]] as unknown as E
 /** Signs beside the route from far out, all others only from close up. The lowest gets its place first. */
 function signs(height: number, line: Pt[] | null): StyleSpecification["layers"] {
   const near = line && ["<", ["distance", { type: "LineString", coordinates: line.map(xy) }], BESIDE_M];
-  const low = upTo(height);
-  const close = ["all", upTo(height + NEAR_IN), [">", inches, height]];
+  const low = upTo(height + MARGIN_IN);
+  const close = ["all", upTo(height + NEAR_IN), [">", inches, height + MARGIN_IN]];
   const layer = (id: string, filter: unknown, minzoom: number, image: string): StyleSpecification["layers"][number] => ({
     id, type: "symbol", source: "t", "source-layer": "roads", minzoom, filter: filter as Expr,
     layout: { "symbol-placement": "point", "icon-image": image, "icon-size": by([[9, 0.42], [13, 0.52], [16, 0.7]]), "text-field": limitText, "text-font": FONT, "text-size": by([[9, 6.5], [13, 8], [16, 10.5]]), "icon-padding": 1, "text-padding": 0, "symbol-sort-key": inches as unknown as Expr },
@@ -83,7 +83,7 @@ function style(height: number): StyleSpecification {
       { id: "road-number", type: "symbol", source: "t", "source-layer": "roads", minzoom: 7, filter: ["has", "shield_icon_text_0"], layout: { "symbol-placement": "line", "symbol-spacing": 320, "text-rotation-alignment": "viewport", "text-field": ["get", "shield_icon_text_0"], "text-font": FONT, "text-size": 13, "text-padding": 14 }, paint: { "text-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], ["M", "A"], "#fff", "#111"], "text-halo-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], "M", "#1c4f9c", "A", "#1d6b3f", "#fff"], "text-halo-width": 3 } },
       { id: "place", type: "symbol", source: "t", "source-layer": "places", maxzoom: 14, layout: { "text-field": ["get", "name"], "text-font": FONT, "text-size": ["interpolate", ["linear"], ["to-number", ["get", "display_class"], 12], 5, 19, 12, 13], "symbol-sort-key": ["to-number", ["get", "priority"], 200], "text-padding": 8 }, paint: { "text-color": "#26231c", "text-halo-color": "#fff", "text-halo-width": 2 } },
       // Every low bridge keeps its dot, also where its sign has no room.
-      { id: "dot", type: "symbol", source: "t", "source-layer": "roads", minzoom: 10, filter: upTo(height), layout: { "symbol-placement": "point", "icon-image": "dot", "icon-size": by([[10, 0.6], [14, 1]]), "icon-allow-overlap": true, "icon-ignore-placement": true } },
+      { id: "dot", type: "symbol", source: "t", "source-layer": "roads", minzoom: 10, filter: upTo(height + MARGIN_IN), layout: { "symbol-placement": "point", "icon-image": "dot", "icon-size": by([[10, 0.6], [14, 1]]), "icon-allow-overlap": true, "icon-ignore-placement": true } },
       ...signs(height, null),
     ],
   };
@@ -284,7 +284,7 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
       const big = document.createElement("strong");
       big.textContent = limit.low !== undefined ? feetText(limit.low) : limit.text;
       if (limit.low === undefined) big.className = "text";
-      else if (limit.low > live.current.height) big.className = "near";
+      else if (!isTooLow(limit.low, live.current.height)) big.className = "near";
       const road = document.createElement("span");
       road.textContent = [f.properties.shield_icon_text_0, f.properties.name].filter(Boolean).join(", ") || "Road without a name";
       const where = document.createElement("span");
@@ -312,7 +312,7 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
     const m = map.current;
     if (!m) return;
     const set = () => {
-      m.setFilter("dot", upTo(height));
+      m.setFilter("dot", upTo(height + MARGIN_IN));
       // Coarser than the drawn line: this runs for every sign.
       for (const l of signs(height, drawn && thin(drawn, 30).line)) if ("filter" in l) m.setFilter(l.id, l.filter);
     };

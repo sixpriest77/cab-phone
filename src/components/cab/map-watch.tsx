@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DeleteButton, Notice } from "./notice";
 import { useClosures } from "./use-closures";
 import { isSerious, nextTime, tripFrom } from "@/lib/cab/closures";
-import { type Height, type SavedRoute, feetText, inchesOf, tooLowFor } from "@/lib/cab/truck-map";
+import { type Height, type RouteAnswer, type SavedRoute, feetText, heightFault, inchesOf } from "@/lib/cab/truck-map";
 import { MAP_ID, roadNames, watchLines, watchReport, watchVerdict } from "@/lib/cab/watch";
 
 const clockNow = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -10,15 +10,38 @@ const clockNow = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit",
 const SAME_MS = 30 * 60_000;
 
 /** Watches the saved route that is picked on the Roads page. Null when a typed one is. */
-export function useMapWatch(o: { routes: SavedRoute[]; journeyId: string; team: string; now: Height | null; /** When the driver leaves; null for now. */ leaveMs: number | null; onlySerious: boolean; nowMs: number }) {
+export function useMapWatch(o: { routes: SavedRoute[]; journeyId: string; team: string; now: Height | null; /** When the driver leaves; null for now. */ leaveMs: number | null; onlySerious: boolean; nowMs: number; /** A saved way with its heights looked up. */ onChecked: (route: string, choice: string, drawn: RouteAnswer, was: RouteAnswer) => void }) {
   const route = o.journeyId.startsWith(MAP_ID) ? o.routes.find((r) => MAP_ID + r.id === o.journeyId) : undefined;
   const chosen = route && (route.choices.find((c) => c.id === route.pick) ?? route.choices[0]);
   const lines = useMemo(() => route?.choices.map((c) => ({ id: c.id, drawn: c.drawn })) ?? [], [route]);
   const when = tripFrom(o.leaveMs, chosen?.drawn.seconds ?? 0, o.nowMs);
   const closures = useClosures(o.team, lines, when, o.nowMs);
-  const old = !!chosen && !!o.now && tooLowFor(chosen.drawn, o.now);
+  const fault = chosen && o.now ? heightFault(chosen.drawn, o.now) : "";
+
+  // Ways saved before every sign was looked up, or for a lower trailer: looked up now, the chosen one first.
+  const todo = route && o.now && o.team ? [chosen!, ...route.choices].find((c) => heightFault(c.drawn, o.now!) === "unchecked") : undefined;
+  const [tries, setTries] = useState(0);
+  const onChecked = useRef(o.onChecked);
+  onChecked.current = o.onChecked;
+  const [feet, inches] = [o.now?.feet, o.now?.inches];
+  useEffect(() => {
+    if (!route || !todo || feet === undefined || inches === undefined) return;
+    let gone = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    import("@/lib/cab/draw-way")
+      .then((d) => d.recheck(todo.drawn, { feet, inches }, o.team))
+      .then((drawn) => !gone && onChecked.current(route.id, todo.id, drawn, todo.drawn))
+      .catch(() => {
+        if (!gone) again = setTimeout(() => setTries((n) => n + 1), 30_000);
+      });
+    return () => {
+      gone = true;
+      clearTimeout(again);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route?.id, todo?.drawn, feet, inches, o.team, tries]);
   const report = useMemo(() => (route ? watchReport(route, closures.hits, o.now, o.onlySerious, o.nowMs) : null), [route, closures.hits, o.now, o.onlySerious, o.nowMs]);
-  const state = { checking: !!o.team && closures.checking, missing: closures.missing, at: closures.at, old };
+  const state = { checking: !!o.team && closures.checking, missing: closures.missing, at: closures.at, fault, low: chosen?.drawn.low };
   const panel = report ? watchLines(report, state) : [];
 
   const sig = route && !state.checking ? JSON.stringify([route.id, chosen?.id, panel]) : "";
@@ -89,8 +112,8 @@ export function MapWatchSheet({ watch: w, now, onPick, onMap, onDelete }: { watc
   const id = JSON.stringify([w.route.id, w.chosen.id, w.verdict.head, ready && shown.serious.map((h) => [h.event.id, h.event.where])]);
   return (
     <>
-      {/* A route drawn for a lower trailer stays told until it is drawn again. */}
-      {w.verdict.tone === "hot" && !w.state.old ? (
+      {/* A fault with the heights stays told until it is drawn again. */}
+      {w.verdict.tone === "hot" && !w.state.fault ? (
         <Notice key={id} id={id} head={w.verdict.head} className="verdict hot">
           {told}
         </Notice>
@@ -107,14 +130,14 @@ export function MapWatchSheet({ watch: w, now, onPick, onMap, onDelete }: { watc
       {w.route.choices.length > 1 ? (
         <div className="route-list">
           {w.route.choices.map((c, i) => {
-            const low = !!now && tooLowFor(c.drawn, now);
+            const low = now ? heightFault(c.drawn, now) : "";
             const hits = w.closures.hits[c.id] ?? [];
             const shut = hits.filter(isSerious).length;
             const on = c === w.chosen;
             return (
               <button type="button" key={c.id} aria-pressed={on} className={on ? "route-row on" : "route-row"} onClick={() => onPick(c.id)}>
                 <b>ROUTE {i + 1}</b>
-                <span>{low ? `drawn for ${feetText(inchesOf(c.drawn))}` : !ready ? "not checked" : shut ? `${shut} closed` : "no known closure"}</span>
+                <span>{low === "low" ? `low bridge ${feetText(c.drawn.low!.low)}` : low === "unchecked" ? "heights not checked" : low ? `drawn for ${feetText(inchesOf(c.drawn))}` : !ready ? "not checked" : shut ? `${shut} closed` : "no known closure"}</span>
                 {on ? <i>USING</i> : null}
               </button>
             );

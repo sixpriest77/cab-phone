@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { onRequest } from "../functions/api/map.ts";
 import { limitFrom } from "../src/lib/cab/road-tiles.ts";
-import { limitsOn, onRoads, pointsFor, withLimits, withTrace } from "../src/lib/cab/trace.ts";
-import { backwards, loadRoutes, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
+import { limitsOn, lowOn, onRoads, pointsFor, withLimits, withTrace } from "../src/lib/cab/trace.ts";
+import { backwards, heightFault, isTooLow, loadRoutes, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
 
 const env = { TEAM_CODE: "team", TOMTOM_KEY: "secret-key" };
 const real = globalThis.fetch;
@@ -33,12 +33,12 @@ test("nothing goes to TomTom without the team code", async () => {
   for (const path of ["tile/10/500/330", "search?q=Hinckley"]) assert.equal((await send(path, { headers: { "x-team-code": "wrong" } })).status, 401);
 });
 
-test("a route is asked for with the trailer height rounded up, and the key stays out of the answer", async () => {
+test("a route is asked for with an inch more than the trailer height, and the key stays out of the answer", async () => {
   const asked = [];
   globalThis.fetch = async (u) => (asked.push(String(u)), Response.json(answer));
   const res = await draw({ points: ends, feet: 13, inches: 10 });
   const text = await res.text();
-  assert.match(asked[0], /travelMode=truck&vehicleHeight=4\.22&/);
+  assert.match(asked[0], /travelMode=truck&vehicleHeight=4\.24&/);
   assert.ok(!text.includes("secret-key"));
   const r = JSON.parse(text);
   assert.deepEqual([r.cuts, r.bad, r.feet, r.inches], [[2], [[2, 3]], 13, 10]);
@@ -97,7 +97,8 @@ test("a bridge lower than the trailer cannot be drawn through, a weight limit ca
   const way = [[52.001, -1], [52.009, -1]];
   const low = { ...north, limit: bridge };
   assert.equal(onRoads(way, [low, south], 192, 12).low, 180);
-  assert.ok("path" in onRoads(way, [low, south], 180, 12));
+  assert.equal(onRoads(way, [low, south], 180, 12).low, 180);
+  assert.ok("path" in onRoads(way, [low, south], 179, 12));
   assert.ok("path" in onRoads(way, [{ ...north, limit: { text: "7.5 t", line: [] } }, south], 192, 12));
 });
 
@@ -130,7 +131,7 @@ test("on a drawn part the height is still asked for, the weight is not", async (
   const r = await res.json();
   const routes = asked.filter((u) => u.includes("calculateRoute"));
   assert.equal(routes.length, 3);
-  assert.ok(routes.every((u) => /vehicleHeight=4\.88&/.test(u)));
+  assert.ok(routes.every((u) => /vehicleHeight=4\.9&/.test(u)));
   assert.deepEqual(routes.map((u) => u.includes("vehicleWeight")), [true, false, true]);
   assert.equal(r.free.length, 1);
 });
@@ -211,4 +212,43 @@ test("points are added only where the planner goes another way, and a point on t
   const spur = await pointsFor(way, async (v) => (v.some((p) => p === first) ? [first, [first[0], -0.995], ...v] : v));
   assert.ok(!spur.includes(first));
   assert.equal(await pointsFor(way, async () => null), null);
+});
+
+test("a sign just below or equal to the trailer is too low, an inch more is not", () => {
+  assert.deepEqual([191, 192, 193].map((sign) => isTooLow(sign, 192)), [true, true, false]);
+  // Feet and inches, TomTom's inches and the metres asked for agree for every height the app takes.
+  for (let n = 13 * 12; n < 17 * 12; n++) assert.ok(Math.floor((n + 1) * 2.54) / 100 > (n * 2.54) / 100, String(n));
+});
+
+test("the whole route is looked at, also where TomTom planned it", () => {
+  // The route's own steps are far longer than the piece under the bridge.
+  const line = [[52, -1], [52.01, -1]];
+  const under = (low, lon = -1, flip = false) => road(flip ? [[52.0051, lon], [52.005, lon]] : [[52.005, lon], [52.0051, lon]], { name: "Upper Thames Street", limit: { text: "", low, line: [] } });
+  const found = (r) => lowOn(line, [north, south, r], 192).map((l) => [l.low, l.road]);
+  assert.deepEqual(found(under(191)), [[191, "Upper Thames Street"]]);
+  assert.deepEqual(found(under(192)), [[192, "Upper Thames Street"]]);
+  assert.deepEqual(found(under(193)), []);
+  // The other carriageway, 20 m away, and one that runs the other way.
+  assert.deepEqual(found(under(180, -0.9997, true)), []);
+  assert.deepEqual(found(under(180, -1, true)), []);
+  // A road that only crosses over.
+  assert.deepEqual(found(road([[52.005, -1.001], [52.005, -0.999]], { limit: { text: "", low: 180, line: [] } })), []);
+  // A slip beside the route, 5 m away.
+  assert.deepEqual(found(under(180, -1.00008)), []);
+});
+
+test("a saved route counts only when its signs were looked up for this height", () => {
+  const r = { feet: 16, inches: 0 };
+  const now = (feet, inches = 0) => ({ feet, inches });
+  assert.equal(heightFault(r, now(16)), "unchecked");
+  assert.equal(heightFault({ ...r, checked: 192 }, now(16)), "");
+  assert.equal(heightFault({ ...r, checked: 192 }, now(16, 1)), "lower");
+  assert.equal(heightFault({ ...r, checked: 192, low: { low: 192, road: "" } }, now(16)), "low");
+  assert.equal(heightFault({ ...r, checked: 192, low: { low: 192, road: "" } }, now(15, 11)), "");
+});
+
+test("no tiles: the route is not shown as good", async () => {
+  globalThis.fetch = async () => new Response("", { status: 502 });
+  const { checkRoute } = await import("../src/lib/cab/draw-way.ts");
+  await assert.rejects(checkRoute({ line: [[52, -1], [52.01, -1]], cuts: [], bad: [], metres: 1, seconds: 1, feet: 16, inches: 0 }, 192, "t", null), /could not be checked/);
 });

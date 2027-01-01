@@ -142,10 +142,10 @@ test("the roads of a route get their names", () => {
   assert.deepEqual(roadNames(roads, 140_000), ["A406", "M1 to J20", "A4303", "A1(M)"]);
 });
 
-const way = (id, feet = 16) => ({ id, plan: {}, drawn: { line: route, cuts: [], bad: [], roads: [{ road: "M1", from: 0 }], metres: 11_000, seconds: 900, feet, inches: 0 } });
+const way = (id, feet = 16) => ({ id, plan: {}, drawn: { line: route, cuts: [], bad: [], roads: [{ road: "M1", from: 0 }], metres: 11_000, seconds: 900, feet, inches: 0, checked: feet * 12 } });
 const shut = () => onRoute(route, [inc([[52.02, -1.005], [52.03, -1.005]], { road: "", startMs: night.startMs, endMs: night.startMs + 7 * H })]);
 const all = { planned: false, live: false, london: false };
-const fine = { checking: false, missing: all, at: now, old: false };
+const fine = { checking: false, missing: all, at: now, fault: "" };
 
 test("a closure on the saved route warns, on the panel too, and names the spare that is open", () => {
   const saved = { id: "r", name: "x", pick: "b", choices: [way("a"), way("b")] };
@@ -165,11 +165,27 @@ test("a spare drawn for a lower trailer is never offered, and an old route is no
   assert.equal(watchReport(saved, { b: shut() }, now16, false, now).allBlocked, true);
   const low = { ...saved, pick: "a" };
   const report = watchReport(low, {}, now16, false, now);
-  assert.match(watchVerdict(low, report, { ...fine, old: true }, now16).head, /DRAWN FOR 13'0"/);
-  for (const w of [{ ...fine, old: true }, { ...fine, missing: { ...all, planned: true } }]) {
+  assert.match(watchVerdict(low, report, { ...fine, fault: "lower" }, now16).head, /DRAWN FOR 13'0"/);
+  for (const w of [{ ...fine, fault: "lower" }, { ...fine, missing: { ...all, planned: true } }]) {
     assert.equal(watchLines(report, w)[0].road, "NO");
     assert.notEqual(watchVerdict(low, report, w, now16).tone, "ok");
   }
+});
+
+test("a saved route under a sign of just the trailer's height is never called clear, nor offered as a spare", () => {
+  const now16 = { feet: 16, inches: 0 };
+  const low = way("a");
+  low.drawn.low = { low: 192, road: "Upper Thames Street" };
+  const never = way("c");
+  delete never.drawn.checked;
+  const saved = { id: "r", name: "x", pick: "b", choices: [low, never, way("b")] };
+  assert.equal(watchReport(saved, { b: shut() }, now16, false, now).allBlocked, true);
+  const mine = { ...saved, pick: "a" };
+  const report = watchReport(mine, {}, now16, false, now);
+  const w = { ...fine, fault: "low", low: low.drawn.low };
+  assert.deepEqual([watchVerdict(mine, report, w, now16).tone, watchVerdict(mine, report, w, now16).head], ["hot", "LOW BRIDGE 16'0\" ON UPPER THAMES STREET"]);
+  assert.equal(watchLines(report, w)[0].road, "LOW");
+  assert.equal(watchVerdict(mine, report, { ...fine, fault: "unchecked" }, now16).tone, "hot");
 });
 
 test("what could not be read is named, and a known closure still shows", () => {

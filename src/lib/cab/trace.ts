@@ -1,5 +1,5 @@
 import { type Road, tileOf } from "./road-tiles.ts";
-import { NEAR_IN, type Plan, type Pt, type RouteAnswer, type Why, flat, metresToLine, metresToSegment, points } from "./truck-map.ts";
+import { NEAR_IN, isTooLow, type Plan, type Pt, type RouteAnswer, type Why, flat, metresToLine, metresToSegment, points } from "./truck-map.ts";
 
 /** The way drawn with a finger: put on the roads, on the right carriageway, and into the plan. */
 
@@ -194,7 +194,7 @@ export function onRoads(drawn: Pt[], roads: Road[], height: number, blur: number
   const lines = roads
     .map((road) => ({ road, line: road.line.map(to) }))
     .filter(({ line }) => line.length > 1 && line.some((q) => q[0] > box[0]) && line.some((q) => q[0] < box[1]) && line.some((q) => q[1] > box[2]) && line.some((q) => q[1] < box[3]));
-  const tooLow = (r: Road | null) => r?.limit?.low !== undefined && r.limit.low < height;
+  const tooLow = (r: Road | null) => r?.limit?.low !== undefined && isTooLow(r.limit.low, height);
   const walls = lines.filter((l) => tooLow(l.road)).map((l) => l.line);
   const any = follow(trace, lines, blur, reach, []);
   const safe = follow(trace, lines.filter((l) => !tooLow(l.road)), blur, reach, walls);
@@ -321,6 +321,80 @@ export function withTrace(plan: Plan, drawn: Pick<RouteAnswer, "line" | "cuts">,
   return { ...plan, vias, free: [...free].sort((a, b) => a - b) };
 }
 
+export type Low = { low: number; road: string; at: Pt };
+
+/**
+ * The height signs on the way itself that are too low for the trailer, lowest first. Goes from the sign to the route: a
+ * piece of road under a bridge can be much shorter than the route's own steps. `reach`: how far off the line may be.
+ */
+export function lowOn(line: Pt[], roads: Road[], height: number, reach = 8): Low[] {
+  const out: Low[] = [];
+  const pad = reach + 2;
+  const flatBox = (pts: Pt[]) => [Math.min(...pts.map((p) => p[0])) - pad / 111_000, Math.max(...pts.map((p) => p[0])) + pad / 111_000, Math.min(...pts.map((p) => p[1])) - pad / 55_000, Math.max(...pts.map((p) => p[1])) + pad / 55_000];
+  const inside = (p: Pt, b: number[]) => p[0] >= b[0] && p[0] <= b[1] && p[1] >= b[2] && p[1] <= b[3];
+  const boxes = roads.map((r) => flatBox(r.line));
+  for (const [n, road] of roads.entries()) {
+    const low = road.limit?.low;
+    if (low === undefined || !isTooLow(low, height)) continue;
+    const b = boxes[n];
+    // Steps of the route that pass the box of this piece.
+    const steps: [Pt, Pt][] = [];
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [p, q] = [line[i], line[i + 1]];
+      if (Math.max(p[0], q[0]) >= b[0] && Math.min(p[0], q[0]) <= b[1] && Math.max(p[1], q[1]) >= b[2] && Math.min(p[1], q[1]) <= b[3]) steps.push([p, q]);
+    }
+    if (!steps.length) continue;
+    let whole = 0;
+    let run = 0;
+    let most = 0;
+    let at: Pt | null = null;
+    for (let j = 0; j + 1 < road.line.length; j++) {
+      const [s, e] = [road.line[j], road.line[j + 1]];
+      const size = Math.hypot(...flat(s)(e));
+      if (!size) continue;
+      const parts = Math.max(1, Math.ceil(size / 5));
+      for (let k = 0; k < parts; k++) {
+        const t = (k + 0.5) / parts;
+        const m: Pt = [s[0] + t * (e[0] - s[0]), s[1] + t * (e[1] - s[1])];
+        const to = flat(m);
+        const [u, v] = [to(e)[0] - to(s)[0], to(e)[1] - to(s)[1]];
+        const same = (x: number, y: number, oneWay: boolean, a: number, c: number) => {
+          const cos = (x * a + y * c) / (Math.hypot(x, y) * Math.hypot(a, c) || 1);
+          return oneWay ? cos > 0.5 : Math.abs(cos) > 0.5;
+        };
+        // The nearest step of the route that runs along this piece, and the place on it.
+        let near = reach;
+        let foot: XY | null = null;
+        let way: XY = [0, 0];
+        for (const [p, q] of steps) {
+          const [a, c] = [to(p), to(q)];
+          const g = gap([0, 0], a, c);
+          if (g.d > near || !same(c[0] - a[0], c[1] - a[1], road.oneWay, u, v)) continue;
+          [near, foot, way] = [g.d, [a[0] + g.t * (c[0] - a[0]), a[1] + g.t * (c[1] - a[1])], [c[0] - a[0], c[1] - a[1]]];
+        }
+        // Another road closer to the route there: this one only runs beside it.
+        const beside =
+          foot &&
+          roads.some((r, i) => {
+            if (i === n || !inside(m, boxes[i]) || (r.limit?.low !== undefined && isTooLow(r.limit.low, height))) return false;
+            return r.line.some((p, x) => {
+              if (!x) return false;
+              const [a, c] = [to(r.line[x - 1]), to(p)];
+              return gap(foot!, a, c).d < near - 1 && same(way[0], way[1], r.oneWay, c[0] - a[0], c[1] - a[1]);
+            });
+          });
+        const step = size / parts;
+        whole += step;
+        run = foot && !beside ? run + step : 0;
+        if (run > most) [most, at] = [run, m];
+      }
+    }
+    // Where a slip leaves, its first metres lie on the main road too.
+    if (at && most >= Math.min(25, whole * 0.6)) out.push({ low, road: road.name, at });
+  }
+  return out.sort((a, b) => a.low - b.low);
+}
+
 /** What the signs say along the parts the driver drew. TomTom was not asked to keep to them there. */
 export function limitsOn(answer: RouteAnswer, roads: Road[], height: number): { bad: [number, number][]; why: Why[] } {
   const bad: [number, number][] = [];
@@ -357,7 +431,7 @@ export function limitsOn(answer: RouteAnswer, roads: Road[], height: number): { 
       }
       else {
         bad.push([i, i + 1]);
-        why.push({ text, roads: road.name ? [road.name] : [], night: !!road.limit.night, own: !(road.limit.low! <= height), low: road.limit.low });
+        why.push({ text, roads: road.name ? [road.name] : [], night: !!road.limit.night, own: road.limit.low === undefined || !isTooLow(road.limit.low, height), low: road.limit.low });
       }
     }
   // A few metres where another road runs close beside are not the road that is driven. A bridge can be that short.
@@ -383,7 +457,7 @@ export function withLimits(answer: RouteAnswer, roads: Road[] | null, height: nu
     // TomTom knows no truck way there. With a reason found above it is told already.
     if (roads && !own.bad.some(([a, b]) => a < part[1] && b > part[0])) (bad.push(part), why.push(w));
   });
-  return { answer: { ...rest, bad, why }, blocked: own.why.find((w) => w.low !== undefined && w.low < height) ?? null };
+  return { answer: { ...rest, bad, why }, blocked: own.why.find((w) => w.low !== undefined && isTooLow(w.low, height)) ?? null };
 }
 
 /** The furthest the route is from the way that was drawn, in metres. */

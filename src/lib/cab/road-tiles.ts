@@ -22,7 +22,12 @@ export function tileOf([lat, lon]: Pt): string {
 }
 
 export function limitFrom(p: Record<string, unknown>, line: Pt[]): Limit | null {
-  if (p.max_height !== undefined && String(p.max_height_unit) === "9") return { text: `${feetText(Number(p.max_height))} bridge`, low: Number(p.max_height), line };
+  if (p.max_height !== undefined) {
+    // Unit 9 is inches, the only one seen in the UK. Anything else small is metres, rounded down.
+    const n = Number(p.max_height);
+    const low = String(p.max_height_unit) !== "9" && n < 10 ? Math.floor((n * 100) / 2.54) : Math.floor(n);
+    if (Number.isFinite(low)) return { text: `${feetText(low)} bridge`, low, line };
+  }
   if (p.no_entry_icon) return { text: "no trucks sign", line };
   const when = p.max_weight_period;
   // London Lorry Control: over 18 t at night.

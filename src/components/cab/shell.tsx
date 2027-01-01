@@ -13,7 +13,7 @@ import { GUIDE_STEPS, type GuideStep, type Phone, SetupGuide, fromIcon, hasBluet
 import { DeleteButton, Notice } from "@/components/cab/notice";
 import { LeaveAt, MapWatchSheet, useMapWatch } from "@/components/cab/map-watch";
 import { MAP_ID } from "@/lib/cab/watch";
-import { type SavedRoute, loadRoutes, storeRoutes } from "@/lib/cab/truck-map";
+import { type RouteAnswer, type SavedRoute, loadRoutes, storeRoutes } from "@/lib/cab/truck-map";
 import { RouteMap } from "@/components/cab/route-map";
 import { InviteQr } from "@/components/cab/invite-qr";
 import { type Invite, readInvite } from "@/lib/cab/invite";
@@ -594,6 +594,13 @@ export function CabApp() {
     leaveMs: saved.leaveMs ?? null,
     onlySerious: saved.onlySerious,
     nowMs: now.getTime(),
+    onChecked: (id, choice, drawn, was) => {
+      // From the storage, not from here: the map may have saved something since. Not over a way drawn again meanwhile.
+      const same = (d: RouteAnswer) => JSON.stringify(d) === JSON.stringify(was);
+      const next = loadRoutes().map((r) => (r.id !== id ? r : { ...r, choices: r.choices.map((c) => (c.id === choice && same(c.drawn) ? { ...c, drawn } : c)) }));
+      storeRoutes(next);
+      setMapRoutes(next);
+    },
   });
   const watching = watch?.route.id ?? "";
   const pickWay = (choice: string) => {

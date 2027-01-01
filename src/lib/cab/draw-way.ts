@@ -1,19 +1,56 @@
 import { type Road, roadsIn, tileOf } from "./road-tiles.ts";
-import { farthest, inOrder, limitsOn, onRoads, pointsFor, tilesAlong, withLimits, withTrace } from "./trace.ts";
-import { type Plan, type Pt, type RouteAnswer, type Why, feetText, metresToLine } from "./truck-map.ts";
+import { type Low, farthest, inOrder, limitsOn, lowOn, onRoads, pointsFor, tilesAlong, withLimits, withTrace } from "./trace.ts";
+import { type Height, MARGIN_IN, type Plan, type Pt, type RouteAnswer, type Why, feetText, inchesOf, isTooLow, metresToLine } from "./truck-map.ts";
 
 /** Drawing by finger, with the map tiles fetched by the phone. */
 
 const kept = new Map<string, Road[]>();
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function tileData(name: string, team: string): Promise<ArrayBuffer | null> {
+  for (let n = 0; ; n++) {
+    const res = await fetch(`/api/map/tile/${name}`, { headers: { "X-Team-Code": team }, signal: AbortSignal.timeout(15_000) });
+    if (res.ok) return res.status === 204 ? null : await res.arrayBuffer();
+    if (res.status !== 429 || n === 2) throw new Error("tile");
+    await wait(1500 * (n + 1));
+  }
+}
+
+/**
+ * The height signs on the whole line that are too low. Throws when a tile does not load: then nothing is known, and the
+ * route must not be shown as good. `reach`: more for a saved line, which has been thinned.
+ */
+export async function lowSigns(line: Pt[], height: number, team: string, reach = 8): Promise<Low[]> {
+  const names = tilesAlong(line);
+  const found: Low[] = [];
+  const next = async () => {
+    for (let name = names.pop(); name; name = names.pop()) {
+      const data = await tileData(name, team);
+      if (!data) continue;
+      // All roads only where a low one is: reading them is the slow part.
+      const low = roadsIn(data, name, false).some((r) => r.limit?.low !== undefined && isTooLow(r.limit.low, height));
+      if (low) found.push(...lowOn(line, roadsIn(data, name, true), height, reach));
+    }
+  };
+  await Promise.all([next(), next(), next(), next(), next(), next()]);
+  return found.sort((a, b) => a.low - b.low);
+}
+
+/** The saved answer with its heights looked up for this trailer. Throws when the tiles do not load. */
+export async function recheck(answer: RouteAnswer, now: Height, team: string): Promise<RouteAnswer> {
+  const [low] = await lowSigns(answer.line, inchesOf(now), team, 13);
+  const { low: _, ...rest } = answer;
+  return { ...rest, checked: inchesOf(now) + MARGIN_IN, ...(low ? { low: { low: low.low, road: low.road } } : {}) };
+}
 
 async function roadsFor(names: string[], team: string): Promise<Road[]> {
   const all = await Promise.all(
     names.map(async (name) => {
       const had = kept.get(name);
       if (had) return had;
-      const res = await fetch(`/api/map/tile/${name}`, { headers: { "X-Team-Code": team }, signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) throw new Error("tile");
-      const roads = res.status === 204 ? [] : roadsIn(await res.arrayBuffer(), name, true);
+      const data = await tileData(name, team);
+      const roads = data ? roadsIn(data, name, true) : [];
       if (kept.size > 60) kept.clear();
       kept.set(name, roads);
       return roads;
@@ -41,13 +78,29 @@ export async function useWay(plan: Plan, drawn: RouteAnswer, trace: Pt[], blur: 
 
 export const lowText = (low: number, road: string, height: number) => `HEIGHT LIMIT ${feetText(low)}${road ? ` on ${road}` : ""}. Your trailer is ${feetText(height)}. You cannot go this way.`;
 
-/** Looks up the limits on the parts the driver drew. `blocked`: what to say when a bridge there is too low. */
-export async function checkDrawn(answer: RouteAnswer, height: number, team: string, path: Pt[] | null): Promise<{ answer: RouteAnswer; blocked: string; off: boolean }> {
-  if (!answer.free?.length) return { answer, blocked: "", off: false };
-  const names = [...new Set(answer.free.flatMap(([a, b]) => (b > a ? tilesAlong(answer.line.slice(a, b + 1)) : [])))];
-  const roads = await roadsFor(names, team).catch(() => null);
-  const r = withLimits(answer, roads, height);
-  return { answer: r.answer, blocked: r.blocked ? lowText(r.blocked.low!, r.blocked.roads?.[0] ?? "", height) : "", off: !!path && farthest(path, answer.line) > 60 };
+export const NOT_CHECKED = "The height limits on this route could not be checked, so it is not shown as good. Check the signal and try again.";
+
+/**
+ * Every route, TomTom's own too, before it is shown: the height signs on all of it, the other limits on the parts the
+ * driver drew. `blocked`: what to say when a sign is too low. Throws when the heights could not be looked up.
+ */
+export async function checkRoute(answer: RouteAnswer, height: number, team: string, path: Pt[] | null): Promise<{ answer: RouteAnswer; blocked: Low | null; off: boolean }> {
+  const signs = await lowSigns(answer.line, height, team).catch(() => {
+    throw new Error(NOT_CHECKED);
+  });
+  const off = !!path && farthest(path, answer.line) > 60;
+  let known = answer;
+  let drawn: Why | null = null;
+  if (answer.free?.length) {
+    const names = [...new Set(answer.free.flatMap(([a, b]) => (b > a ? tilesAlong(answer.line.slice(a, b + 1)) : [])))];
+    const r = withLimits(answer, await roadsFor(names, team).catch(() => null), height);
+    [known, drawn] = [r.answer, r.blocked];
+  }
+  // A reason already told as too low (a part TomTom had no truck way for) stops the route as well.
+  const told = known.why?.find((w) => w.low !== undefined && isTooLow(w.low, height));
+  const why = drawn ?? told;
+  const blocked = signs[0] ?? (why ? { low: why.low!, road: why.roads?.[0] ?? "", at: answer.line[0] } : null);
+  return { answer: { ...known, checked: height + MARGIN_IN }, blocked, off };
 }
 
 /** Is the limit at `at` on the route, or on a road beside it? Null: not known. */

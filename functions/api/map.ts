@@ -2,7 +2,7 @@ import { sameCode } from "./trailers.ts";
 import { validHeight } from "../../src/lib/cab/shared.ts";
 import { limitFrom, roadsIn, tileOf } from "../../src/lib/cab/road-tiles.ts";
 import { MAX_POINTS } from "../../src/lib/cab/trace.ts";
-import { type Limit, type Pt, type RoadPart, type RouteAnswer, type Why, flat, whyBad } from "../../src/lib/cab/truck-map.ts";
+import { type Limit, MARGIN_IN, type Pt, type RoadPart, type RouteAnswer, type Why, flat, whyBad } from "../../src/lib/cab/truck-map.ts";
 
 /**
  * The truck map, from TomTom. The key stays here; phones never see it.
@@ -150,13 +150,15 @@ function headingAt(line: Pt[]): number | null {
 }
 
 async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"]) {
-  const body = (await request.json().catch(() => null)) as { points?: unknown; free?: unknown; feet?: unknown; inches?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { points?: unknown; free?: unknown; feet?: unknown; inches?: unknown; raise?: unknown } | null;
   const points = pointsFrom(body?.points);
   const height = validHeight(body?.feet, body?.inches);
   const drawn = body?.free ?? [];
   if (!points || !height || !Array.isArray(drawn) || !drawn.every((n) => Number.isInteger(n) && n >= 0 && n < points.length - 1)) return reply({ error: "bad-request" }, 400);
-  // Rounded up, never down.
-  const metres = Math.ceil((height.feet * 12 + height.inches) * 2.54) / 100;
+  // TomTom lets a trailer through under a sign of just its own height, so it is asked for an inch more. `raise`: the
+  // phone still found a sign that is too low on the way.
+  const raise = body?.raise === 2 ? 2 : 0;
+  const metres = Math.floor((height.feet * 12 + height.inches + MARGIN_IN + 1 + raise) * 2.54) / 100;
   const isFree = new Set(drawn as number[]);
 
   const line: Pt[] = [];

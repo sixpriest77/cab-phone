@@ -2,7 +2,7 @@ import { type Hit as OnRoute, type Incident, hoursText, isSerious } from "./clos
 import type { PanelLine, RoadEvent } from "./model.ts";
 import { fitWhere } from "./panel-feed.ts";
 import { type Hit, type Leg, type Report, type VariantReport, panelLines } from "./route.ts";
-import { type Choice, type Height, type RoadPart, type SavedRoute, feetText, inchesOf, tooLowFor } from "./truck-map.ts";
+import { type Choice, type Height, type RoadPart, type SavedRoute, feetText, heightFault, inchesOf } from "./truck-map.ts";
 
 /** A route saved on the map, watched on the Roads page and on the panel without opening the map. */
 
@@ -49,10 +49,10 @@ function eventOf(h: OnRoute, c: Choice, nowMs: number): RoadEvent {
 
 const legOf = (road: string): Leg => ({ road: road.split(" ")[0], from: null, to: null, dir: null, words: [] });
 
-/** The chosen way first, then its spares. A spare drawn for a lower trailer is no way out, so it is left out. */
+/** The chosen way first, then its spares. A spare that is not in order for this height is no way out, so it is left out. */
 export function watchReport(route: SavedRoute, hits: Record<string, OnRoute[]>, now: Height | null, onlySerious: boolean, nowMs: number): Report {
   const chosen = route.choices.find((c) => c.id === route.pick) ?? route.choices[0];
-  const ways = [chosen, ...route.choices.filter((c) => c !== chosen && !(now && tooLowFor(c.drawn, now)))];
+  const ways = [chosen, ...route.choices.filter((c) => c !== chosen && !(now && heightFault(c.drawn, now)))];
   const variants = ways.map((c): VariantReport => {
     const all = (hits[c.id] ?? []).map((h): Hit => {
       const event = eventOf(h, c, nowMs);
@@ -72,18 +72,20 @@ export function watchReport(route: SavedRoute, hits: Record<string, OnRoute[]>, 
   return { variants, pick: clear < 0 ? fewest : clear, allBlocked: clear < 0, off: [] };
 }
 
-export type WatchState = { checking: boolean; missing: { planned: boolean; live: boolean; london: boolean }; at: number; old: boolean };
+export type WatchState = { checking: boolean; missing: { planned: boolean; live: boolean; london: boolean }; at: number; /** What is wrong with the heights on the chosen way. */ fault: ReturnType<typeof heightFault>; low?: { low: number; road: string } };
 
 export function watchLines(report: Report, w: WatchState): PanelLine[] {
   const extra: PanelLine[] = [];
-  if (w.old) extra.push({ road: "NO", text: "ROUTE", where: "DRAWN FOR LOWER TRAILER" });
+  if (w.fault === "low") extra.push({ road: "LOW", text: "BRIDGE", where: `${feetText(w.low?.low ?? 0)} ON THIS ROUTE` });
+  if (w.fault === "lower") extra.push({ road: "NO", text: "ROUTE", where: "DRAWN FOR LOWER TRAILER" });
+  if (w.fault === "unchecked") extra.push({ road: "NO", text: "DATA", where: "HEIGHTS NOT CHECKED" });
   if (w.checking || w.missing.planned) extra.push({ road: "NO", text: "DATA", where: "CLOSURES NOT CHECKED" });
   else if (w.missing.live) extra.push({ road: "LIVE", text: "NO DATA", where: "ACCIDENTS NOT CHECKED" });
   if (!w.checking && w.missing.london) extra.push({ road: "TFL", text: "NO DATA", where: "LONDON NOT CHECKED" });
   // The panel stays with the way the driver chose: first what is shut on it, then the spare that is open.
   const [main] = report.variants;
   const lines = panelLines({ variants: [main], pick: 0, allBlocked: false, off: [] }, fitWhere, extra);
-  const spare = report.pick > 0 && !report.allBlocked && !w.old ? report.variants[report.pick] : null;
+  const spare = report.pick > 0 && !report.allBlocked && !w.fault ? report.variants[report.pick] : null;
   if (spare) lines.splice(extra.length + 1, 0, { road: "USE", text: "SPARE", where: spare.variant.name.replace(" ", "-") });
   return lines.slice(0, 6);
 }
@@ -95,7 +97,10 @@ export function watchVerdict(route: SavedRoute, report: Report, w: WatchState, n
   const drawn = (route.choices.find((c) => c.id === main.variant.id) ?? route.choices[0]).drawn;
   const gaps = [w.missing.planned ? "planned closures" : "", w.missing.live ? "accidents" : "", w.missing.london ? "London" : ""].filter(Boolean).join(", ");
   const more = gaps ? `NOT checked: ${gaps}.` : `Checked ${clock(w.at)}.`;
-  if (w.old && now) return { tone: "hot", head: `DRAWN FOR ${feetText(inchesOf(drawn))}`, sub: `Your trailer is ${feetText(inchesOf(now))}. Open the map to draw it again.` };
+  if (w.fault === "low" && now)
+    return { tone: "hot", head: `LOW BRIDGE ${feetText(w.low?.low ?? 0)}${w.low?.road ? ` ON ${w.low.road.toUpperCase()}` : ""}`, sub: `Your trailer is ${feetText(inchesOf(now))}. Do not use this route. Open the map to draw it again.` };
+  if (w.fault === "unchecked") return { tone: "hot", head: "HEIGHTS NOT CHECKED", sub: "The height limits on this saved route are not checked yet. Keep the app open with a signal, or open the map." };
+  if (w.fault === "lower" && now) return { tone: "hot", head: `DRAWN FOR ${feetText(inchesOf(drawn))}`, sub: `Your trailer is ${feetText(inchesOf(now))}. Open the map to draw it again.` };
   if (w.checking) return { tone: "idle", head: "CHECKING\u2026", sub: "" };
   const first = main.serious[0]?.event;
   if (first) {
