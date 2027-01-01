@@ -1,5 +1,5 @@
 import { LANGS, type Lang, lang, setLang } from "@/i18n/lang";
-import { CHAPTERS, Chapter } from "@/components/cab/user-guide";
+import { CHAPTERS, Chapter, FirstNotice, Important, mustRead } from "@/components/cab/user-guide";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, clampHeight } from "@/components/cab/sign";
 import { LightButton, LightKeys, LightSwitch, TimerPage, timerText } from "@/components/cab/light";
@@ -291,6 +291,7 @@ export function CabApp() {
   /** Only draws the app again: the language itself is kept in src/i18n. */
   const [, setShownLang] = useState(lang());
   const [langMsg, setLangMsg] = useState("");
+  const [unread, setUnread] = useState(mustRead);
   const pickLang = async (code: Lang) => {
     setLangMsg("");
     if (await setLang(code)) setShownLang(code);
@@ -1348,7 +1349,7 @@ export function CabApp() {
               <h2>{page === "chapter" ? CHAPTERS[chapter].title : TITLES[page]}</h2>
             </div>
           </div>
-          <div className={`body ${page}`} key={page}>
+          <div className={`body ${page}`} key={page === "chapter" ? `chapter${chapter}` : page}>
             {mismatch}
             {page === "time" ? <TimeSheet data={shiftLog} shared={sharedCard} onSharedDone={() => setSharedCard(null)} /> : null}
 
@@ -1639,15 +1640,18 @@ export function CabApp() {
               </>
             ) : null}
 
-            {page === "manual"
-              ? CHAPTERS.map((c, i) =>
+            {page === "manual" ? (
+              <>
+                <Important />
+                {CHAPTERS.map((c, i) =>
                   line(c.title, "", () => {
                     setChapter(i);
                     open("chapter");
                   }),
-                )
-              : null}
-            {page === "chapter" ? <Chapter n={chapter} onSetup={openSetup} /> : null}
+                )}
+              </>
+            ) : null}
+            {page === "chapter" ? <Chapter key={chapter} n={chapter} onSetup={openSetup} onNext={() => (setChapter(chapter + 1), window.scrollTo(0, 0))} /> : null}
 
             {page === "screen" ? toggle("Keep the screen on", saved.awake, (s) => ({ awake: !s.awake })) : null}
 
@@ -1681,6 +1685,7 @@ export function CabApp() {
         </div>
       )}
 
+      {unread ? <FirstNotice onLang={(l) => void pickLang(l)} onDone={() => setUnread(false)} /> : null}
       {qrOpen ? <InviteQr team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setQrOpen(false)} /> : null}
       {mapOpen ? (
         <RouteMap

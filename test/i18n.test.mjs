@@ -34,6 +34,15 @@ for (const [code, table] of Object.entries(TABLES)) {
     }
     useTable("en", {});
   });
+  test(`${code}: buttons named in the user guide have the name they have in the app`, () => {
+    useTable(code, table);
+    const names = (s) => [...s.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]);
+    for (const [key, to] of Object.entries(table)) {
+      const app = names(key).map((n) => (table[n] ?? table[n.toLowerCase()] ?? `? ${n}`).toLowerCase());
+      assert.deepEqual(names(to).map((n) => n.toLowerCase()), app, key);
+    }
+    useTable("en", {});
+  });
   test(`${code}: texts without a translation`, () => {
     useTable(code, table);
     const same = new Set(Object.entries(table).filter(([k, v]) => k === v).map(([k]) => k));

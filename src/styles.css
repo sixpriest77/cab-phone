@@ -971,3 +971,23 @@ input[aria-invalid="true"] { border-color: var(--color-alert); color: #ff8a73; }
   .sub .body { zoom: 1.15; height: calc(100dvh / 1.15); }
   .typing .sub .body { zoom: 1; height: 100dvh; }
 }
+
+/* User guide and the warning that goes with it */
+.book > p { color: var(--color-muted); margin: 0.2rem 0 0.7rem; }
+.book kbd { display: inline-block; font: inherit; font-weight: 600; font-size: 0.95em; line-height: 1.25; padding: 0.05rem 0.5rem; margin: 0.05rem 0; border: 1px solid var(--color-muted); border-radius: 0.5rem; background: var(--color-surface-2); color: var(--color-fg); }
+.important { border: 2px solid var(--color-amber); border-radius: 1rem; background: #2b220f; padding: 0.8rem 1rem; margin: 0.3rem 0 0.8rem; font-size: 1.02rem; line-height: 1.4; }
+.important h3 { font-family: var(--font-display); font-weight: 700; font-size: 1.5rem; line-height: 1.1; color: var(--color-amber); text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 0.4rem; }
+.important ul { list-style: none; margin: 0; padding: 0; }
+.important li { padding: 0.35rem 0 0.35rem 1.1rem; position: relative; }
+.important li::before { content: ""; position: absolute; left: 0; top: 0.85rem; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--color-amber); }
+.first-notice { position: fixed; inset: 0; z-index: 90; background: var(--color-bg); display: flex; flex-direction: column; gap: 0.5rem; padding: 0.8rem; overflow-y: auto; }
+.first-notice .important { flex: none; }
+.first-notice > .solid { position: sticky; bottom: 0; flex: none; min-height: 3.4rem; font-size: 1.2rem; width: 100%; }
+.back .ghost { flex: none; white-space: nowrap; }
+@media (orientation: landscape) and (max-height: 600px) {
+  .first-notice { gap: 0.35rem; padding: 0.45rem 0.8rem; }
+  .first-notice .important { font-size: 0.93rem; line-height: 1.3; padding: 0.45rem 0.9rem; margin: 0; }
+  .first-notice .important li { padding-top: 0.18rem; padding-bottom: 0.18rem; }
+  .first-notice .important li::before { top: 0.6rem; }
+  .first-notice > .solid { min-height: 2.9rem; }
+}
