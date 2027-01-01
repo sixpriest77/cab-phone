@@ -27,7 +27,9 @@ import {
   NO_TURNS,
   fwAtLeast,
   FW_QUEUES,
+  FW_LIGHT,
   LIGHT_COLOURS,
+  LIGHT_START,
   type Light,
   lightBody,
   lightFrom,
@@ -447,7 +449,8 @@ export function CabApp() {
     }
     if (!depth.current) guard.current = false;
     depth.current = Math.max(0, depth.current - 1);
-    setPage(above(page));
+    // The light's page can be opened from the main page too.
+    setPage(page === "light" && !depth.current ? "home" : above(page));
   };
   // A window on the main page needs a step of its own in the history, else Back would leave the app.
   const guard = useRef(false);
@@ -507,9 +510,12 @@ export function CabApp() {
   /** The light in the panel's case. Null until the panel says that it can switch one (fw 3.10+). */
   const [light, setLight] = useState<Light | null>(null);
   const lightAsked = useRef(0);
+  // The version comes first in the answer: it is enough when the rest of a long answer got lost on the way.
+  const lamp = linkStatus === "on" ? (light ?? (fwAtLeast(fw, FW_LIGHT) ? LIGHT_START : null)) : null;
+  const noLamp = linkStatus !== "on" ? "The panel is not connected. Its light can be switched only while it is." : fw ? `The software on this panel (${fw}) cannot switch a light.` : "Waiting for the panel's answer.";
   function changeLight(part: Partial<Light>) {
-    if (!light) return;
-    const next = { ...light, ...part };
+    if (!lamp) return;
+    const next = { ...lamp, ...part };
     lightAsked.current = Date.now();
     setLight(next);
     void writePanel("led", lightBody(next)).catch(() => undefined);
@@ -546,8 +552,8 @@ export function CabApp() {
       }
       if (typeof msg.page === "number") keepOnHeight(msg.page);
       // An answer from before the last tap is not what the light does now.
-      const lamp = lightFrom(msg);
-      if (lamp && Date.now() - lightAsked.current > LIGHT_SETTLE_MS) setLight(lamp);
+      const told = lightFrom(msg);
+      if (told && Date.now() - lightAsked.current > LIGHT_SETTLE_MS) setLight(told);
       if (typeof msg.feet !== "number" || typeof msg.inches !== "number") return;
       const said: Echo = { feet: msg.feet, inches: msg.inches, trailer: String(msg.trailer ?? "") };
       linkRef.current?.echo(said);
@@ -571,7 +577,8 @@ export function CabApp() {
         return same ? s : { ...s, sent: shown };
       });
     } catch {
-      /* a short notify is not a card */
+      // A piece got lost on the way. What its start said has been used already.
+      if (text === answer.current) diag(`Panel answer damaged, ${text.length} characters arrived.`);
     }
   }
 
@@ -1223,13 +1230,13 @@ export function CabApp() {
                   {badge === "off" ? <span>!</span> : null}
                 </button>
               )}
-              {light ? (
-                <button type="button" className={light.on ? "icon lamp on" : "icon lamp"} aria-label="Panel light" aria-pressed={light.on} onClick={() => changeLight({ on: !light.on })}>
+              {noPanel ? null : (
+                <button type="button" className={lamp?.on ? "icon lamp on" : lamp ? "icon lamp" : "icon lamp none"} aria-label={lamp ? "Panel light" : "Panel light, not available"} aria-pressed={lamp?.on ?? false} onClick={() => (lamp ? changeLight({ on: !lamp.on }) : open("light"))}>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M9 17.5h6M10 21h4M9 17.5c0-2.5-3-4-3-8a6 6 0 0 1 12 0c0 4-3 5.5-3 8" />
                   </svg>
                 </button>
-              ) : null}
+              )}
               <button type="button" className="icon" aria-label="Settings" onClick={() => open("settings")}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <circle cx="12" cy="12" r="3.1" />
@@ -1302,7 +1309,7 @@ export function CabApp() {
                 {line("Panel", noPanel ? "none" : linkStatus === "on" ? "connected" : "not connected", () => open("panel"))}
                 {line("Invite a driver", "QR code", () => setQrOpen(true))}
                 {line("Team and name", !shared.view.code ? "not shared" : shared.state === "bad-code" ? "wrong code" : "shared", () => open("team"))}
-                {light ? line("Panel light", light.on ? "on" : "off", () => open("light")) : null}
+                {noPanel ? null : line("Panel light", lamp ? (lamp.on ? "on" : "off") : "not available", () => open("light"))}
                 {line("Picture", saved.pic.every ? `changes every ${picTime(saved.pic.every)}` : "height only", () => open("picture"))}
                 {line("Road warnings", saved.onlySerious ? "closures only" : "all", () => open("warnings"))}
                 {line("Screen", saved.awake ? "stays on" : "may sleep", () => open("screen"))}
@@ -1484,18 +1491,18 @@ export function CabApp() {
             ) : null}
 
             {page === "light" ? (
-              light ? (
+              lamp ? (
                 <>
                   <div className="toggle">
                     <strong>Light</strong>
-                    <button type="button" className={light.on ? "ghost switch on" : "ghost switch"} aria-label="Light" aria-pressed={light.on} onClick={() => changeLight({ on: !light.on })}>
-                      {light.on ? "On" : "Off"}
+                    <button type="button" className={lamp.on ? "ghost switch on" : "ghost switch"} aria-label="Light" aria-pressed={lamp.on} onClick={() => changeLight({ on: !lamp.on })}>
+                      {lamp.on ? "On" : "Off"}
                     </button>
                   </div>
                   <p className="step">Brightness</p>
                   <div className="chips">
                     {[10, 25, 50, 75, 100].map((br) => (
-                      <button key={br} type="button" className={light.br === br ? "chip on" : "chip"} onClick={() => changeLight({ br, on: true })}>
+                      <button key={br} type="button" className={lamp.br === br ? "chip on" : "chip"} onClick={() => changeLight({ br, on: true })}>
                         {br}%
                       </button>
                     ))}
@@ -1503,14 +1510,21 @@ export function CabApp() {
                   <p className="step">Colour</p>
                   <div className="chips">
                     {LIGHT_COLOURS.map(({ name, rgb: [r, g, b] }) => (
-                      <button key={name} type="button" className={light.r === r && light.g === g && light.b === b ? "chip on" : "chip"} onClick={() => changeLight({ r, g, b, on: true })}>
+                      <button key={name} type="button" className={lamp.r === r && lamp.g === g && lamp.b === b ? "chip on" : "chip"} onClick={() => changeLight({ r, g, b, on: true })}>
                         {name}
                       </button>
                     ))}
                   </div>
                 </>
               ) : (
-                <p className="fine">The panel is not connected.</p>
+                <>
+                  <p className="fine">{noLamp}</p>
+                  {linkStatus === "off" ? (
+                    <button type="button" className="ghost wide-key" onClick={tapLink}>
+                      Connect to the panel
+                    </button>
+                  ) : null}
+                </>
               )
             ) : null}
 

@@ -228,6 +228,10 @@ export const LIGHT_COLOURS: { name: string; rgb: [number, number, number] }[] = 
   { name: "White", rgb: [255, 255, 255] },
   { name: "Red", rgb: [255, 0, 0] },
 ];
+/** From this firmware on, the panel can switch the light in its case. */
+export const FW_LIGHT = "3.10.0";
+/** Shown until the panel says what its light does. */
+export const LIGHT_START: Light = { on: false, r: 255, g: 150, b: 40, br: 60 };
 /** The light as the panel reports it. Null from a panel without one in its software. */
 export function lightFrom(msg: object): Light | null {
   const m = msg as Record<string, unknown>;

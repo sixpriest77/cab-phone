@@ -876,6 +876,7 @@ p.leg-line { margin: 0.6rem 0 0; }
 input[aria-invalid="true"] { border-color: var(--color-alert); color: #ff8a73; }
 .trip-time input { width: 6.2rem; text-align: center; }
 .quick-face { display: none; }
+.icon.lamp.none { opacity: 0.6; }
 .icon.lamp.on { color: #14120e; background: #ffd98a; border-color: #ffd98a; }
 
 .typing .sub { padding-bottom: calc(var(--pad) + 1rem); }

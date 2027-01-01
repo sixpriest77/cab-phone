@@ -3,7 +3,7 @@ import { afterEach, test } from "node:test";
 import { roadsFrom } from "../functions/api/map.ts";
 import { check, onRequest } from "../functions/api/nh.ts";
 import { daysOf, forTrip, fromNh, fromTfl, hoursText, nextTime, onRoute, tripFrom } from "../src/lib/cab/closures.ts";
-import { roadNames, watchLines, watchReport, watchVerdict } from "../src/lib/cab/watch.ts";
+import { roadNames, roadRows, watchLines, watchReport, watchVerdict } from "../src/lib/cab/watch.ts";
 
 // Made-up places: a road straight north, 0.1 degree = 11 km.
 const route = [[52, -1.005], [52.05, -1.005], [52.1, -1.005]];
@@ -157,6 +157,17 @@ test("a closure on the saved route warns, on the panel too, and names the spare 
   const one = { ...saved, choices: [way("b")] };
   const lines = watchLines(watchReport(one, { b: shut() }, null, false, now), fine);
   assert.ok(lines.some((l) => l.road === "M1" && l.text === "CLOSED" && l.where === "22:00-05:00"), JSON.stringify(lines));
+});
+
+test("the phone's picture says where and when, one row for one notice, and never hides missing data", () => {
+  const one = { id: "r", name: "x", pick: "b", choices: [way("b")] };
+  const piece = (place, from) => ({ ...shut()[0], id: place, place, from });
+  const hits = [piece("J9-J10", 16093), piece("between J10 and J11", 24140)];
+  const rows = roadRows(watchReport(one, { b: hits }, null, false, now), fine);
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.deepEqual([rows[0].road, rows[0].what, rows[0].when, rows[0].where], ["M1", "CLOSED", "22:00-05:00", "J9 to J10, J10 to J11 \u00b7 after 10 mi"]);
+  const blind = roadRows(watchReport(one, {}, null, false, now), { ...fine, missing: { ...all, planned: true } });
+  assert.deepEqual([blind[0].road, blind[0].hot], ["NO DATA", true]);
 });
 
 test("a spare drawn for a lower trailer is never offered, and an old route is not called clear", () => {
