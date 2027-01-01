@@ -1,6 +1,8 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { DeleteButton, Notice } from "./notice";
 import { useClosures } from "./use-closures";
+import { useMarks } from "./use-marks";
+import { type MarkHit, markDay, markText, marksOn } from "@/lib/cab/marks";
 import { isSerious, nextTime, tripFrom } from "@/lib/cab/closures";
 import { type Height, type RouteAnswer, type SavedRoute, feetText, heightFault, inchesOf } from "@/lib/cab/truck-map";
 import { MAP_ID, roadNames, watchLines, watchReport, watchVerdict } from "@/lib/cab/watch";
@@ -16,6 +18,8 @@ export function useMapWatch(o: { routes: SavedRoute[]; journeyId: string; team: 
   const lines = useMemo(() => route?.choices.map((c) => ({ id: c.id, drawn: c.drawn })) ?? [], [route]);
   const when = tripFrom(o.leaveMs, chosen?.drawn.seconds ?? 0, o.nowMs);
   const closures = useClosures(o.team, lines, when, o.nowMs);
+  const { marks } = useMarks(o.team);
+  const ownMarks = useMemo(() => Object.fromEntries(lines.map((l): [string, MarkHit[]] => [l.id, marksOn(l.drawn.line, marks)])), [lines, marks]);
   const fault = chosen && o.now ? heightFault(chosen.drawn, o.now) : "";
 
   // Ways saved before every sign was looked up, or for a lower trailer: looked up now, the chosen one first.
@@ -55,7 +59,7 @@ export function useMapWatch(o: { routes: SavedRoute[]; journeyId: string; team: 
   }, [sig, o.nowMs]);
 
   if (!route || !report) return null;
-  return { route, chosen: chosen!, when, report, lines: panel, updated, state, closures, verdict: watchVerdict(route, report, state, o.now), feed: { live: !state.missing.live, closures: !state.missing.planned, tfl: !state.missing.london } };
+  return { route, chosen: chosen!, when, report, lines: panel, updated, state, closures, marks: ownMarks, verdict: watchVerdict(route, report, state, o.now), feed: { live: !state.missing.live, closures: !state.missing.planned, tfl: !state.missing.london } };
 }
 export type MapWatch = NonNullable<ReturnType<typeof useMapWatch>>;
 
@@ -134,6 +138,12 @@ export function MapWatchSheet({ watch: w, now, onPick, onMap, onAlt, onDelete, c
         <div className={`verdict ${w.verdict.tone}`}>{told}</div>
       )}
       {children}
+      {(w.marks[w.chosen.id] ?? []).map((m) => (
+        <article key={m.id} className="event own">
+          <strong>{markText(m, w.chosen.drawn.roads)}</strong>
+          <p>A driver's warning. {markDay(m)}</p>
+        </article>
+      ))}
       <p className="leg-line">{names.join(" \u2192 ") || `${Math.round(w.chosen.drawn.metres / 1609.344)} miles`}</p>
       <div className="route-keys">
         <button type="button" className="ghost" onClick={onMap}>
@@ -154,7 +164,7 @@ export function MapWatchSheet({ watch: w, now, onPick, onMap, onAlt, onDelete, c
             return (
               <button type="button" key={c.id} aria-pressed={on} className={on ? "route-row on" : "route-row"} onClick={() => onPick(c.id)}>
                 <b>ROUTE {i + 1}</b>
-                <span>{low === "low" ? `low bridge ${feetText(c.drawn.low!.low)}` : low === "unchecked" ? "heights not checked" : low ? `drawn for ${feetText(inchesOf(c.drawn))}` : !ready ? "not checked" : shut ? `${shut} closed` : "no known closure"}</span>
+                <span>{low === "low" ? `low bridge ${feetText(c.drawn.low!.low)}` : low === "unchecked" ? "heights not checked" : low ? `drawn for ${feetText(inchesOf(c.drawn))}` : !ready ? "not checked" : shut ? `${shut} closed` : "no known closure"}{w.marks[c.id]?.length ? `, ${w.marks[c.id].length} ${w.marks[c.id].length === 1 ? "warning" : "warnings"}` : ""}</span>
                 {on ? <i>USING</i> : null}
               </button>
             );

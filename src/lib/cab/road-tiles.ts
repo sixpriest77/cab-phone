@@ -10,6 +10,8 @@ export const Z = 14;
 export type Road = {
   line: Pt[];
   name: string;
+  /** "A414", when it has a number. */
+  ref?: string;
   /** Only in the direction of `line`. */
   oneWay: boolean;
   main: boolean;
@@ -48,7 +50,7 @@ export function roadsIn(tile: ArrayBuffer, name: string, all: boolean): Road[] {
     const g = f.toGeoJSON(x, y, z).geometry;
     for (const l of g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : []) {
       const line = l.map(([lon, lat]): Pt => [lat, lon]);
-      out.push({ line, name: String(p.name ?? ""), oneWay: String(p.direction) === "1", main: ["motorway", "trunk", "primary"].includes(String(p.category)), limit: limitFrom(p, line) });
+      out.push({ line, name: String(p.name ?? ""), ...(p.shield_icon_text_0 ? { ref: String(p.shield_icon_text_0) } : {}), oneWay: String(p.direction) === "1", main: ["motorway", "trunk", "primary"].includes(String(p.category)), limit: limitFrom(p, line) });
     }
   }
   return out;

@@ -32,7 +32,7 @@ function nearestOn(road: Road, at: Pt): { p: Pt; d: number; dir: [number, number
  * The places on the roads a tap can mean: the nearest road and, where the two directions have a carriageway each, the other
  * one. Far out the map shows only the main roads, so only those are meant. `low`: the only road there has a low bridge.
  */
-export function tapSpots(at: Pt, roads: Road[], height: number, px: number): { spots: Pt[]; low: Road | null } {
+export function tapSpots(at: Pt, roads: Road[], height: number, px: number): { spots: Pt[]; low: Road | null; road?: Road } {
   const reach = reachFor(px);
   const near = roads.filter((r) => r.line.length > 1).map((road) => ({ road, ...nearestOn(road, at) })).filter((r) => r.d <= reach).sort((a, b) => a.d - b.d);
   const main = near.filter((r) => r.road.main);
@@ -46,7 +46,7 @@ export function tapSpots(at: Pt, roads: Road[], height: number, px: number): { s
     const other = fits.find((r) => r.road.oneWay && r.d < first.d + BESIDE_M && r.dir[0] * first.dir[0] + r.dir[1] * first.dir[1] < -0.7);
     if (other) spots.push(other.p);
   }
-  return { spots, low: null };
+  return { spots, low: null, road: first.road };
 }
 
 /** The tiles a tap can mean a road in. */
@@ -85,4 +85,10 @@ export async function tapWay(plan: Plan, before: Pt[], at: Pt, px: number, heigh
   if (good) return { plan: next(good.p), answer: thin(good.answer) };
   const stop = all.flatMap((r) => ("none" in r || !r.blocked ? [] : [r.blocked]))[0];
   return stop ? bad(lowText(stop.low, stop.road, height), spots[0]) : bad(`no way for a ${feetText(height)} truck was found through it. Tap another road.`, spots[0]);
+}
+
+/** The road under a tap, for a warning on it. A low bridge is no reason against one. */
+export async function roadAt(at: Pt, px: number, team: string): Promise<{ at: Pt; road: string } | null> {
+  const { spots, road } = tapSpots(at, await roadsFor(tapTiles(at, px), team), 0, px);
+  return road ? { at: spots[0], road: road.ref || road.name } : null;
 }

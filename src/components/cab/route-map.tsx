@@ -24,11 +24,13 @@ import {
 
 import { type Hit, type TripWindow, daysOf, forTrip, inLondon, isSerious, onRoute, tripFrom } from "@/lib/cab/closures";
 import type { Ways } from "@/lib/cab/ways";
+import { KINDS, MARK_TEXT, type Mark, markDay, markText, marksOn } from "@/lib/cab/marks";
 import type { Step } from "@/lib/cab/tap-way";
 import { hitText, roadNames } from "@/lib/cab/watch";
 
 import { DeleteButton, Notice } from "./notice";
 import { type Missing, readAll } from "./use-closures";
+import { useMarks } from "./use-marks";
 
 const waysLib = () => import("@/lib/cab/ways");
 const tapLib = () => import("@/lib/cab/tap-way");
@@ -174,6 +176,12 @@ export function RouteMap({
   const [spot, setSpot] = useState<Pt | null>(null);
   /** The way being drawn by finger. Null: not drawing. */
   const [trace, setTrace] = useState<{ line: Pt[]; blur: number; ends: number[]; busy?: boolean } | null>(null);
+  const { marks, put: putMark, state: marksState } = useMarks(team);
+  /** A warning being put on the map: "tap" waits for the road. */
+  const [marking, setMarking] = useState<{ at: Pt | null; mark: Mark | null; text: string } | null>(null);
+  /** The warning that was tapped. */
+  const [seen, setSeen] = useState("");
+  const seenMark = marks.find((m) => m.id === seen);
   /** What was put right in a drawn way. */
   const [note, setNote] = useState<{ plan: Plan; text: string } | null>(null);
   /** A way made by tapping roads. The first step is the route as it was. Null: not tapping. */
@@ -484,6 +492,17 @@ export function RouteMap({
     if (mine !== turn.current) return;
     setTap("problem" in r ? { ...tap, bad: { at: r.at, text: r.problem }, busy: null } : { steps: [...tap.steps, r], bad: null, busy: null });
   };
+  const markHere = async (spot: Pt, px: number) => {
+    if (!marking || (marking.at && !marking.mark)) return;
+    const was = marking;
+    setMarking({ ...was, at: spot, mark: null, text: "" });
+    const road = await tapLib().then((lib) => lib.roadAt(spot, px, team)).catch(() => undefined);
+    setMarking((now) => {
+      if (!now || now.at !== spot) return now;
+      if (!road) return { at: null, mark: null, text: road === null ? "There is no road here. Zoom in and tap on the road." : "The roads did not load. Check the signal and tap again." };
+      return { at: road.at, mark: { ...(was.mark ?? { id: newId(), kind: "Tree" as const, text: "", t: 0, made: Date.now() }), at: road.at, road: road.road }, text: "" };
+    });
+  };
   const undoTap = () => {
     if (!tap) return;
     turn.current++;
@@ -500,10 +519,14 @@ export function RouteMap({
   const tapTop = tap?.steps[tap.steps.length - 1];
   const tapCount = tap ? tap.steps.length - 1 : 0;
   const tapPins = useMemo(() => {
+    if (marking) return NO_TAPS;
     if (!tap) return NO_TAPS;
     const good = tap.steps.length > 1 ? tap.steps[tap.steps.length - 1].plan.vias : [];
     return [...good.map((at) => ({ at, kind: "" as const })), ...(tap.bad ? [{ at: tap.bad.at, kind: "bad" as const }] : tap.busy ? [{ at: tap.busy, kind: "busy" as const }] : [])];
-  }, [tap]);
+  }, [tap, marking]);
+  const shownMarks = useMemo(() => (marking?.mark ? [...marks.filter((m) => m.id !== marking.mark!.id), marking.mark] : marks), [marks, marking]);
+  const shownLine = tapTop?.answer ?? drawn?.answer;
+  const ahead = useMemo(() => (shownLine ? marksOn(shownLine.line, marks) : []), [shownLine, marks]);
   const tapRed = tapCount ? [...new Set((tapTop?.answer.why ?? []).filter((w) => !(permit && w.night)).map((w) => [w.text || "a truck limit", w.roads?.join(", ")].filter(Boolean).join(" on ")))].join("; ") : "";
   const back = () => {
     turn.current++;
@@ -586,9 +609,74 @@ export function RouteMap({
       ) : (
         <div className="map-body">
           <Suspense fallback={<div className="map-box" />}>
-            <MapView plan={plan} drawn={tapTop?.answer ?? drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} spot={spot} drawing={!!trace && !trace.busy} trace={trace?.line ?? NONE} onTrace={(line, blur) => setTrace((t) => t && { line, blur: Math.max(t.blur, blur), ends: [...t.ends, line.length] })} onPlan={change} onTrouble={setTrouble} permit={permit} ways={choosing && ways ? ways.list : NO_WAYS} at={at} onWay={lookAt} onTap={tap ? addTap : null} taps={tapPins} />
+            <MapView plan={plan} drawn={tapTop?.answer ?? drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} spot={spot} drawing={!!trace && !trace.busy} trace={trace?.line ?? NONE} onTrace={(line, blur) => setTrace((t) => t && { line, blur: Math.max(t.blur, blur), ends: [...t.ends, line.length] })} onPlan={change} onTrouble={setTrouble} permit={permit} ways={choosing && ways ? ways.list : NO_WAYS} at={at} onWay={lookAt} onTap={marking ? markHere : tap ? addTap : null} taps={tapPins} marks={shownMarks} onMark={setSeen} />
           </Suspense>
-          <div className="map-foot">
+          {marking ? (
+            <div className="map-foot">
+              {!marking.mark ? (
+                <p className={marking.text ? "map-note bad" : "map-note"}>{marking.text || (marking.at ? "One moment\u2026" : "Tap the road where the danger is. Zoom in first, so that it is the right place.")}</p>
+              ) : (
+                <>
+                  <p className="map-note">Warning on {marking.mark.road || "this road"}. What is there? Tap the map to move it.</p>
+                  <div className="chips">
+                    {KINDS.map((k) => (
+                      <button key={k} type="button" className={marking.mark!.kind === k ? "chip on" : "chip"} onClick={() => setMarking({ ...marking, mark: { ...marking.mark!, kind: k } })}>
+                        {k}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="map-keys">
+                    <input aria-label="A few words" placeholder="A few words, such as: left side" value={marking.mark.text} maxLength={MARK_TEXT} onChange={(e) => setMarking({ ...marking, mark: { ...marking.mark!, text: e.target.value } })} />
+                  </div>
+                </>
+              )}
+              <div className="map-keys">
+                <button type="button" className="ghost" onClick={() => setMarking(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="solid"
+                  disabled={!marking.mark}
+                  onClick={() => {
+                    putMark({ ...marking.mark!, text: marking.mark!.text.trim() });
+                    setSeen(marking.mark!.id);
+                    setMarking(null);
+                  }}
+                >
+                  Save warning
+                </button>
+              </div>
+              <p className="map-key">Every driver with the team code will see it. It never changes a route by itself.</p>
+            </div>
+          ) : null}
+          <div className="map-foot" hidden={!!marking}>
+            {seenMark ? (
+              <div className="map-mark">
+                <strong>{markText(ahead.find((m) => m.id === seen) ?? seenMark, shownLine?.roads)}</strong> {markDay(seenMark)}
+                {!seenMark.t && marksState !== "sending" ? " Only on this phone yet: it goes to the others with a signal." : ""}
+                <div className="map-keys">
+                  <button type="button" className="ghost small" onClick={() => setSeen("")}>
+                    Close
+                  </button>
+                  <button type="button" className="ghost small" onClick={() => (setSpot([...seenMark.at]), setMarking({ at: seenMark.at, mark: seenMark, text: "" }))}>
+                    Edit
+                  </button>
+                  <DeleteButton key={seenMark.id} className="ghost small" onDelete={() => (putMark({ ...seenMark, gone: true }), setSeen(""))} />
+                </div>
+              </div>
+            ) : null}
+            {ahead.length && !choosing && !(ahead.length === 1 && ahead[0].id === seen) ? (
+              <div className="map-mark">
+                <strong>{ahead.length === 1 ? "Warning on this route" : `${ahead.length} warnings on this route`}</strong>
+                {ahead.filter((m) => m.id !== seen).map((m) => (
+                  <button key={m.id} type="button" onClick={() => (setSeen(m.id), setSpot([...m.at]))}>
+                    {markText(m, shownLine?.roads)} <u>Show</u>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {marksState === "full" ? <p className="map-note bad">The shared list of warnings is full. Delete old ones.</p> : null}
             {tap ? (
               tap.bad ? (
                 <div className="map-note bad">{tap.bad.text}</div>
@@ -679,6 +767,9 @@ export function RouteMap({
                               {miles(w.metres)}, about {hours(w.seconds)}
                               <em className={serious.length ? "shut" : gap || lanes ? "part" : "open"}>{serious.length ? `${hitText(serious[0], w, Date.now())}${serious.length > 1 ? ` and ${serious.length - 1} more` : ""}` : gap ? "Closures NOT checked" : lanes ? hitText(lanes, w, Date.now()) : "No known closure"}</em>
                               {info.night[i] > 0 ? <em className="part">London night limit, {info.night[i] < 1609 ? "under 1 mi" : miles(info.night[i])}: only with your permit</em> : null}
+                              {marksOn(w.line, marks).slice(0, 2).map((m) => (
+                                <em key={m.id} className="part">{markText(m, w.roads)}</em>
+                              ))}
                             </span>
                           </button>
                           {is >= 0 ? (
@@ -764,6 +855,9 @@ export function RouteMap({
                 ) : null}
                 <button type="button" className="ghost small" disabled={!usable} onClick={() => drawn && (setTrouble(""), setTap({ steps: [drawn], bad: null, busy: null }))}>
                   Draw my way
+                </button>
+                <button type="button" className="ghost small" onClick={() => (setSeen(""), setMarking({ at: null, mark: null, text: "" }))}>
+                  Add warning
                 </button>
                 {plan.vias.some((v) => !held(plan, v)) ? (
                   <button type="button" className="ghost small" onClick={() => change({ ...plan, vias: [], free: [], holds: [] })}>

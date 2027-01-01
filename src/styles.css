@@ -844,3 +844,14 @@ p.leg-line { margin: 0.6rem 0 0; }
   .body > .menu-line { min-height: 3.3rem; }
   .body.time { padding-bottom: 0; }
 }
+
+/* The drivers' own warnings */
+.map-foot[hidden] { display: none; }
+.map-mark { padding: 0.55rem 0.8rem; border-radius: 0.7rem; background: #e2a21a; color: #111; }
+.map-mark strong { display: inline; }
+.map-mark > button { display: block; width: 100%; min-height: 2.4rem; text-align: left; color: #111; }
+.map-mark .map-keys { margin-top: 0.5rem; }
+.map-mark .ghost { background: #15130f; color: #fff; }
+.map-mark .ghost.danger { background: var(--color-alert); }
+.event.own { padding: 0.6rem 0.8rem; border: 0; border-radius: 0.7rem; background: #e2a21a; color: #111; }
+.event.own strong, .event.own p { color: #111; }

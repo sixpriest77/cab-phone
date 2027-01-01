@@ -1,3 +1,4 @@
+import type { Mark } from "@/lib/cab/marks";
 import { useEffect, useRef, useState } from "react";
 import { type GeoJSONSource, LngLatBounds, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
@@ -66,6 +67,7 @@ function style(height: number): StyleSpecification {
       route: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
       trace: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
       ways: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      marks: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     },
     layers: [
       { id: "bg", type: "background", paint: { "background-color": "#efece3" } },
@@ -90,6 +92,7 @@ function style(height: number): StyleSpecification {
       // Every low bridge keeps its dot, also where its sign has no room.
       { id: "dot", type: "symbol", source: "t", "source-layer": "roads", minzoom: 10, filter: upTo(height + MARGIN_IN), layout: { "symbol-placement": "point", "icon-image": "dot", "icon-size": by([[10, 0.6], [14, 1]]), "icon-allow-overlap": true, "icon-ignore-placement": true } },
       ...signs(height, null),
+      { id: "marks", type: "symbol", source: "marks", layout: { "icon-image": "mark", "icon-size": by([[6, 0.4], [12, 0.7], [16, 1]]), "icon-allow-overlap": true, "icon-ignore-placement": true } },
     ],
   };
 }
@@ -108,6 +111,25 @@ function sign(ring: string) {
   g.fillStyle = "#fff";
   g.fill();
   return g.getImageData(0, 0, 84, 84);
+}
+
+/** A driver's own warning: amber square, black edge. */
+function markSign() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#111";
+  g.beginPath();
+  g.roundRect(0, 0, 64, 64, 14);
+  g.fill();
+  g.fillStyle = AMBER;
+  g.beginPath();
+  g.roundRect(6, 6, 52, 52, 9);
+  g.fill();
+  g.fillStyle = "#111";
+  g.fillRect(28, 14, 8, 24);
+  g.fillRect(28, 43, 8, 8);
+  return g.getImageData(0, 0, 64, 64);
 }
 
 function dot() {
@@ -170,13 +192,16 @@ export type MapViewProps = {
   /** Taps on the map are points of the way. `px`: metres in a pixel. */
   onTap: ((at: Pt, px: number) => void) | null;
   taps: { at: Pt; kind: "" | "bad" | "busy" }[];
+  /** The drivers' own warnings. */
+  marks: Mark[];
+  onMark: (id: string) => void;
 };
 
-export default function MapView({ plan, drawn, old, height, team, look, spot, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay, onTap, taps }: MapViewProps) {
+export default function MapView({ plan, drawn, old, height, team, look, spot, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay, onTap, taps, marks, onMark }: MapViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
-  const live = useRef({ plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay, onTap });
-  live.current = { plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay, onTap };
+  const live = useRef({ plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay, onTap, marks, onMark });
+  live.current = { plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay, onTap, marks, onMark };
   const tapping = !!onTap;
   const framed = useRef("");
   const [close, setClose] = useState(false);
@@ -187,6 +212,7 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
     if (!m || !src) return;
     const { drawn: d, old: o, plan: p, permit: ok } = live.current;
     src.setData(features(d, o, ok));
+    (m.getSource("marks") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: live.current.marks.map((k) => ({ type: "Feature" as const, properties: { id: k.id }, geometry: { type: "Point" as const, coordinates: xy(k.at) } })) });
     const { ways: all, at: n } = live.current;
     (m.getSource("ways") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: all.flatMap((w, i) => (i === n ? [] : [{ ...traceLine(w.line), properties: { n: i } }])) });
     const ends = JSON.stringify([p.from, p.to, all.length]);
@@ -225,6 +251,7 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
     m.touchZoomRotate.disableRotation();
     m.setMissingStyleImageResolver((id) => {
       if (id === "dot") m.addImage(id, dot(), { pixelRatio: 2 });
+      if (id === "mark") m.addImage(id, markSign(), { pixelRatio: 2 });
       if (id === "low" || id === "near") m.addImage(id, sign(id === "low" ? RED : AMBER), { pixelRatio: 2 });
     });
     m.on("load", paint);
@@ -290,6 +317,8 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
       if (live.current.onTap) return live.current.onTap([e.lngLat.lat, e.lngLat.lng], (78271.5 * Math.cos((e.lngLat.lat * Math.PI) / 180)) / 2 ** m.getZoom());
       const { x, y } = e.point;
       const hit = (layers: string[], r: number) => m.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers });
+      const mark = hit(["marks"], 14)[0];
+      if (mark) return live.current.onMark(String(mark.properties.id));
       const f = hit(["low-route", "near-route", "low", "near", "dot"], 16)[0] ?? hit(["no-lorry", "no-lorry-night"], 8)[0];
       const limit = f && limitFrom(f.properties, [[e.lngLat.lat, e.lngLat.lng]]);
       if (!f || !limit) {
@@ -326,7 +355,7 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(paint, [drawn, old, plan, permit, ways, at]);
+  useEffect(paint, [drawn, old, plan, permit, ways, at, marks]);
 
   // A number on each way, where it is furthest from the others.
   useEffect(() => {

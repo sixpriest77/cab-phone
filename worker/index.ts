@@ -2,6 +2,7 @@
  * Cloudflare Worker: the /api/* endpoints. Everything else is the built app in ./dist (static assets).
  * Same handlers as functions/api/* (Pages), so either Cloudflare product can host the app.
  */
+import { onRequest as marks } from "../functions/api/marks.ts";
 import { onRequest as map } from "../functions/api/map.ts";
 import { onRequestPost as national } from "../functions/api/national.ts";
 import { check, onRequest as nh } from "../functions/api/nh.ts";
@@ -20,6 +21,7 @@ export default {
     const path = new URL(request.url).pathname;
     if (path === "/api/national") return request.method === "POST" ? national({ request }) : new Response("POST only", { status: 405 });
     if (path === "/api/trailers") return trailers({ request, env });
+    if (path === "/api/marks") return marks({ request, env });
     if (path.startsWith("/api/map/")) return map({ request, env, waitUntil: (p) => ctx.waitUntil(p) });
     if (path.startsWith("/api/nh/")) return nh({ request, env, waitUntil: (p) => ctx.waitUntil(p) });
     if (path === "/api/health/closures" || path === "/api/health/planned") return check(env, (p) => ctx.waitUntil(p), path.endsWith("planned"));
