@@ -182,7 +182,7 @@ export function RouteMap({
   const [choosing, setChoosing] = useState<"" | "find" | "look" | "busy">("");
   const turn = useRef(0);
   /** Other ways for a saved route: what is known to be shut on each, and which are saved already (their number). */
-  const [info, setInfo] = useState<{ hits: Hit[][]; missing: Missing; saved: number[] } | null>(null);
+  const [info, setInfo] = useState<{ night: number[]; hits: Hit[][]; missing: Missing; saved: number[] } | null>(null);
   const [wanted, setWanted] = useState(!!alt);
 
   const plan = plans.at(-1) ?? null;
@@ -333,7 +333,7 @@ export function RouteMap({
         (kind, also = [], block) => call<{ ways: RouteAnswer[] }>("route", team, { points, feet, inches: inch, ways: kind, ...(block ? { block } : {}), avoid: [...avoid.slice(0, also.length ? MAX_SHUT - also.length : MAX_SHUT), ...also] }).then((r) => r.ways),
         height,
         team,
-        { have, avoid, shut: (line) => hitsOn(line).some(isSerious) },
+        { have, avoid, shut: (line) => hitsOn(line).some(isSerious), permit },
       );
       if (mine !== turn.current) return;
       const list = have ? [have, ...found.list] : found.list;
@@ -341,7 +341,7 @@ export function RouteMap({
         setChoosing("");
         return setTrouble(`No other way found that trucks may use at this height${avoid.length ? " and that goes round the closure" : ""}.${found.left.length ? ` Left out: ${found.left.slice(0, 4).join("; ")}.` : ""} ${found.asked} searches${found.silent ? `, ${found.silent} got no answer: try again in a minute` : ""}. You can still draw one with Draw my way.`);
       }
-      setInfo({ hits: list.map((w) => hitsOn(w.line)), missing: news.missing, saved: list.map((w) => route.choices.findIndex((c) => lib.alike(c.drawn, w))) });
+      setInfo({ night: list.map((w) => lib.nightMetres(w)), hits: list.map((w) => hitsOn(w.line)), missing: news.missing, saved: list.map((w) => route.choices.findIndex((c) => lib.alike(c.drawn, w))) });
       setWays({ ...found, list, plan, feet, inches: inch });
       const i = have ? 1 : 0;
       setAt(i);
@@ -615,6 +615,7 @@ export function RouteMap({
                               <strong>{roadNames(w.roads, w.metres).map((r) => r.split(" ")[0]).join(", ") || "Local roads"}</strong>
                               {miles(w.metres)}, about {hours(w.seconds)}
                               <em className={serious.length ? "shut" : gap || lanes ? "part" : "open"}>{serious.length ? `${hitText(serious[0], w, Date.now())}${serious.length > 1 ? ` and ${serious.length - 1} more` : ""}` : gap ? "Closures NOT checked" : lanes ? hitText(lanes, w, Date.now()) : "No known closure"}</em>
+                              {info.night[i] > 0 ? <em className="part">London night limit, {info.night[i] < 1609 ? "under 1 mi" : miles(info.night[i])}: only with your permit</em> : null}
                             </span>
                           </button>
                           {is >= 0 ? (

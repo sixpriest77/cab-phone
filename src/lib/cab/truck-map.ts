@@ -118,6 +118,16 @@ export function roundLondon(ends: Pt[]): Box[] {
   return ends.some((p) => within(p, near(INNER))) ? [] : LONDON.filter((b) => !ends.some((p) => within(p, near(b))));
 }
 
+/** The east side as well, from the North Circular to the M25: what is left is the way round the M25 itself. */
+const EAST: Box = [51.56, -0.1, 51.67, 0.09];
+export const wideRound = (ends: Pt[]): Box[] => {
+  const all = roundLondon(ends);
+  return all.length && !ends.some((p) => within(p, EAST)) ? [...all, EAST] : [];
+};
+
+/** Only the middle and the south: for a way found on the North Circular, with its low bridges shut one by one. */
+export const middleOnly = (ends: Pt[]): Box[] => roundLondon(ends).filter((b) => b !== LONDON[1]);
+
 /**
  * Places to shut on a way, one set at a time, so that the planner leaves it somewhere else. Small boxes on the road itself:
  * a big one takes the junctions beside it too, and with them the good way out. None on a short trip.

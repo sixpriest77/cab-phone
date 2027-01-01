@@ -403,3 +403,24 @@ test("routes are planned for noon on a weekday, never in London's weekend limit"
   // Friday noon used to give Sunday, when the planner kept no rule at all.
   assert.equal(nextNoon(Date.parse("2027-01-01T12:30:00Z")), "2027-01-04T12:00:00");
 });
+
+test("a way spoilt by one bridge gets just that bridge shut, and a permit lets night-only ways in, last in the list", async () => {
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  const way = (lon, seconds, why) => ({ line: [[52, -1], [52.1, lon], [52.2, lon], [52.3, -1]], cuts: [], bad: why ? [[1, 2]] : [], why: why ? [why] : [], metres: 1, seconds, feet: 16, inches: 0 });
+  const have = way(-1, 600);
+  const night = { text: "18 t, 12-7am", night: true };
+  const weight = { text: "7.5 t", night: false };
+  const asked = [];
+  const ask = async (kind, avoid) => {
+    asked.push([kind, avoid]);
+    if (kind === "more") return [have, way(-1.1, 650, weight)];
+    return kind === "mend" ? [way(-1.2, 700, night)] : kind === "round" && avoid ? [way(-0.8, 800)] : [];
+  };
+  const withPermit = await findWays(ask, 192, "t", { have, avoid: [], shut: () => false, permit: true });
+  const mend = asked.find(([kind]) => kind === "mend");
+  assert.equal(mend[1].length, 1);
+  assert.deepEqual(withPermit.list.map((w) => w.seconds), [800, 700]);
+  const without = await findWays(ask, 192, "t", { have, avoid: [], shut: () => false });
+  assert.deepEqual(without.list.map((w) => w.seconds), [800]);
+  assert.ok(without.left.some((t) => t.startsWith("18 t")) && without.left.some((t) => t.startsWith("7.5 t")));
+});

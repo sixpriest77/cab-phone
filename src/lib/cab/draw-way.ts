@@ -105,7 +105,7 @@ export const NOT_CHECKED = "The height limits on this route could not be checked
  * Every route, TomTom's own too, before it is shown: the height signs and the other limits on all of it, more
  * strictly on the parts the driver drew. `blocked`: what to say when a sign is too low. Throws when the heights could not be looked up.
  */
-export async function checkRoute(answer: RouteAnswer, height: number, team: string, path: Pt[] | null): Promise<{ answer: RouteAnswer; blocked: Low | null; off: boolean }> {
+export async function checkRoute(answer: RouteAnswer, height: number, team: string, path: Pt[] | null): Promise<{ answer: RouteAnswer; blocked: Low | null; signs: Low[]; off: boolean }> {
   const other: { bad: [number, number][]; why: Why[] } = { bad: [], why: [] };
   const signs = await lowSigns(answer.line, height, team, 8, other).catch(() => {
     throw new Error(NOT_CHECKED);
@@ -123,7 +123,7 @@ export async function checkRoute(answer: RouteAnswer, height: number, team: stri
   const low = known.why?.find((w) => w.low !== undefined && isTooLow(w.low, height));
   const why = drawn ?? low;
   const blocked = signs[0] ?? (why ? { low: why.low!, road: why.roads?.[0] ?? "", at: answer.line[0] } : null);
-  return { answer: { ...known, checked: height + MARGIN_IN }, blocked, off };
+  return { answer: { ...known, checked: height + MARGIN_IN }, blocked, signs, off };
 }
 
 /** Is the limit at `at` on the route, or on a road beside it? Null: not known. */

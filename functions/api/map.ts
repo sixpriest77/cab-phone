@@ -2,7 +2,7 @@ import { sameCode } from "./trailers.ts";
 import { validHeight } from "../../src/lib/cab/shared.ts";
 import { limitFrom, roadsIn, tileOf } from "../../src/lib/cab/road-tiles.ts";
 import { MAX_POINTS } from "../../src/lib/cab/trace.ts";
-import { MAX_SHUT, type Box, type Height, type Limit, MARGIN_IN, type Pt, type RoadPart, type RouteAnswer, type Why, flat, roundLondon, shut, shutSmall, whyBad } from "../../src/lib/cab/truck-map.ts";
+import { MAX_SHUT, type Box, type Height, type Limit, MARGIN_IN, type Pt, type RoadPart, type RouteAnswer, type Why, flat, middleOnly, roundLondon, shut, wideRound, shutSmall, whyBad } from "../../src/lib/cab/truck-map.ts";
 
 /**
  * The truck map, from TomTom. The key stays here; phones never see it.
@@ -186,14 +186,14 @@ async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"])
   const isFree = new Set(drawn as number[]);
 
   // Ways to choose from: TomTom's best and two others, or one that stays out of London, and away from a place on a way found before.
-  if (body?.ways === "more" || body?.ways === "round" || body?.ways === "else") {
+  if (body?.ways === "more" || body?.ways === "round" || body?.ways === "else" || body?.ways === "mend" || body?.ways === "wide") {
     if (points.length !== 2) return reply({ error: "bad-request" }, 400);
     const block = body.ways === "else" ? pointsFrom([body.block, body.block]) : null;
     if (body.ways === "else" && !block) return reply({ error: "bad-request" }, 400);
     const closed = Array.isArray(body.avoid) && body.avoid.length ? pointsFrom([body.avoid[0], ...body.avoid.slice(0, MAX_SHUT)]) : [];
     if (!closed) return reply({ error: "bad-request" }, 400);
-    const avoid = body.ways === "more" ? [] : [...roundLondon(points), ...(block ? [shut(block[0])] : []), ...closed.slice(1).map(shutSmall)];
-    if (body.ways === "round" && !avoid.length) return reply({ ways: [] });
+    const avoid = body.ways === "more" ? [] : [...(body.ways === "mend" ? middleOnly : body.ways === "wide" ? wideRound : roundLondon)(points), ...(block ? [shut(block[0])] : []), ...closed.slice(1).map(shutSmall)];
+    if ((body.ways === "round" || body.ways === "wide") && !avoid.length) return reply({ ways: [] });
     const found = await oneRoute(points, metres, false, null, key, avoid.length ? { avoid } : { others: 2 });
     if (found instanceof Response) return found;
     const ways = [];
