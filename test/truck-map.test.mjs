@@ -3,7 +3,8 @@ import { afterEach, test } from "node:test";
 import { onRequest } from "../functions/api/map.ts";
 import { limitFrom } from "../src/lib/cab/road-tiles.ts";
 import { limitsOn, lowOn, onRoads, pointsFor, withLimits, withTrace } from "../src/lib/cab/trace.ts";
-import { backwards, heightFault, isTooLow, loadRoutes, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
+import { findWays, holdWay } from "../src/lib/cab/ways.ts";
+import { backwards, heightFault, isTooLow, loadRoutes, roundLondon, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
 
 const env = { TEAM_CODE: "team", TOMTOM_KEY: "secret-key" };
 const real = globalThis.fetch;
@@ -251,4 +252,38 @@ test("no tiles: the route is not shown as good", async () => {
   globalThis.fetch = async () => new Response("", { status: 502 });
   const { checkRoute } = await import("../src/lib/cab/draw-way.ts");
   await assert.rejects(checkRoute({ line: [[52, -1], [52.01, -1]], cuts: [], bad: [], metres: 1, seconds: 1, feet: 16, inches: 0 }, 192, "t", null), /could not be checked/);
+});
+
+test("ways to choose from: two others in the same request, or one that stays out of London", async () => {
+  const asked = [];
+  globalThis.fetch = async (u, o) => (asked.push([String(u), o?.body]), Response.json({ routes: [...answer.routes, ...answer.routes] }));
+  const more = await (await draw({ points: ends, feet: 16, inches: 0, ways: "more" })).json();
+  assert.equal(more.ways.length, 2);
+  assert.match(asked[0][0], /vehicleHeight=4\.9&.*&maxAlternatives=2/);
+  asked.length = 0;
+  const across = [[51.5186, -0.0052], [51.5355, -0.275]];
+  await draw({ points: across, feet: 16, inches: 0, ways: "round" });
+  const [url, body] = asked.find(([u]) => u.includes("calculateRoute"));
+  assert.match(url, /vehicleHeight=4\.9&/);
+  assert.equal(JSON.parse(body).avoidAreas.rectangles.length, 3);
+  assert.equal((await draw({ points: [ends[0], [52.1, -1], ends[1]], feet: 16, inches: 0, ways: "more" })).status, 400);
+  // A delivery in the middle of London is not kept out of it.
+  assert.deepEqual(roundLondon([across[0], [51.515, -0.1]]), []);
+});
+
+test("a way whose heights cannot be looked up is never offered, and one is not offered twice", async () => {
+  const way = (lon) => ({ line: [[52, -1], [52.05, lon], [52.1, -1]], cuts: [], bad: [], metres: 1, seconds: 1, feet: 16, inches: 0 });
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  const all = await findWays(async (kind) => (kind === "more" ? [way(-1), way(-1.0001), way(-1.2)] : []), 192, "t");
+  assert.equal(all.list.length, 2);
+  assert.equal(all.own, all.list[0]);
+  globalThis.fetch = async () => new Response("", { status: 502 });
+  await assert.rejects(findWays(async () => [way(-1)], 192, "t"), /could not be checked/);
+});
+
+test("a chosen way is held by points in its own line", async () => {
+  const line = Array.from({ length: 41 }, (_, i) => [52 + i / 400, -1 - 0.1 * Math.sin((i / 40) * Math.PI)]);
+  const at = await holdWay(line, async (vias) => (vias.length < 2 ? [line[0], ...vias, line[40]] : line));
+  assert.equal(at.length, 2);
+  assert.ok(at[0] < at[1] && at[0] > 0 && at[1] < 40);
 });

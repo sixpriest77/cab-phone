@@ -2,13 +2,13 @@ import { sameCode } from "./trailers.ts";
 import { validHeight } from "../../src/lib/cab/shared.ts";
 import { limitFrom, roadsIn, tileOf } from "../../src/lib/cab/road-tiles.ts";
 import { MAX_POINTS } from "../../src/lib/cab/trace.ts";
-import { type Limit, MARGIN_IN, type Pt, type RoadPart, type RouteAnswer, type Why, flat, whyBad } from "../../src/lib/cab/truck-map.ts";
+import { type Box, type Height, type Limit, MARGIN_IN, type Pt, type RoadPart, type RouteAnswer, type Why, flat, roundLondon, whyBad } from "../../src/lib/cab/truck-map.ts";
 
 /**
  * The truck map, from TomTom. The key stays here; phones never see it.
  *   GET  /api/map/tile/{z}/{x}/{y}                    -> vector tile with truck restrictions
  *   GET  /api/map/search?q=                           -> { places }
- *   POST /api/map/route { points, free, feet, inches } -> RouteAnswer
+ *   POST /api/map/route { points, free, feet, inches } -> RouteAnswer, or with ways: "more" | "round" -> { ways: RouteAnswer[] }
  * All need the X-Team-Code header, so a stranger cannot use up the free monthly allowance.
  */
 type Env = { TEAM_CODE?: string; TOMTOM_KEY?: string };
@@ -24,9 +24,9 @@ const RETRY_MS = 1200;
 
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-async function ask(url: string): Promise<Response> {
+async function ask(url: string, init?: RequestInit): Promise<Response> {
   for (let n = 0; ; n++) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(12_000) });
     if (res.status !== 429 || n === 2) return res;
     await new Promise((r) => setTimeout(r, RETRY_MS * (n + 1)));
   }
@@ -122,20 +122,31 @@ function pointsFrom(value: unknown): Pt[] | null {
 
 type Answer = { routes?: TomTomRoute[]; detailedError?: { code?: string } };
 
+type More = { others?: number; avoid?: Box[] };
+
 /** One request. `free`: a part the driver drew, where only the height counts. */
-async function oneRoute(points: Pt[], metres: number, free: boolean, heading: number | null, key: string): Promise<TomTomRoute | Response> {
+async function oneRoute(points: Pt[], metres: number, free: boolean, heading: number | null, key: string, more: More = {}): Promise<TomTomRoute[] | Response> {
   const url =
     `${HOST}/routing/1/calculateRoute/${points.map((p) => p.map((n) => n.toFixed(5)).join(",")).join(":")}/json?key=${encodeURIComponent(key)}` +
     `&travelMode=truck&vehicleHeight=${metres}${free ? "" : `&${TRUCK}&vehicleLength=16.5&vehicleCommercial=true`}&traffic=false&sectionType=travelMode` +
-    (heading === null ? "" : `&vehicleHeading=${heading}`);
+    (heading === null ? "" : `&vehicleHeading=${heading}`) +
+    (more.others ? `&maxAlternatives=${more.others}` : "");
+  const corner = (latitude: number, longitude: number) => ({ latitude, longitude });
+  const init = more.avoid?.length
+    ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avoidAreas: { rectangles: more.avoid.map(([s, w, n, e]) => ({ southWestCorner: corner(s, w), northEastCorner: corner(n, e) })) } }),
+      }
+    : undefined;
   // The instructions only name the roads. A route without names is better than none.
-  let res = await ask(`${url}&instructionsType=text&language=en-GB`);
+  let res = await ask(`${url}&instructionsType=text&language=en-GB`, init);
   let answer = (await res.json().catch(() => ({}))) as Answer;
   if (res.status === 400 && answer.detailedError?.code !== "NO_ROUTE_FOUND") {
-    res = await ask(url);
+    res = await ask(url, init);
     answer = (await res.json().catch(() => ({}))) as Answer;
   }
-  if (answer.routes?.[0]) return answer.routes[0];
+  if (answer.routes?.[0]) return answer.routes;
   return res.status === 429 ? reply({ error: "limit" }, 429) : reply({ error: answer.detailedError?.code === "NO_ROUTE_FOUND" ? "no-route" : "route" }, 502);
 }
 
@@ -150,7 +161,7 @@ function headingAt(line: Pt[]): number | null {
 }
 
 async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"]) {
-  const body = (await request.json().catch(() => null)) as { points?: unknown; free?: unknown; feet?: unknown; inches?: unknown; raise?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { points?: unknown; free?: unknown; feet?: unknown; inches?: unknown; raise?: unknown; ways?: unknown } | null;
   const points = pointsFrom(body?.points);
   const height = validHeight(body?.feet, body?.inches);
   const drawn = body?.free ?? [];
@@ -161,6 +172,37 @@ async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"])
   const metres = Math.floor((height.feet * 12 + height.inches + MARGIN_IN + 1 + raise) * 2.54) / 100;
   const isFree = new Set(drawn as number[]);
 
+  // Ways to choose from: TomTom's best and two others, or one that stays out of London.
+  if (body?.ways === "more" || body?.ways === "round") {
+    if (points.length !== 2) return reply({ error: "bad-request" }, 400);
+    const avoid = body.ways === "round" ? roundLondon(points) : [];
+    if (body.ways === "round" && !avoid.length) return reply({ ways: [] });
+    const found = await oneRoute(points, metres, false, null, key, avoid.length ? { avoid } : { others: 2 });
+    if (found instanceof Response) return found;
+    const ways = [];
+    for (const one of found) ways.push(await answerOf([{ part: one, own: false }], height, key, waitUntil));
+    return reply({ ways });
+  }
+
+  // Legs with the same rules go in one request.
+  const parts: Part[] = [];
+  for (let a = 0; a < points.length - 1; ) {
+    let b = a + 1;
+    while (b < points.length - 1 && isFree.has(b) === isFree.has(a)) b++;
+    const own = isFree.has(a);
+    const before = parts.at(-1)?.part.legs?.flatMap((l) => l.points ?? []).map((p): Pt => [p.latitude, p.longitude]);
+    const found = await oneRoute(points.slice(a, b + 1), metres, own, before ? headingAt(before) : null, key);
+    if (found instanceof Response) return found;
+    parts.push({ part: found[0], own });
+    a = b;
+  }
+  return reply(await answerOf(parts, height, key, waitUntil));
+}
+
+type Part = { part: TomTomRoute; own: boolean };
+
+/** TomTom's answer, in one or more parts, as the phone wants it. */
+async function answerOf(parts: Part[], height: Height, key: string, waitUntil: Ctx["waitUntil"]): Promise<RouteAnswer> {
   const line: Pt[] = [];
   const cuts: number[] = [];
   const bad: [number, number][] = [];
@@ -169,13 +211,7 @@ async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"])
   const instructions: Instruction[] = [];
   let length = 0;
   let seconds = 0;
-  // Legs with the same rules go in one request.
-  for (let a = 0; a < points.length - 1; ) {
-    let b = a + 1;
-    while (b < points.length - 1 && isFree.has(b) === isFree.has(a)) b++;
-    const own = isFree.has(a);
-    const part = await oneRoute(points.slice(a, b + 1), metres, own, a ? headingAt(line) : null, key);
-    if (part instanceof Response) return part;
+  for (const { part, own } of parts) {
     const from = line.length;
     for (const leg of part.legs ?? []) {
       cuts.push(line.length);
@@ -193,10 +229,8 @@ async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"])
     for (const i of part.guidance?.instructions ?? []) instructions.push({ ...i, routeOffsetInMeters: (i.routeOffsetInMeters ?? 0) + length });
     length += part.summary?.lengthInMeters ?? 0;
     seconds += part.summary?.travelTimeInSeconds ?? 0;
-    a = b;
   }
-  const out: RouteAnswer = { line, cuts: cuts.slice(1), bad, why, ...(free.length ? { free } : {}), roads: roadsFrom(instructions), metres: length, seconds, feet: height.feet, inches: height.inches };
-  return reply(out);
+  return { line, cuts: cuts.slice(1), bad, why, ...(free.length ? { free } : {}), roads: roadsFrom(instructions), metres: length, seconds, feet: height.feet, inches: height.inches };
 }
 
 export const onRequest = async ({ request, env, waitUntil }: Ctx) => {

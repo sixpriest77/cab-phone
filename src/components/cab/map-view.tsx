@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type GeoJSONSource, LngLatBounds, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { MARGIN_IN, NEAR_IN, isTooLow, type Plan, type Pt, type RouteAnswer, feetText, thin, withoutVia } from "@/lib/cab/truck-map";
+import { MARGIN_IN, NEAR_IN, isTooLow, type Plan, type Pt, type RouteAnswer, feetText, held, points, metresToLine, thin, withoutVia } from "@/lib/cab/truck-map";
 import { isOnRoute } from "@/lib/cab/draw-way";
 import { limitFrom } from "@/lib/cab/road-tiles";
 
@@ -63,6 +63,7 @@ function style(height: number): StyleSpecification {
       t: { type: "vector", tiles: [`${location.origin}/api/map/tile/{z}/{x}/{y}`], minzoom: 5, maxzoom: 14, attribution: "© TomTom" },
       route: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
       trace: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      ways: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     },
     layers: [
       { id: "bg", type: "background", paint: { "background-color": "#efece3" } },
@@ -76,6 +77,8 @@ function style(height: number): StyleSpecification {
 ...([["no-lorry", always, 12], ["no-lorry-night", sometimes, 14.5]] as const).map(([id, filter, minzoom]): StyleSpecification["layers"][number] => ({
         id, type: "line", source: "t", "source-layer": "roads", minzoom, filter, paint: { "line-color": RED, "line-opacity": 0.65, "line-dasharray": [2, 2], "line-width": by([[12, 1], [15, 3]]) },
       })),
+      { id: "ways-edge", type: "line", source: "ways", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#fff", "line-width": by([[6, 6], [12, 9], [16, 14]]) } },
+      { id: "ways", type: "line", source: "ways", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#7d8591", "line-width": by([[6, 3.6], [12, 5.6], [16, 10]]) } },
       { id: "route-edge", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#0b2f73", "line-width": by([[6, 5], [12, 8], [16, 13]]), "line-opacity": ["case", ["get", "old"], 0.3, 1] } },
       { id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": by([[6, 3.4], [12, 5.6], [16, 10]]), "line-opacity": ["case", ["get", "old"], 0.35, 1] } },
       { id: "trace", type: "line", source: "trace", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#c2189b", "line-width": 7, "line-opacity": 0.75 } },
@@ -158,13 +161,17 @@ export type MapViewProps = {
   onTrouble: (message: string) => void;
   /** The company has a London night permit: that limit is amber, not red. */
   permit: boolean;
+  /** Ways to choose from, `at` the one that is drawn. Empty: not choosing. */
+  ways: RouteAnswer[];
+  at: number;
+  onWay: (i: number) => void;
 };
 
-export default function MapView({ plan, drawn, old, height, team, look, spot, drawing, trace, onTrace, onPlan, onTrouble, permit }: MapViewProps) {
+export default function MapView({ plan, drawn, old, height, team, look, spot, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay }: MapViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
-  const live = useRef({ plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit });
-  live.current = { plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit };
+  const live = useRef({ plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay });
+  live.current = { plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay };
   const framed = useRef("");
   const [close, setClose] = useState(false);
 
@@ -174,12 +181,15 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
     if (!m || !src) return;
     const { drawn: d, old: o, plan: p, permit: ok } = live.current;
     src.setData(features(d, o, ok));
-    const ends = JSON.stringify([p.from, p.to]);
-    if (d && !o && framed.current !== ends) {
+    const { ways: all, at: n } = live.current;
+    (m.getSource("ways") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: all.flatMap((w, i) => (i === n ? [] : [{ ...traceLine(w.line), properties: { n: i } }])) });
+    const ends = JSON.stringify([p.from, p.to, all.length]);
+    if (d && !o && framed.current !== ends && !(framed.current && !all.length && framed.current.startsWith(JSON.stringify([p.from, p.to]).slice(0, -1)))) {
       framed.current = ends;
-      const lats = d.line.map((q) => q[0]);
-      const lons = d.line.map((q) => q[1]);
-      m.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 46, maxZoom: 15, duration: 0 });
+      const shown = [d, ...all].flatMap((w) => w.line);
+      let [s, w, n2, e] = [90, 180, -90, -180];
+      for (const [la, lo] of shown) [s, w, n2, e] = [Math.min(s, la), Math.min(w, lo), Math.max(n2, la), Math.max(e, lo)];
+      m.fitBounds([[w, s], [e, n2]], { padding: 46, maxZoom: 15, duration: 0 });
     }
   };
 
@@ -275,7 +285,10 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
       const hit = (layers: string[], r: number) => m.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers });
       const f = hit(["low-route", "near-route", "low", "near", "dot"], 16)[0] ?? hit(["no-lorry", "no-lorry-night"], 8)[0];
       const limit = f && limitFrom(f.properties, [[e.lngLat.lat, e.lngLat.lng]]);
-      if (!f || !limit) return;
+      if (!f || !limit) {
+        const other = hit(["ways-edge"], 14)[0];
+        return void (other && live.current.onWay(Number(other.properties.n)));
+      }
       const g = f.geometry;
       const mid = g.type === "LineString" ? g.coordinates[g.coordinates.length >> 1] : g.type === "Point" ? g.coordinates : null;
       const at: Pt = limit.low !== undefined && mid ? [mid[1], mid[0]] : [e.lngLat.lat, e.lngLat.lng];
@@ -306,7 +319,26 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(paint, [drawn, old, plan, permit]);
+  useEffect(paint, [drawn, old, plan, permit, ways, at]);
+
+  // A number on each way, where it is furthest from the others.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || ways.length < 2) return;
+    const lines = ways.map((w) => thin({ ...w, cuts: [], bad: [] }, 50).line);
+    const marks = lines.map((line, i) => {
+      const rest = lines.filter((_, j) => j !== i);
+      let [best, far] = [line[line.length >> 1], -1];
+      for (const p of points(line, 1000)) {
+        const d = Math.min(...rest.map((r) => metresToLine(p, r)));
+        if (d > far) [best, far] = [p, d];
+      }
+      const el = pin(String(i + 1), i === at ? "way on" : "way");
+      el.addEventListener("click", (e) => (e.stopPropagation(), live.current.onWay(i)));
+      return new Marker({ element: el }).setLngLat(xy(best)).addTo(m);
+    });
+    return () => marks.forEach((k) => k.remove());
+  }, [ways, at]);
 
   useEffect(() => {
     const m = map.current;
@@ -372,7 +404,7 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
     const marks = [
       // The points of a drawn way are only for the route planner.
       ...plan.vias.flatMap((v, i) =>
-        plan.free?.includes(i) || plan.free?.includes(i + 1)
+        held(plan, v) || plan.free?.includes(i) || plan.free?.includes(i + 1)
           ? []
           : [add(xy(v), "", "via", (q) => ({ ...plan, vias: plan.vias.map((w, j): Pt => (j === i ? [q.lat, q.lng] : w)) }), () => withoutVia(plan, i))],
       ),

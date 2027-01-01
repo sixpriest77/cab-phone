@@ -1267,6 +1267,13 @@ span.chip {
 .map-keys input { flex: 2; min-width: 0; min-height: 2.75rem; border-radius: 0.8rem; border: 1px solid var(--color-line); background: var(--color-surface-2); padding: 0 0.8rem; }
 .map-warn { margin: 0; font-size: 0.85rem; font-weight: 600; color: var(--color-amber); }
 .map-pin { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; border: 3px solid #fff; background: #111; color: #fff; font: 700 1rem var(--font-panel-num); box-shadow: 0 1px 4px #0008; cursor: grab; }
+.map-pin.way { background: #6b7380; cursor: pointer; }
+.map-pin.way.on { background: #1b5fd0; }
+.route-row.way { align-items: center; }
+.route-row.way b { display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; border-radius: 50%; background: #6b7380; color: #fff; }
+.route-row.way.on { border-color: #5b9bff; }
+.route-row.way.on b { background: #1b5fd0; }
+.route-row.way strong { display: block; color: var(--color-fg); font-size: 1rem; }
 .map-box.drawing .map-pin, .map-box.drawing .map-limit { pointer-events: none; }
 .map-limit { padding: 0.15rem 0.5rem; border: 3px solid #d01f1a; border-radius: 0.6rem; background: #fff; color: #111; font: 700 1.15rem var(--font-panel-num); box-shadow: 0 1px 4px #0008; pointer-events: none; }
 .map-sign { display: grid; justify-items: center; gap: 0.25rem; max-width: 13rem; padding: 0.6rem 0.8rem; border-radius: 0.8rem; background: #fff; color: #111; font-size: 0.95rem; text-align: center; box-shadow: 0 2px 10px #0008; }

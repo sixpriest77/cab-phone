@@ -6,7 +6,7 @@ export type Height = { feet: number; inches: number };
 
 /** What the driver chose: two ends, and the points the route was pulled through. */
 /** `free`: the legs the driver drew by hand. Weight and width limits do not stop the route there; the height always does. */
-export type Plan = { from: Place; to: Place; vias: Pt[]; free?: number[] };
+export type Plan = { from: Place; to: Place; vias: Pt[]; free?: number[]; /** The vias that only hold the way that was chosen. Not shown. */ holds?: Pt[] };
 
 /** `night`: only the London night limit, which a permit can allow. Nothing else may ever set it. */
 /** `own`: on a part the driver drew, so it is told but does not stop anything. `low`: a height limit, in inches. */
@@ -75,9 +75,12 @@ export function withoutVia(plan: Plan, i: number): Plan {
   return { ...plan, vias: plan.vias.filter((_, j) => j !== i), free: plan.free?.filter((n) => n !== i && n !== i + 1).map((n) => (n > i ? n - 1 : n)) };
 }
 
+/** Is this point only there to hold the chosen way? Then it is not shown. */
+export const held = (plan: Plan, v: Pt) => !!plan.holds?.some((h) => h[0] === v[0] && h[1] === v[1]);
+
 export function backwards(plan: Plan): Plan {
   // Points on the carriageway of one direction are no good for the other.
-  return { from: plan.to, to: plan.from, vias: plan.free?.length ? [] : [...plan.vias].reverse() };
+  return { from: plan.to, to: plan.from, vias: plan.free?.length || plan.holds?.length ? [] : [...plan.vias].reverse() };
 }
 
 export const flat = (origin: Pt) => {
@@ -98,6 +101,21 @@ export function metresToLine(p: Pt, line: Pt[]): number {
   let best = Infinity;
   for (let i = 0; i + 1 < line.length; i++) best = Math.min(best, metresToSegment(p, line[i], line[i + 1]));
   return best;
+}
+
+export type Box = [south: number, west: number, north: number, east: number];
+const within = ([lat, lon]: Pt, [s, w, n, e]: Box) => lat > s && lat < n && lon > w && lon < e;
+
+/** Inner London. A lorry that only passes goes round it. */
+const INNER: Box = [51.49, -0.2, 51.545, -0.035];
+/** Between it and the M25, north and south. East of them the A12 stays open, the way to the M11: the North Circular has bridges of 15'6". */
+const LONDON: Box[] = [INNER, [51.545, -0.215, 51.675, -0.035], [51.35, -0.25, 51.49, 0.05]];
+
+export const throughLondon = (line: Pt[]) => points(line, 200).filter((p) => within(p, INNER)).length > 5;
+/** The parts of London to stay out of, without the ones where the trip starts or ends. Empty: it has business in the middle. */
+export function roundLondon(ends: Pt[]): Box[] {
+  const near = ([s, w, n, e]: Box): Box => [s - 0.005, w - 0.008, n + 0.005, e + 0.008];
+  return ends.some((p) => within(p, near(INNER))) ? [] : LONDON.filter((b) => !ends.some((p) => within(p, near(b))));
 }
 
 /** A road with a truck limit: `low` in inches for a bridge, otherwise what the sign says. */

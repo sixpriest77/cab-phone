@@ -10,17 +10,23 @@ import {
   type SavedRoute,
   backwards,
   feetText,
+  held,
   heightFault,
   inchesOf,
   loadRoutes,
   samePlan,
   storeRoutes,
   thin,
+  throughLondon,
   turnsBack,
 } from "@/lib/cab/truck-map";
 
+import type { Ways } from "@/lib/cab/ways";
+import { roadNames } from "@/lib/cab/watch";
+
 import { DeleteButton, Notice } from "./notice";
 
+const waysLib = () => import("@/lib/cab/ways");
 const drawWay = () => import("@/lib/cab/draw-way");
 const MapView = lazy(() => import("./map-view"));
 
@@ -28,6 +34,7 @@ type Trailer = { feet: number; inches: number; trailer: string };
 type Found = { name: string; address: string; lat: number; lon: number };
 
 const NONE: Pt[] = [];
+const NO_WAYS: RouteAnswer[] = [];
 
 /** On this phone: the company has a London Lorry Control permit. */
 const PERMIT = "cab-map-permit-v1";
@@ -160,6 +167,10 @@ export function RouteMap({
   const [again, setAgain] = useState(0);
   const [naming, setNaming] = useState<string | null>(null);
   const [drop, setDrop] = useState("");
+  /** The ways found for a plan without points, and the one that is looked at. */
+  const [ways, setWays] = useState<(Ways & { plan: Plan; feet: number; inches: number }) | null>(null);
+  const [at, setAt] = useState(0);
+  const [choosing, setChoosing] = useState<"" | "look" | "busy">("");
   const turn = useRef(0);
 
   const plan = plans.at(-1) ?? null;
@@ -200,14 +211,36 @@ export function RouteMap({
     const stop = new AbortController();
     setError("");
     const points = [[plan.from.lat, plan.from.lon], ...plan.vias, [plan.to.lat, plan.to.lon]];
+    const fresh = !plan.vias.length && !(choice && samePlan(choice.plan, plan));
+    const look = (w: Ways, i: number) => {
+      setAt(i);
+      setDrawn({ plan, answer: w.list[i] });
+      // One that the planner would not give by itself has to be taken too, to get its points.
+      setChoosing(w.list.length > 1 || w.list[0] !== w.own ? "look" : "");
+    };
+    // Undo, or "Other routes": they are known already.
+    if (fresh && ways && samePlan(ways.plan, plan) && ways.feet === feet && ways.inches === inch) return look(ways, Math.min(at, ways.list.length - 1));
+    setChoosing("");
     const path = way.current && samePlan(way.current.plan, plan) ? way.current.path : null;
     // TomTom's answer is never trusted with the height: every sign on the way is looked up before it is shown.
     const one = async (raise: number) => {
       const r = await call<RouteAnswer>("route", team, { points, free: plan.free ?? [], feet, inches: inch, ...(raise ? { raise } : {}) }, stop.signal);
       return (await drawWay()).checkRoute(r, feet * 12 + inch, team, path);
     };
-    one(0)
+    const height = feet * 12 + inch;
+    const several = async () => {
+      if (!fresh) return false;
+      const found = await (await waysLib()).findWays((kind) => call<{ ways: RouteAnswer[] }>("route", team, { points, feet, inches: inch, ways: kind }, stop.signal).then((r) => r.ways), height, team);
+      if (mine !== turn.current) return true;
+      if (!found.list.length) return false;
+      setWays({ ...found, plan, feet, inches: inch });
+      look(found, 0);
+      return true;
+    };
+    several()
+      .then((done) => (done ? null : one(0)))
       .then(async (first) => {
+        if (!first) return;
         const checked = first.blocked && mine === turn.current ? await one(2) : first;
         if (mine !== turn.current) return;
         if (checked.blocked) {
@@ -232,7 +265,47 @@ export function RouteMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan, feet, inch, usable, team, again]);
 
+  const lookAt = (i: number) => {
+    if (choosing !== "look" || !ways || !plan) return;
+    setAt(i);
+    setDrawn({ plan, answer: ways.list[i] });
+  };
+  /** Takes the way that is looked at. One the planner would not give by itself gets points that hold it. */
+  const take = async () => {
+    if (!ways || !plan) return;
+    const answer = ways.list[at];
+    if (answer === ways.own) return setChoosing("");
+    setChoosing("busy");
+    setTrouble("");
+    const mine = ++turn.current;
+    const ends = (vias: Pt[]) => [[plan.from.lat, plan.from.lon], ...vias, [plan.to.lat, plan.to.lon]];
+    try {
+      const cuts = await (await waysLib()).holdWay(answer.line, (vias) => call<RouteAnswer>("route", team, { points: ends(vias), feet, inches: inch }).then((r) => r.line));
+      if (mine !== turn.current) return;
+      const vias = cuts.map((i) => answer.line[i]);
+      const next: Plan = { ...plan, vias, holds: vias };
+      change(next);
+      setDrawn({ plan: next, answer: { ...answer, cuts } });
+      setChoosing("");
+    } catch (e) {
+      if (mine !== turn.current) return;
+      setChoosing("look");
+      setTrouble((e as Error).message || FAILED);
+    }
+  };
+  const others = () => {
+    if (!ways || !plan) return;
+    setTrouble("");
+    if (samePlan(ways.plan, plan)) {
+      setDrawn({ plan, answer: ways.list[at] });
+      setChoosing("look");
+    } else change(ways.plan);
+  };
+
   const show = (r: SavedRoute, c: Choice) => {
+    turn.current++;
+    setWays(null);
+    setChoosing("");
     setTrace(null);
     setTrouble("");
     setOpen({ route: r.id, choice: c.id });
@@ -249,6 +322,9 @@ export function RouteMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const start = (p: Plan) => {
+    setWays(null);
+    setAt(0);
+    setChoosing("");
     setOpen(null);
     setDrawn(null);
     setNaming(null);
@@ -283,6 +359,9 @@ export function RouteMap({
     change(r.plan);
   };
   const back = () => {
+    turn.current++;
+    setWays(null);
+    setChoosing("");
     setTrace(null);
     setTrouble("");
     setPlans([]);
@@ -358,7 +437,7 @@ export function RouteMap({
       ) : (
         <div className="map-body">
           <Suspense fallback={<div className="map-box" />}>
-            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} spot={spot} drawing={!!trace && !trace.busy} trace={trace?.line ?? NONE} onTrace={(line, blur) => setTrace((t) => t && { line, blur: Math.max(t.blur, blur) })} onPlan={change} onTrouble={setTrouble} permit={permit} />
+            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} spot={spot} drawing={!!trace && !trace.busy} trace={trace?.line ?? NONE} onTrace={(line, blur) => setTrace((t) => t && { line, blur: Math.max(t.blur, blur) })} onPlan={change} onTrouble={setTrouble} permit={permit} ways={choosing && ways ? ways.list : NO_WAYS} at={at} onWay={lookAt} />
           </Suspense>
           <div className="map-foot">
             {error ? (
@@ -394,6 +473,7 @@ export function RouteMap({
                     Draw for {feetText(height)}
                   </button>
                 ) : null}
+                {ways?.list.length === 1 && samePlan(ways.plan, plan) ? <div className="map-quiet">Only one good way found for this height.</div> : null}
                 {night ? (
                   <div className="map-quiet">
                     Amber part: London night limit ({night}). Your permit must cover it.
@@ -413,7 +493,28 @@ export function RouteMap({
               </div>
             ) : null}
 
-            {trace ? (
+            {choosing && ways ? (
+              <>
+                {ways.list.map((w, i) => (
+                  <button key={i} type="button" aria-pressed={i === at} disabled={choosing === "busy"} className={i === at ? "route-row way on" : "route-row way"} onClick={() => lookAt(i)}>
+                    <b>{i + 1}</b>
+                    <span>
+                      <strong>{roadNames(w.roads, w.metres).map((r) => r.split(" ")[0]).join(", ") || "Local roads"}</strong>
+                      {miles(w.metres)}, about {hours(w.seconds)}
+                      {throughLondon(w.line) ? ", through inner London" : ""}
+                    </span>
+                  </button>
+                ))}
+                <div className="map-keys">
+                  <button type="button" className="ghost small" onClick={back}>
+                    Routes
+                  </button>
+                  <button type="button" className="solid" disabled={choosing === "busy"} onClick={() => void take()}>
+                    {choosing === "busy" ? "One moment\u2026" : `Use route ${at + 1}`}
+                  </button>
+                </div>
+              </>
+            ) : trace ? (
               <div className="map-keys">
                 <button type="button" className="ghost small" onClick={() => (turn.current++, setTrace(null))}>
                   Cancel
@@ -432,15 +533,20 @@ export function RouteMap({
                 <button type="button" className="solid" disabled={!usable} onClick={() => (setTrouble(""), setTrace({ line: [], blur: 0 }))}>
                   Draw my way
                 </button>
-                {plan.vias.length ? (
-                  <button type="button" className="ghost small" onClick={() => change({ ...plan, vias: [], free: [] })}>
+                {ways && ways.list.length > 1 ? (
+                  <button type="button" className="ghost small" onClick={others}>
+                    Other routes
+                  </button>
+                ) : null}
+                {plan.vias.some((v) => !held(plan, v)) ? (
+                  <button type="button" className="ghost small" onClick={() => change({ ...plan, vias: [], free: [], holds: [] })}>
                     Remove my changes
                   </button>
                 ) : null}
               </div>
             )}
 
-            {route && route.choices.length > 1 ? (
+            {!choosing && route && route.choices.length > 1 ? (
               <div className="chips">
                 {route.choices.map((c, i) => (
                   <button key={c.id} type="button" className={c.id === choice?.id ? "chip on" : "chip"} onClick={() => show(route, c)}>
@@ -450,7 +556,7 @@ export function RouteMap({
               </div>
             ) : null}
 
-            {trace ? null : naming !== null ? (
+            {trace || choosing ? null : naming !== null ? (
               <div className="map-keys">
                 <input aria-label="Name of this route" value={naming} maxLength={40} onChange={(e) => setNaming(e.target.value)} />
                 <button type="button" className="solid" disabled={!usable} onClick={() => store("new")}>
