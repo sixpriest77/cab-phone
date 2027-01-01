@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { onRequest, roadsFrom } from "../functions/api/map.ts";
-import { boxesFor, forTrip, fromDetails, hoursText, nextTime, onRoute, tilesFor, tripFrom } from "../src/lib/cab/closures.ts";
+import { roadsFrom } from "../functions/api/map.ts";
+import { onRequest } from "../functions/api/nh.ts";
+import { daysOf, forTrip, fromNh, fromTfl, hoursText, nextTime, onRoute, tripFrom } from "../src/lib/cab/closures.ts";
 import { roadNames, watchLines, watchReport, watchVerdict } from "../src/lib/cab/watch.ts";
 
 // Made-up places: a road straight north, 0.1 degree = 11 km.
 const route = [[52, -1.005], [52.05, -1.005], [52.1, -1.005]];
-const inc = (line, more = {}) => ({ kind: "CLOSED", road: "M1", line, live: false, ...more });
+let n = 0;
+const inc = (line, more = {}) => ({ id: `i${n++}`, kind: "CLOSED", road: "M1", place: "", text: "", src: "NH", line, ...more });
 const H = 3_600_000;
 const now = new Date(2027, 0, 7, 12, 0).getTime();
 const night = { startMs: now + 10 * H, endMs: now + 15 * H, planned: true };
@@ -22,6 +24,10 @@ test("only what lies along the route, in the driven direction, counts", () => {
   assert.equal(onRoute(route, [inc([[52.02, -1.01], [52.02, -1.0]])]).length, 0, "crossing road");
   assert.equal(onRoute(route, [inc([[52.02, -1.0046], [52.03, -1.0046]])]).length, 0, "27 m beside it");
   assert.equal(onRoute(route, [inc([[52.02, -1.005], [52.0203, -1.005], [52.022, -1.003]])]).length, 0, "slip road leaving it");
+  assert.equal(onRoute(route, [inc([[52.02, -1.005], [52.023, -1.005], [52.03, -1.002]], { slip: true })]).length, 0, "a shut exit the route passes");
+  assert.equal(onRoute(route, [inc([[52.03, -1.005], [52.02, -1.005]], { both: true })]).length, 1, "both ways");
+  assert.equal(onRoute(route, [inc([[52.02, -1.005]], { way: "n" })]).length, 1, "a spot, this way");
+  assert.equal(onRoute(route, [inc([[52.02, -1.005]], { way: "s" })]).length, 0, "a spot, other way");
 });
 
 test("a long closure that the route only partly uses is still found", () => {
@@ -36,8 +42,10 @@ test("the hours of the trip decide", () => {
   assert.equal(on({ startMs: night.endMs + H, endMs: night.endMs + 3 * H }), 0);
   assert.equal(on({ startMs: now - H, endMs: night.startMs - H }), 0);
   assert.equal(on({ startMs: now - H }), 1, "closed with no end");
-  assert.equal(on({ kind: "ACCIDENT", live: true }), 0, "an accident now says nothing about tonight");
-  assert.equal(forTrip([hit, { ...hit, live: true }], { startMs: now, endMs: now + 4 * H, planned: false }, now).length, 1, "same thing twice");
+  assert.equal(on({ kind: "ACCIDENT" }), 0, "an accident now says nothing about tonight");
+  assert.equal(forTrip([hit, { ...hit, id: "again" }], { startMs: now, endMs: now + 4 * H, planned: false }, now).length, 1, "same thing twice");
+  const twice = forTrip([{ ...hit, startMs: now + 9 * H, endMs: now + 17 * H }, { ...hit, id: "b", startMs: now + 10 * H, endMs: now + 18 * H }], night, now);
+  assert.deepEqual(twice.map((h) => [h.startMs, h.endMs]), [[now + 9 * H, now + 18 * H]]);
 });
 
 test("leaving tonight is still tonight once the trip has begun, and is over after it", () => {
@@ -51,17 +59,65 @@ test("leaving tonight is still tonight once the trip has begun, and is over afte
   assert.equal(tripFrom(leave, 7200, leave + 5 * H).planned, false);
 });
 
-test("details are read, and a wrong answer is an error, not an empty road", () => {
-  const body = { incidents: [{ geometry: { type: "LineString", coordinates: [[-1, 52], [-1, 52.1]] }, properties: { iconCategory: 8, startTime: "2027-01-07T22:00:00Z", endTime: "2027-01-08T05:30:00Z", roadNumbers: ["M1"] } }] };
-  const [i] = fromDetails(body);
-  assert.deepEqual([i.kind, i.road, i.line[0]], ["CLOSED", "M1", [52, -1]]);
+// The shape of the National Highways contract, with made-up content.
+const nhRecord = (more = {}, lanes = "0", pos = "52.02 -1.005 52.03 -1.005") => ({
+  sitRoadOrCarriagewayOrLaneManagement: {
+    idG: "x1",
+    source: { sourceIdentification: "roadworks" },
+    validity: { validityStatus: "planned", validityTimeSpecification: { overallStartTime: "2027-01-07T22:00:00Z", overallEndTime: "2027-01-08T05:30:00Z" } },
+    cause: { causeType: "roadMaintenance" },
+    generalPublicComment: [{ comment: "M9 northbound J2 to J4 closed" }],
+    roadOrCarriagewayOrLaneManagementType: { value: "other" },
+    locationReference: {
+      locLocationGroupByList: {
+        locationContainedInGroup: [
+          {
+            locLinearLocation: {
+              gmlLineString: { locGmlLineString: { posList: pos } },
+              supplementaryPositionalDescription: {
+                locationDescription: "M9 northbound between J2 and J4",
+                carriageway: [{ carriagewayExtensionG: { impactOnCarriageway: { numberOfOperationalLanes: lanes } } }],
+              },
+            },
+            locSingleRoadLinearLocation: { linearWithinLinearElement: [{ linearElement: { locLinearElementByCode: { roadName: "M9" } } }] },
+          },
+        ],
+      },
+    },
+    ...more,
+  },
+});
+const nh = (...records) => fromNh({ D2Payload: { situation: [{ situationRecord: records }] } });
+
+test("a National Highways notice is read, and a wrong answer is an error, not an empty road", () => {
+  const [i] = nh(nhRecord());
+  assert.deepEqual([i.kind, i.road, i.place, i.line], ["CLOSED", "M9", "J2-J4", [[52.02, -1.005], [52.03, -1.005]]]);
   assert.equal(hoursText(i, now), "22:00 - 05:30");
-  assert.throws(() => fromDetails({ error: "x" }));
+  assert.equal(nh(nhRecord({}, "2"))[0].kind, "WORKS", "lanes still open");
+  assert.equal(nh(nhRecord({ cause: { causeType: "accident" } }, "1"))[0].kind, "ACCIDENT");
+  const months = { validity: { validityTimeSpecification: { overallStartTime: "2026-06-01T00:00:00Z", overallEndTime: "2027-06-01T00:00:00Z" } } };
+  assert.equal(nh(nhRecord({ ...months, generalPublicComment: [{ comment: "lane 1 closure" }] }))[0].kind, "WORKS", "months of lane works");
+  assert.equal(nh(nhRecord({ ...months, generalPublicComment: [{ comment: "carriageway closure, lane 1 and 2" }] }))[0].kind, "CLOSED");
+  assert.equal(nh(nhRecord({ validity: { validityStatus: "suspended" } })).length, 0);
+  assert.equal(nh(nhRecord({ generalPublicComment: [{ comment: "hardshoulder closure" }] }, "3")).length, 0);
+  assert.equal(nh(nhRecord({}, "0", "52.02 x")).length, 0, "no usable position");
+  for (const bad of [null, {}, { error: "x" }, []]) assert.throws(() => fromNh(bad));
+  assert.deepEqual(fromNh({ D2Payload: {} }), []);
 });
 
-test("boxes and tiles cover the whole line", () => {
-  assert.deepEqual(boxesFor([[51.9, -0.5], [52.1, 0.1]]).sort(), ["51,-1", "52,-1", "52,0"]);
-  assert.ok(tilesFor(route).every((t) => /^12\/\d+\/\d+$/.test(t)));
+test("TfL: shut both ways warns, one way is only shown", () => {
+  const item = (directions) => ({ id: "T1", category: "Works", location: "[A40] WESTERN AVENUE (W5)", startDateTime: "2027-01-07T20:00:00Z", endDateTime: "2027-01-08T05:00:00Z", currentUpdate: "Closed for works", point: "[-1.005,52.02]", streets: [{ name: "[A40] WESTERN AVENUE", closure: "Closed", directions, segments: [{ lineString: "[[-1.005,52.02],[-1.005,52.03]]" }] }] });
+  const [both] = fromTfl([item("Both directions")]);
+  assert.deepEqual([both.kind, both.road, both.place, both.line[0]], ["CLOSED", "A40", "WESTERN AVENUE", [52.02, -1.005]]);
+  assert.equal(fromTfl([item("One direction")])[0].kind, "LANES");
+  assert.equal(fromTfl([{ ...item(""), streets: [] }])[0].line.length, 1);
+  assert.throws(() => fromTfl({ message: "x" }));
+});
+
+test("a trip over midnight asks for both days", () => {
+  const at = (h) => Date.UTC(2027, 0, 7, h);
+  assert.deepEqual(daysOf({ startMs: at(22), endMs: at(29), planned: true }), ["2027-01-07", "2027-01-08"]);
+  assert.deepEqual(daysOf({ startMs: at(8), endMs: at(12), planned: true }), ["2027-01-07"]);
 });
 
 test("the roads of a route get their names", () => {
@@ -80,7 +136,8 @@ test("the roads of a route get their names", () => {
 
 const way = (id, feet = 16) => ({ id, plan: {}, drawn: { line: route, cuts: [], bad: [], roads: [{ road: "M1", from: 0 }], metres: 11_000, seconds: 900, feet, inches: 0 } });
 const shut = () => onRoute(route, [inc([[52.02, -1.005], [52.03, -1.005]], { road: "", startMs: night.startMs, endMs: night.startMs + 7 * H })]);
-const fine = { state: "ok", liveFailed: false, at: now, old: false };
+const all = { planned: false, live: false, london: false };
+const fine = { checking: false, missing: all, at: now, old: false };
 
 test("a closure on the saved route warns, on the panel too, and names the spare that is open", () => {
   const saved = { id: "r", name: "x", pick: "b", choices: [way("a"), way("b")] };
@@ -101,33 +158,43 @@ test("a spare drawn for a lower trailer is never offered, and an old route is no
   const low = { ...saved, pick: "a" };
   const report = watchReport(low, {}, now16, false, now);
   assert.match(watchVerdict(low, report, { ...fine, old: true }, now16).head, /DRAWN FOR 13'0"/);
-  for (const w of [{ ...fine, old: true }, { ...fine, state: "failed" }, { ...fine, state: "limit" }]) {
+  for (const w of [{ ...fine, old: true }, { ...fine, missing: { ...all, planned: true } }]) {
     assert.equal(watchLines(report, w)[0].road, "NO");
     assert.notEqual(watchVerdict(low, report, w, now16).tone, "ok");
   }
 });
 
-test("TomTom is asked for the planned closures once for all drivers", async () => {
-  const kv = new Map();
-  const store = {
-    getWithMetadata: async (k) => (kv.has(k) ? { value: new Response(kv.get(k).v).body, metadata: kv.get(k).m } : { value: null, metadata: null }),
-    put: async (k, v, o) => void kv.set(k, { v, m: o.metadata }),
-  };
-  const send = (path, code = "team") => onRequest({ env: { TEAM_CODE: "team", TOMTOM_KEY: "secret-key", TRAILERS: store }, request: new Request(`https://app/api/map/${path}`, { headers: { "x-team-code": code } }) });
+test("what could not be read is named, and a known closure still shows", () => {
+  const saved = { id: "r", name: "x", pick: "b", choices: [way("b")] };
+  const gap = { ...fine, missing: { ...all, planned: true, london: true } };
+  const hit = watchReport(saved, { b: shut() }, null, false, now);
+  const v = watchVerdict(saved, hit, gap, null);
+  assert.match(v.head, /M1 CLOSED/);
+  assert.match(v.sub, /NOT checked: planned closures, London/);
+  const none = watchReport(saved, {}, null, false, now);
+  assert.equal(watchVerdict(saved, none, { ...fine, missing: { ...all, live: true } }, null).tone, "warn");
+  assert.ok(watchLines(none, gap).some((l) => l.where === "LONDON NOT CHECKED"));
+});
+
+test("National Highways is asked by the server, with the key kept there", async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const env = { TEAM_CODE: "team", NH_KEY: "secret-key" };
+  const send = (path, code = "team", e = env) => onRequest({ env: e, request: new Request(`https://app/api/nh/${path}`, { headers: { "x-team-code": code } }) });
   const asked = [];
-  let answer = () => Response.json({ incidents: [] });
-  globalThis.fetch = async (u) => (asked.push(String(u)), answer());
-  for (const path of ["closures/52,-1", "live/12/2034/1350"]) assert.equal((await send(path, "wrong")).status, 401);
-  assert.equal((await send("closures/40,-1")).status, 400);
+  let answer = () => Response.json({ D2Payload: {} }, { headers: { "x-next": "https://x/closures?pageCursor=77" } });
+  globalThis.fetch = async (u, o) => (asked.push([new URL(u), o.headers]), answer());
+  assert.equal((await send("unplanned", "wrong")).status, 401);
+  assert.equal((await send("unplanned", "team", { TEAM_CODE: "team" })).status, 503);
+  for (const path of ["planned/2027-13-45", "planned/1999-01-01", "other", "unplanned?page=a%26b"]) assert.equal((await send(path)).status, 400, path);
   assert.equal(asked.length, 0);
-  for (let i = 0; i < 5; i++) assert.deepEqual(await (await send("closures/52,-1")).json(), { incidents: [] });
-  assert.equal(asked.length, 1);
-  assert.match(asked[0], /bbox=-1,52,0,53&/);
-  // Thirteen hours later it is asked again; without an answer the old list serves, with its own time.
-  const kept = kv.get("closures:52,-1");
-  kept.m.at -= 13 * H;
-  answer = () => new Response("no", { status: 503 });
-  const old = await send("closures/52,-1");
-  assert.deepEqual([old.status, Number(old.headers.get("x-checked-at")), asked.length], [200, kept.m.at, 2]);
-  assert.equal((await send("closures/51,-1")).status, 502);
+  const res = await send(`planned/${day}?page=5`);
+  assert.deepEqual([res.status, res.headers.get("x-next-page"), await res.json()], [200, "77", { D2Payload: {} }]);
+  const [url, headers] = asked[0];
+  assert.equal(headers["Ocp-Apim-Subscription-Key"], "secret-key");
+  assert.ok(!url.href.includes("secret-key"));
+  assert.deepEqual(["closureType", "startDateTime", "endDateTime", "pageCursor"].map((k) => url.searchParams.get(k)), ["planned", `${day}T00:00:00`, `${day}T23:59:59`, "5"]);
+  answer = () => new Response("no", { status: 429 });
+  assert.equal((await send("unplanned")).status, 429);
+  answer = () => new Response("no", { status: 401 });
+  assert.deepEqual(await (await send("unplanned")).json(), { error: "bad-key" });
 });

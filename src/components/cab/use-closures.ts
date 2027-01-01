@@ -1,87 +1,79 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SOON_MS, type Hit, type Incident, type TripWindow, boxesFor, forTrip, fromDetails, fromTile, onRoute, tilesFor } from "@/lib/cab/closures";
+import { type Hit, type Incident, type TripWindow, daysOf, forTrip, fromNh, fromTfl, inLondon, onRoute } from "@/lib/cab/closures";
 import type { RouteAnswer } from "@/lib/cab/truck-map";
 
-/** How often this phone asks. The Worker has one answer for all drivers and asks TomTom itself only twice a day. */
-const PLANNED_MS = 2 * 60 * 60_000;
-const LIVE_MS = 20 * 60_000;
+const LIVE_MS = 5 * 60_000;
+const PLANNED_MS = 60 * 60_000;
 /** After a failure. */
 const AGAIN_MS = 2 * 60_000;
-const MOST_TILES = 160;
+const MOST_PAGES = 12;
 
-/** `at`: when this phone asked. `made`: when TomTom was asked. */
 type Kept = { at: number; made: number; items: Incident[] };
 const kept = new Map<string, Kept>();
 
-async function get(path: string, team: string, maxAge: number, read: (r: Response) => Promise<Incident[]>): Promise<Kept> {
-  const old = kept.get(path);
+async function read(name: string, maxAge: number, load: () => Promise<Omit<Kept, "at">>): Promise<Kept> {
+  const old = kept.get(name);
   if (old && Date.now() - old.at < maxAge) return old;
-  const res = await fetch(`/api/map/${path}`, { headers: { "X-Team-Code": team }, signal: AbortSignal.timeout(25_000) });
-  if (!res.ok) throw new Error(res.status === 429 ? "limit" : "failed");
-  const next = { at: Date.now(), made: Number(res.headers.get("X-Checked-At")) || Date.now(), items: await read(res) };
-  kept.set(path, next);
+  const next = { at: Date.now(), ...(await load()) };
+  kept.set(name, next);
   return next;
 }
 
-export type Closures = {
-  /** Whether the planned closures of every part of every line are known. Without that an empty list means nothing. */
-  state: "checking" | "ok" | "failed" | "limit";
-  /** Fresh accidents could not be read. */
-  liveFailed: boolean;
-  at: number;
-  hits: Record<string, Hit[]>;
-};
+/** Every page, or an error: half a list must not look like a whole one. */
+async function nationalHighways(path: string, team: string) {
+  const items: Incident[] = [];
+  let made = Date.now();
+  let page = "";
+  for (let n = 0; n < MOST_PAGES; n++) {
+    const res = await fetch(`/api/nh/${path}${page ? `?page=${page}` : ""}`, { headers: { "X-Team-Code": team }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error("nh");
+    items.push(...fromNh(await res.json()));
+    made = Math.min(made, Number(res.headers.get("X-Checked-At")) || made);
+    const next = res.headers.get("X-Next-Page") ?? "";
+    if (!next || next === page) return { made, items };
+    page = next;
+  }
+  throw new Error("too long");
+}
 
-export function useClosures(team: string, lines: { id: string; drawn: RouteAnswer; live: boolean }[], window: TripWindow, nowMs: number): Closures & { again: () => void } {
-  const [raw, setRaw] = useState<{ state: Closures["state"]; liveFailed: boolean; at: number; key: string; items: Incident[] }>({ state: "checking", liveFailed: false, at: 0, key: "", items: [] });
+async function london() {
+  const res = await fetch("https://api.tfl.gov.uk/Road/all/Disruption", { signal: AbortSignal.timeout(25_000) });
+  if (!res.ok) throw new Error("tfl");
+  return { made: Date.now(), items: fromTfl(await res.json()) };
+}
+
+/** What could not be read. Without it an empty list means nothing. */
+export type Missing = { planned: boolean; live: boolean; london: boolean };
+const ALL: Missing = { planned: true, live: true, london: true };
+
+export type Closures = { checking: boolean; missing: Missing; at: number; hits: Record<string, Hit[]> };
+
+/** Watches the saved lines. TomTom has no part in it: it only draws. */
+export function useClosures(team: string, lines: { id: string; drawn: RouteAnswer }[], window: TripWindow, nowMs: number): Closures & { again: () => void } {
+  const [raw, setRaw] = useState<{ key: string; missing: Missing; at: number; items: Incident[] }>({ key: "", missing: ALL, at: 0, items: [] });
   const [tick, setTick] = useState(0);
-  const boxes = useMemo(() => [...new Set(lines.flatMap((l) => boxesFor(l.drawn.line)))].sort(), [lines]);
-  const tiles = useMemo(() => [...new Set(lines.flatMap((l) => (l.live ? tilesFor(l.drawn.line) : [])))].sort(), [lines]);
-  // Accidents of now say nothing about a trip that starts later.
-  const soon = window.startMs - nowMs < SOON_MS;
-  const key = boxes.join(" ") + tiles.join(" ");
+  const days = daysOf(window).join(" ");
+  const inTown = useMemo(() => lines.some((l) => l.drawn.line.some(inLondon)), [lines]);
+  const key = lines.length ? `${days}|${inTown}` : "";
   const turn = useRef(0);
 
   useEffect(() => {
-    if (!boxes.length || !team) return;
+    if (!key || !team) return;
     const mine = ++turn.current;
     let wait: ReturnType<typeof setTimeout>;
     const check = async () => {
       if (document.visibilityState !== "visible") return;
-      let state: Closures["state"] = "ok";
-      const planned = await Promise.allSettled(boxes.map((b) => get(`closures/${b}`, team, PLANNED_MS, async (r) => fromDetails(await r.json()))));
-      const items: Incident[] = [];
-      let at = Date.now();
-      for (const p of planned) {
-        if (p.status === "fulfilled") {
-          items.push(...p.value.items);
-          at = Math.min(at, p.value.made);
-        } else state = (p.reason as Error).message === "limit" ? "limit" : "failed";
-      }
+      const jobs = [
+        read("live", LIVE_MS, () => nationalHighways("unplanned", team)),
+        inTown ? read("london", LIVE_MS, london) : Promise.resolve(null),
+        ...days.split(" ").map((d) => read(d, PLANNED_MS, () => nationalHighways(`planned/${d}`, team))),
+      ];
+      const [live, town, ...planned] = await Promise.allSettled(jobs);
       if (mine !== turn.current) return;
-      setRaw({ state, liveFailed: false, at, key, items });
-      if (!soon) {
-        wait = setTimeout(() => void check(), state === "ok" ? 60_000 : AGAIN_MS);
-        return;
-      }
-      let liveFailed = tiles.length > MOST_TILES;
-      const queue = liveFailed ? [] : [...tiles];
-      const fresh: Incident[] = [];
-      await Promise.all(
-        Array.from({ length: 4 }, async () => {
-          for (let t = queue.shift(); t; t = queue.shift()) {
-            const name = t;
-            try {
-              fresh.push(...(await get(`live/${name}`, team, LIVE_MS, async (r) => fromTile(await r.arrayBuffer(), name))).items);
-            } catch {
-              liveFailed = true;
-            }
-          }
-        }),
-      );
-      if (mine !== turn.current) return;
-      setRaw({ state, liveFailed, at, key, items: [...items, ...fresh] });
-      wait = setTimeout(() => void check(), state === "ok" && !liveFailed ? 60_000 : AGAIN_MS);
+      const missing = { live: live.status === "rejected", london: town.status === "rejected", planned: planned.some((p) => p.status === "rejected") };
+      const got = [live, town, ...planned].flatMap((p) => (p.status === "fulfilled" && p.value ? [p.value] : []));
+      setRaw({ key, missing, at: Math.min(Date.now(), ...got.map((g) => g.made)), items: got.flatMap((g) => g.items) });
+      wait = setTimeout(() => void check(), missing.live || missing.london || missing.planned ? AGAIN_MS : 60_000);
     };
     void check();
     const back = () => {
@@ -94,14 +86,14 @@ export function useClosures(team: string, lines: { id: string; drawn: RouteAnswe
       clearTimeout(wait);
       document.removeEventListener("visibilitychange", back);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, team, tick, soon]);
+  }, [key, days, inTown, team, tick]);
 
-  const placed = useMemo(() => lines.map((l) => ({ id: l.id, hits: raw.key === key ? onRoute(l.drawn.line, raw.items) : [] })), [lines, raw, key]);
+  const ready = raw.key === key;
+  const placed = useMemo(() => lines.map((l) => ({ id: l.id, hits: ready ? onRoute(l.drawn.line, raw.items) : [] })), [lines, raw, ready]);
   const hits = useMemo(
     () => Object.fromEntries(placed.map((p) => [p.id, forTrip(p.hits, window, nowMs)])),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [placed, window.startMs, window.endMs, nowMs],
   );
-  return { state: raw.key === key ? raw.state : "checking", liveFailed: raw.liveFailed, at: raw.at, hits, again: () => setTick((n) => n + 1) };
+  return { checking: !ready, missing: ready ? raw.missing : ALL, at: raw.at, hits, again: () => setTick((n) => n + 1) };
 }

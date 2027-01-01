@@ -29,19 +29,19 @@ export function roadNames(roads: RoadPart[] | undefined, metres: number): string
 const roadAt = (roads: RoadPart[] | undefined, metres: number) => roads?.filter((r) => r.from <= metres).at(-1)?.road ?? "";
 
 const miles = (m: number) => `${Math.max(0, Math.round(m / 1609.344))} mi`;
-const WORDS: Record<Incident["kind"], string> = { CLOSED: "Closed", ACCIDENT: "Accident", LANES: "Lane closed", WORKS: "Roadworks", BREAKDOWN: "Broken-down vehicle", QUEUE: "Queue" };
+const WORDS: Record<Incident["kind"], string> = { CLOSED: "Closed", ACCIDENT: "Accident", LANES: "Lane closed", WORKS: "Roadworks", BREAKDOWN: "Broken-down vehicle" };
 
 function eventOf(h: OnRoute, c: Choice, nowMs: number): RoadEvent {
   const road = h.road || roadAt(c.drawn.roads, h.from) || "ROAD";
   const ahead = h.startMs !== undefined && h.startMs > nowMs;
   return {
-    id: `tt-${h.kind}-${road}-${h.startMs ?? ""}-${Math.round(h.from / 200)}`,
+    id: `${h.src}-${h.kind}-${road}-${h.startMs ?? ""}-${Math.round(h.from / 200)}`,
     road,
     closure: h.kind === "CLOSED",
     kind: h.kind === "CLOSED" || h.kind === "ACCIDENT" ? h.kind : "DELAY",
     severity: ahead && h.kind !== "CLOSED" ? "Planned" : "",
     where: hoursText(h, nowMs),
-    detail: `${WORDS[h.kind]}, ${miles(h.from)} from the start.`,
+    detail: `${WORDS[h.kind]}${h.place ? `, ${h.place}` : ""}, ${miles(h.from)} from the start. ${h.src === "NH" ? "National Highways" : "TfL"}: ${h.text}`.slice(0, 260),
     startMs: h.startMs,
     endMs: h.endMs,
   };
@@ -72,13 +72,14 @@ export function watchReport(route: SavedRoute, hits: Record<string, OnRoute[]>, 
   return { variants, pick: clear < 0 ? fewest : clear, allBlocked: clear < 0, off: [] };
 }
 
-export type WatchState = { state: "checking" | "ok" | "failed" | "limit"; liveFailed: boolean; at: number; old: boolean };
+export type WatchState = { checking: boolean; missing: { planned: boolean; live: boolean; london: boolean }; at: number; old: boolean };
 
 export function watchLines(report: Report, w: WatchState): PanelLine[] {
   const extra: PanelLine[] = [];
   if (w.old) extra.push({ road: "NO", text: "ROUTE", where: "DRAWN FOR LOWER TRAILER" });
-  if (w.state !== "ok") extra.push({ road: "NO", text: "DATA", where: "CLOSURES NOT CHECKED" });
-  else if (w.liveFailed) extra.push({ road: "LIVE", text: "NO DATA", where: "ACCIDENTS NOT CHECKED" });
+  if (w.checking || w.missing.planned) extra.push({ road: "NO", text: "DATA", where: "CLOSURES NOT CHECKED" });
+  else if (w.missing.live) extra.push({ road: "LIVE", text: "NO DATA", where: "ACCIDENTS NOT CHECKED" });
+  if (!w.checking && w.missing.london) extra.push({ road: "TFL", text: "NO DATA", where: "LONDON NOT CHECKED" });
   // The panel stays with the way the driver chose: first what is shut on it, then the spare that is open.
   const [main] = report.variants;
   const lines = panelLines({ variants: [main], pick: 0, allBlocked: false, off: [] }, fitWhere, extra);
@@ -92,21 +93,16 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour: "
 export function watchVerdict(route: SavedRoute, report: Report, w: WatchState, now: Height | null): { tone: "idle" | "ok" | "warn" | "hot"; head: string; sub: string } {
   const main = report.variants[0];
   const drawn = (route.choices.find((c) => c.id === main.variant.id) ?? route.choices[0]).drawn;
-  const more = [
-    w.state === "ok" ? `Planned closures as of ${clock(w.at)}.` : "",
-    w.liveFailed ? "Fresh accidents NOT checked." : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const gaps = [w.missing.planned ? "planned closures" : "", w.missing.live ? "accidents" : "", w.missing.london ? "London" : ""].filter(Boolean).join(", ");
+  const more = gaps ? `NOT checked: ${gaps}.` : `Checked ${clock(w.at)}.`;
   if (w.old && now) return { tone: "hot", head: `DRAWN FOR ${feetText(inchesOf(drawn))}`, sub: `Your trailer is ${feetText(inchesOf(now))}. Open the map to draw it again.` };
-  if (w.state === "checking") return { tone: "idle", head: "CHECKING\u2026", sub: "" };
-  if (w.state === "failed") return { tone: "hot", head: "CLOSURES NOT CHECKED", sub: "No answer. Check the signal." };
-  if (w.state === "limit") return { tone: "hot", head: "CLOSURES NOT CHECKED", sub: "This month's free allowance is used up." };
+  if (w.checking) return { tone: "idle", head: "CHECKING\u2026", sub: "" };
   const first = main.serious[0]?.event;
   if (first) {
     const rest = main.serious.length - 1;
     const spare = report.allBlocked ? (report.variants.length > 1 ? "Every saved way is affected." : "No spare saved. Draw one on the map.") : `${report.variants[report.pick].variant.name} has no known closure.`;
     return { tone: "hot", head: `${first.road} ${first.kind} ${first.where}`, sub: `${rest ? `And ${rest} more. ` : ""}${spare} ${more}`.trim() };
   }
-  return { tone: w.liveFailed ? "warn" : "ok", head: "NO KNOWN CLOSURE", sub: `${more} Not an all-clear.`.trim() };
+  if (w.missing.planned) return { tone: "hot", head: "CLOSURES NOT CHECKED", sub: `No answer. ${more}` };
+  return { tone: gaps ? "warn" : "ok", head: "NO KNOWN CLOSURE", sub: `${more} Motorways, main A roads and London only. Not an all-clear.` };
 }

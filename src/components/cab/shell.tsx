@@ -1341,10 +1341,10 @@ export function CabApp() {
   const appFeed = linkStatus === "on" && panelReady && (!fw || fwAtLeast(fw, FW_APP_FEED));
   const feedBody = useMemo(() => {
     if (roadsAt === "--") return "";
-    const ok = watch ? (watch.feed.closures ? 1 : 0) : feed ? (feed.live || feed.closures || feed.tfl ? 1 : 0) : 0;
+    const ok = watch ? (watch.feed.closures || watch.feed.live ? 1 : 0) : feed ? (feed.live || feed.closures || feed.tfl ? 1 : 0) : 0;
     const serious = [...new Set(report.variants.flatMap((v) => v.serious.map((h) => h.event.id)))].slice(0, 20);
     return JSON.stringify({ feed: { ok, lines: lines.slice(0, 6), updated: roadsAt, serious } });
-  }, [lines, roadsAt, feed, report, watch?.feed.closures]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lines, roadsAt, feed, report, watch?.feed.closures, watch?.feed.live]); // eslint-disable-line react-hooks/exhaustive-deps
   const wxBody = wx?.raw ? JSON.stringify({ wx: { ...wx.raw, name: wx.place || "", upd: wx.upd } }) : "";
   // The same forecast fetched again is not news, except when "in 1 hour" moves on to the next full hour.
   const wxSig = wx?.raw ? JSON.stringify([wx.raw, wx.place, wxWindows(wx).next?.time]) : "";
@@ -1901,7 +1901,7 @@ export function CabApp() {
                 <>
                   <LeaveAt leaveMs={saved.leaveMs ?? null} planned={watch.when.planned} endMs={watch.when.endMs} onChange={(leaveMs) => setSaved((s) => ({ ...s, leaveMs }))} />
                   <MapWatchSheet watch={watch} now={sent} onPick={pickWay} onMap={() => openMap(watching)} />
-                  {watch.state.state === "failed" ? (
+                  {!watch.state.checking && Object.values(watch.state.missing).some(Boolean) ? (
                     <button type="button" className="solid" onClick={watch.closures.again}>
                       Try again
                     </button>

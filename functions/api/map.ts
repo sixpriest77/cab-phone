@@ -1,6 +1,7 @@
 import { sameCode } from "./trailers.ts";
 import { validHeight } from "../../src/lib/cab/shared.ts";
 import { type Limit, type Pt, type RoadPart, type RouteAnswer, feetText, whyBad } from "../../src/lib/cab/truck-map.ts";
+import { inLondon } from "../../src/lib/cab/closures.ts";
 import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 
@@ -9,15 +10,9 @@ import { PbfReader } from "pbf";
  *   GET  /api/map/tile/{z}/{x}/{y}                    -> vector tile with truck restrictions
  *   GET  /api/map/search?q=                           -> { places }
  *   POST /api/map/route { points, feet, inches }      -> RouteAnswer
- *   GET  /api/map/closures/{lat},{lon}                -> TomTom incidents in that one degree box, now and planned
- *   GET  /api/map/live/{z}/{x}/{y}                    -> vector tile with the incidents of now
  * All need the X-Team-Code header, so a stranger cannot use up the free monthly allowance.
  */
-type Store = {
-  getWithMetadata: (k: string, o: { type: "stream" }) => Promise<{ value: ReadableStream | null; metadata: unknown }>;
-  put: (k: string, v: ArrayBuffer, o: { expirationTtl: number; metadata: { at: number } }) => Promise<void>;
-};
-type Env = { TEAM_CODE?: string; TOMTOM_KEY?: string; TRAILERS?: Store };
+type Env = { TEAM_CODE?: string; TOMTOM_KEY?: string };
 type Ctx = { request: Request; env: Env; waitUntil?: (p: Promise<unknown>) => void };
 
 const HOST = "https://api.tomtom.com";
@@ -49,15 +44,15 @@ async function tile(path: string, key: string, waitUntil: Ctx["waitUntil"]) {
   return shared(url, key, waitUntil, "application/x-protobuf");
 }
 
-/** One answer for all drivers: kept at Cloudflare for `seconds`, or as long as TomTom says. */
-async function shared(url: string, key: string, waitUntil: Ctx["waitUntil"], type: string, seconds?: number) {
+/** One answer for all drivers: kept at Cloudflare as long as TomTom says. */
+async function shared(url: string, key: string, waitUntil: Ctx["waitUntil"], type: string) {
   const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
   const kept = await cache?.match(url);
   if (kept) return kept;
   const res = await ask(`${url}&key=${encodeURIComponent(key)}`);
   if (!res.ok) return reply({ error: res.status === 429 ? "limit" : "tile" }, res.status === 429 ? 429 : 502);
   const out = new Response(await res.arrayBuffer(), {
-    headers: { "Content-Type": type, "Cache-Control": seconds ? `max-age=${seconds}` : (res.headers.get("cache-control") ?? "max-age=3600") },
+    headers: { "Content-Type": type, "Cache-Control": res.headers.get("cache-control") ?? "max-age=3600" },
   });
   if (cache) {
     const put = cache.put(url, out.clone()).catch(() => undefined);
@@ -65,45 +60,6 @@ async function shared(url: string, key: string, waitUntil: Ctx["waitUntil"], typ
     else await put;
   }
   return out;
-}
-
-const FIELDS = "{incidents{geometry{type,coordinates},properties{iconCategory,startTime,endTime,roadNumbers}}}";
-
-/** TomTom allows only 2,500 of these a month. About 35 boxes cover England and Wales; each is asked for at most twice a
- *  day, whatever the number of drivers, and kept in the shared storage for all of them. */
-const PLANNED_MS = 12 * 3_600_000;
-/** When TomTom does not answer, an older list still serves this long; the phone shows its time. */
-const OLD_S = 24 * 3600;
-
-async function closures(path: string, key: string, store: Store | undefined, waitUntil: Ctx["waitUntil"]) {
-  const m = /^(\d{2}),(-?\d)$/.exec(path);
-  const [lat, lon] = m ? [Number(m[1]), Number(m[2])] : [0, 0];
-  if (lat < 49 || lat > 60 || lon < -9 || lon > 2) return reply({ error: "bad-box" }, 400);
-  const url =
-    `${HOST}/traffic/services/5/incidentDetails?bbox=${lon},${lat},${lon + 1},${lat + 1}&fields=${encodeURIComponent(FIELDS)}` +
-    `&language=en-GB&timeValidityFilter=present,future&categoryFilter=1,7,8,9,14`;
-  const name = `closures:${path}`;
-  const answer = (body: BodyInit, at: number) => new Response(body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Checked-At": String(at) } });
-  const kept = await store?.getWithMetadata(name, { type: "stream" }).catch(() => null);
-  const at = Number((kept?.metadata as { at?: number } | null)?.at ?? 0);
-  if (kept?.value && Date.now() - at < PLANNED_MS) return answer(kept.value, at);
-  const res = await ask(`${url}&key=${encodeURIComponent(key)}`).catch(() => null);
-  if (!res?.ok) return kept?.value ? answer(kept.value, at) : reply({ error: res?.status === 429 ? "limit" : "closures" }, res?.status === 429 ? 429 : 502);
-  await kept?.value?.cancel();
-  const body = await res.arrayBuffer();
-  const fresh = Date.now();
-  if (store) {
-    const put = store.put(name, body, { expirationTtl: OLD_S, metadata: { at: fresh } }).catch(() => undefined);
-    if (waitUntil) waitUntil(put);
-    else await put;
-  }
-  return answer(body, fresh);
-}
-
-function live(path: string, key: string, waitUntil: Ctx["waitUntil"]) {
-  const m = /^12\/(\d{1,4})\/(\d{1,4})$/.exec(path);
-  if (!m || Number(m[1]) > 4095 || Number(m[2]) > 4095) return reply({ error: "bad-tile" }, 400);
-  return shared(`${HOST}/traffic/map/4/tile/incidents/${path}.pbf?t=-1&tags=%5Bicon_category,delay%5D`, key, waitUntil, "application/x-protobuf", 19 * 60);
 }
 
 /** More than this many tiles for the reasons of one route: left unexplained, and red. */
@@ -115,13 +71,11 @@ function tileOf([lat, lon]: Pt): string {
   return `${Z}/${Math.floor(((lon + 180) / 360) * n)}/${Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n)}`;
 }
 
-/** London Lorry Control: over 18 t at night. Roughly the Greater London boundary. */
-const inLondon = ([lat, lon]: Pt) => lat > 51.28 && lat < 51.7 && lon > -0.52 && lon < 0.34;
-
 export function limitFrom(p: Record<string, unknown>, line: Pt[]): Limit | null {
   if (p.max_height !== undefined && String(p.max_height_unit) === "9") return { text: `${feetText(Number(p.max_height))} bridge`, low: Number(p.max_height), line };
   if (p.no_entry_icon) return { text: "no trucks sign", line };
   const when = p.max_weight_period;
+  // London Lorry Control: over 18 t at night.
   if (p.max_weight) return { text: `${p.max_weight} t${when ? `, ${when}` : ""}`, night: String(p.max_weight) === "18" && !!when && line.every(inLondon), line };
   if (p.max_width || p.max_length) return { text: p.max_width ? "width limit" : "length limit", line };
   return null;
@@ -257,8 +211,6 @@ export const onRequest = async ({ request, env, waitUntil }: Ctx) => {
   const path = url.pathname.replace(/^\/api\/map\//, "");
   try {
     if (request.method === "GET" && path.startsWith("tile/")) return await tile(path.slice(5), key, waitUntil);
-    if (request.method === "GET" && path.startsWith("closures/")) return await closures(decodeURIComponent(path.slice(9)), key, env.TRAILERS, waitUntil);
-    if (request.method === "GET" && path.startsWith("live/")) return await live(path.slice(5), key, waitUntil);
     if (request.method === "GET" && path === "search") return await search(url.searchParams.get("q") ?? "", key);
     if (request.method === "POST" && path === "route") return await route(request, key, waitUntil);
   } catch {

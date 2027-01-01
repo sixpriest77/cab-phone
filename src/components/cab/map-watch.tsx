@@ -12,16 +12,15 @@ const SAME_MS = 30 * 60_000;
 export function useMapWatch(o: { routes: SavedRoute[]; journeyId: string; team: string; now: Height | null; /** When the driver leaves; null for now. */ leaveMs: number | null; onlySerious: boolean; nowMs: number }) {
   const route = o.journeyId.startsWith(MAP_ID) ? o.routes.find((r) => MAP_ID + r.id === o.journeyId) : undefined;
   const chosen = route && (route.choices.find((c) => c.id === route.pick) ?? route.choices[0]);
-  // Fresh accidents only for the way that is driven: that allowance grows with every mile.
-  const lines = useMemo(() => route?.choices.map((c) => ({ id: c.id, drawn: c.drawn, live: c === chosen })) ?? [], [route, chosen]);
+  const lines = useMemo(() => route?.choices.map((c) => ({ id: c.id, drawn: c.drawn })) ?? [], [route]);
   const when = tripFrom(o.leaveMs, chosen?.drawn.seconds ?? 0, o.nowMs);
   const closures = useClosures(o.team, lines, when, o.nowMs);
   const old = !!chosen && !!o.now && tooLowFor(chosen.drawn, o.now);
   const report = useMemo(() => (route ? watchReport(route, closures.hits, o.now, o.onlySerious, o.nowMs) : null), [route, closures.hits, o.now, o.onlySerious, o.nowMs]);
-  const state = { state: o.team ? closures.state : ("failed" as const), liveFailed: closures.liveFailed, at: closures.at, old };
+  const state = { checking: !!o.team && closures.checking, missing: closures.missing, at: closures.at, old };
   const panel = report ? watchLines(report, state) : [];
 
-  const sig = route && state.state !== "checking" ? JSON.stringify([route.id, chosen?.id, panel]) : "";
+  const sig = route && !state.checking ? JSON.stringify([route.id, chosen?.id, panel]) : "";
   const last = useRef({ sig: "", at: 0 });
   const [updated, setUpdated] = useState("--");
   useEffect(() => {
@@ -32,7 +31,7 @@ export function useMapWatch(o: { routes: SavedRoute[]; journeyId: string; team: 
   }, [sig, o.nowMs]);
 
   if (!route || !report) return null;
-  return { route, chosen: chosen!, when, report, lines: panel, updated, state, closures, verdict: watchVerdict(route, report, state, o.now), feed: { live: true, closures: state.state === "ok", tfl: false } };
+  return { route, chosen: chosen!, when, report, lines: panel, updated, state, closures, verdict: watchVerdict(route, report, state, o.now), feed: { live: !state.missing.live, closures: !state.missing.planned, tfl: !state.missing.london } };
 }
 export type MapWatch = NonNullable<ReturnType<typeof useMapWatch>>;
 
@@ -78,7 +77,7 @@ export function LeaveAt({ leaveMs, planned, endMs, onChange }: { leaveMs: number
 /** The picked route: its roads, what is shut, and the spares. */
 export function MapWatchSheet({ watch: w, now, onPick, onMap }: { watch: MapWatch; now: Height | null; onPick: (choice: string) => void; onMap: () => void }) {
   const names = roadNames(w.chosen.drawn.roads, w.chosen.drawn.metres);
-  const ready = w.state.state === "ok";
+  const ready = !w.state.checking && !w.state.missing.planned;
   const shown = w.report.variants[0];
   return (
     <>
@@ -117,7 +116,7 @@ export function MapWatchSheet({ watch: w, now, onPick, onMap }: { watch: MapWatc
           <p>{h.event.detail}</p>
         </article>
       ))}
-      <p className="fine">Not every closure is listed. The road sign decides.</p>
+      <p className="fine">National Highways and TfL. Other roads are not watched. The road sign decides.</p>
     </>
   );
 }
