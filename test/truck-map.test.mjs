@@ -304,11 +304,11 @@ test("a truck limit in the middle of a way counts, at its ends or for a few metr
   assert.deepEqual(withAll({ ...a, bad: [[42, 48]], why: [{ text: "", night: false }] }, { bad: [[40, 50]], why: [t("7.5 t")] }).why.map((w) => w.text), ["7.5 t"]);
 });
 
-test("the planner is asked for a night, where drawn parts are not", async () => {
+test("the planner is asked for noon, where drawn parts are not", async () => {
   const asked = [];
   globalThis.fetch = async (u) => (asked.push(String(u)), Response.json(answer));
   await draw({ points: [ends[0], [52.03, -1], [52.06, -1], ends[1]], free: [1], feet: 16, inches: 0 });
-  assert.deepEqual(asked.filter((u) => u.includes("calculateRoute")).map((u) => /departAt=\d{4}-\d\d-\d\dT02:00:00/.test(u)), [true, false, true]);
+  assert.deepEqual(asked.filter((u) => u.includes("calculateRoute")).map((u) => /departAt=\d{4}-\d\d-\d\dT12:00:00/.test(u)), [true, false, true]);
 });
 
 test("with one good way only, it is left at another place, and a much slower way is no choice", async () => {

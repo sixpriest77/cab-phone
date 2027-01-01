@@ -123,10 +123,11 @@ function pointsFrom(value: unknown): Pt[] | null {
 type Answer = { routes?: TomTomRoute[]; detailedError?: { code?: string } };
 
 /**
- * Two at night, UK time, at least a day ahead. TomTom keeps to the limits of the hour it plans for, and a saved route is
- * driven at night too, when more roads are shut to trucks.
+ * Noon, UK time, at least a day ahead. With a depot inside a night limit TomTom finds no lawful way at night, and then
+ * drops every rule: through the City, and through the areas to avoid. So it plans by day and the phone checks the night
+ * limits on the way itself.
  */
-const nextNight = () => `${new Date(Date.now() + 36 * 3_600_000).toISOString().slice(0, 10)}T02:00:00`;
+const nextNoon = () => `${new Date(Date.now() + 36 * 3_600_000).toISOString().slice(0, 10)}T12:00:00`;
 
 type More = { others?: number; avoid?: Box[] };
 
@@ -136,7 +137,7 @@ export async function oneRoute(points: Pt[], metres: number, free: boolean, head
     `${HOST}/routing/1/calculateRoute/${points.map((p) => p.map((n) => n.toFixed(5)).join(",")).join(":")}/json?key=${encodeURIComponent(key)}` +
     `&travelMode=truck&vehicleHeight=${metres}${free ? "" : `&${TRUCK}&vehicleLength=16.5&vehicleCommercial=true`}&traffic=false&sectionType=travelMode` +
     (heading === null ? "" : `&vehicleHeading=${heading}`) +
-    (free ? "" : `&departAt=${nextNight()}`) +
+    (free ? "" : `&departAt=${nextNoon()}`) +
     (more.others ? `&maxAlternatives=${more.others}` : "");
   const corner = (latitude: number, longitude: number) => ({ latitude, longitude });
   const init = more.avoid?.length
