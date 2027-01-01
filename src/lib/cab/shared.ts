@@ -32,12 +32,15 @@ export function sharedId(value: unknown): string {
     .slice(0, 10);
 }
 
-/** Feet 13 to 16, inches 0 to 11; anything else is refused, not clamped, so a typo cannot become a height. */
-export function validHeight(feet: unknown, inches: unknown): { feet: number; inches: number } | null {
+/** A trailer starts at 13 feet, a truck without one can be lower. */
+export const TRUCK_MIN = 10;
+
+/** Feet 13 to 16 (trucks: from TRUCK_MIN), inches 0 to 11; anything else is refused, not clamped, so a typo cannot become a height. */
+export function validHeight(feet: unknown, inches: unknown, min = 13): { feet: number; inches: number } | null {
   const f = Number(feet);
   const i = Number(inches);
   if (!Number.isInteger(f) || !Number.isInteger(i)) return null;
-  if (f < 13 || f > 16 || i < 0 || i > 11) return null;
+  if (f < min || f > 16 || i < 0 || i > 11) return null;
   return { feet: f, inches: i };
 }
 

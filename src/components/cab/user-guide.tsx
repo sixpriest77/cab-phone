@@ -35,6 +35,7 @@ export const CHAPTERS: { title: string; lead: string; steps: Step[] }[] = [
       "Type the number of the trailer. If the app knows it, the height appears by itself.",
       "If it is a new trailer, read the height on the trailer's own sign and choose it: first the feet, then the inches. 13'10\" means 13 feet 10 inches.",
       "Without a trailer tap [No trailer]. The panel then shows SOLO and the height of the truck.",
+      "The app remembers the height of each truck by its registration. To correct it: [Settings] [Truck height].",
       "Press [OK]. The panel changes only now.",
       "Look at the panel: is the number right, and is the height the same as on the trailer's sign? Only then drive off.",
     ],

@@ -1,13 +1,16 @@
+import { TRUCK_MIN } from "@/lib/cab/shared";
 import { makeRoom } from "@/components/cab/keypad";
-/** Feet 13 to 16, inches 0 to 11. */
-export function clampHeight(feet: number, inches: number) {
-  const f = Number.isFinite(feet) ? Math.round(feet) : 13;
+/** Feet 13 to 16 (trucks: from TRUCK_MIN), inches 0 to 11. */
+export function clampHeight(feet: number, inches: number, min = 13) {
+  const f = Number.isFinite(feet) ? Math.round(feet) : min;
   const i = Number.isFinite(inches) ? Math.round(inches) : 0;
-  const total = Math.min(16 * 12 + 11, Math.max(13 * 12, f * 12 + i));
+  const total = Math.min(16 * 12 + 11, Math.max(min * 12, f * 12 + i));
   return { feet: Math.floor(total / 12), inches: total % 12 };
 }
 
 const FEET = [13, 14, 15, 16];
+/** The usual ones of a truck alone stay in sight, from the lowest up. */
+const TRUCK_FEET = [TRUCK_MIN, 11, 12, 13, 14, 15, 16];
 const INCHES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 /** Tap chips instead of scroll wheels: nothing changes by an accidental swipe.
@@ -16,6 +19,7 @@ export function HeightChips({
   feet,
   inches,
   locked,
+  truck = false,
   onFeet,
   onInches,
 }: {
@@ -23,6 +27,8 @@ export function HeightChips({
   feet: number | null;
   inches: number | null;
   locked: boolean;
+  /** A truck without a trailer: can be lower than 13 feet. */
+  truck?: boolean;
   onFeet: (n: number) => void;
   onInches: (n: number) => void;
 }) {
@@ -31,7 +37,7 @@ export function HeightChips({
       <div className="field">
         <label>Feet</label>
         <div className="chips">
-          {FEET.map((n) => (
+          {(truck ? TRUCK_FEET : FEET).map((n) => (
             <button
               key={n}
               type="button"

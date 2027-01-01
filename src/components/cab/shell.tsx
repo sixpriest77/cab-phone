@@ -9,7 +9,10 @@ import { type Wx, fetchWx } from "@/lib/cab/weather";
 import { type Loc, cleanLoc, currentPosition, mayLocate, metresBetween, placeName, SAME_PLACE_M } from "@/lib/cab/location";
 import { Keypad, closePad, pad } from "@/components/cab/keypad";
 import { type Echo, PAGE_KIND, PING, PanelLink } from "@/lib/cab/panel-link";
-import { MAX_SHARED, validHeight } from "@/lib/cab/shared";
+import { MAX_SHARED, TRUCK_MIN, validHeight } from "@/lib/cab/shared";
+import { TruckPage, truckText } from "@/components/cab/truck-page";
+import { useTruckHeights } from "@/components/cab/use-truck";
+import { setTruckHeight, showReg, unitOf } from "@/lib/cab/shift-log";
 import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { takeShared } from "@/lib/cab/card-file";
 import { GUIDE_STEPS, type GuideStep, type Phone, SetupGuide, fromIcon, hasBluetooth, panelCode, thisPhone } from "@/components/cab/setup-guide";
@@ -32,6 +35,7 @@ import {
   fwAtLeast,
   FW_QUEUES,
   FW_LIGHT,
+  FW_LOW,
   LIGHT_START,
   type Light,
   lightBody,
@@ -69,8 +73,6 @@ type Saved = {
   /** Known trailers by ID, upper case. Edited only in Settings. */
   trailers: Record<string, Spec>;
   sent: Sent | null;
-  /** Height of the truck with no trailer (tractor only). */
-  tractor: Spec;
   /** Where the weather is for. */
   loc: Loc | null;
   /** Keep the phone screen on while the app is open. */
@@ -96,7 +98,6 @@ type Saved = {
 const DEFAULTS: Saved = {
   trailers: {},
   sent: null,
-  tractor: { feet: 13, inches: 1 },
   loc: null,
   awake: true,
   pair: null,
@@ -212,7 +213,7 @@ function cleanSent(value: unknown): Sent | null {
   const s = value as Partial<Sent> | null | undefined;
   if (!s || typeof s !== "object") return null;
   if (typeof s.feet !== "number" || typeof s.inches !== "number") return null;
-  return { ...clampHeight(s.feet, s.inches), trailer: trailerId(String(s.trailer ?? "")), fromList: s.fromList === true };
+  return { ...clampHeight(s.feet, s.inches, TRUCK_MIN), trailer: trailerId(String(s.trailer ?? "")), fromList: s.fromList === true };
 }
 
 function heightText(spec: Spec) {
@@ -233,11 +234,9 @@ function readStored(): Record<string, unknown> {
 function loadSaved(): Saved {
   const parsed = readStored();
   const pair = parsed.pair as Partial<Pair> | null | undefined;
-  const tractor = parsed.tractor as Partial<Spec> | null | undefined;
   return {
     trailers: cleanTrailers(parsed.trailers),
     sent: cleanSent(parsed.sent),
-    tractor: tractor && typeof tractor === "object" ? clampHeight(Number(tractor.feet), Number(tractor.inches)) : DEFAULTS.tractor,
     loc: cleanLoc(parsed.loc),
     awake: parsed.awake !== false,
     pair: pair && pair.id ? { id: String(pair.id), name: String(pair.name || "Cab panel") } : null,
@@ -253,12 +252,13 @@ function loadSaved(): Saved {
 }
 
 /** The pages. Settings has pages of its own; Back goes one step up. */
-type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "timer" | "guide" | "language" | "manual" | "chapter";
+type Page = "home" | "roads" | "time" | "settings" | "trailers" | "truck" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "timer" | "guide" | "language" | "manual" | "chapter";
 const TITLES: Record<Exclude<Page, "home">, string> = {
   roads: "Roads",
   time: "Time",
   settings: "Settings",
   trailers: "Trailer list",
+  truck: "Truck height",
   panel: "Panel",
   team: "Team and name",
   picture: "Picture",
@@ -374,6 +374,8 @@ export function CabApp() {
   /** This phone cannot reach the saved panel by itself: the driver has to pick it from the list. */
   const [needsTap, setNeedsTap] = useState(false);
   const [fw, setFw] = useState("");
+  /** The same for work that waits for the panel's first answer. */
+  const fwNow = useRef("");
   const [locMsg, setLocMsg] = useState("");
   const [locBusy, setLocBusy] = useState(false);
   /** Weather for the preview, fetched by the phone the same way the panel does. */
@@ -431,6 +433,9 @@ export function CabApp() {
     draftId: quickId,
     setTrailers: (next) => setSaved((s) => ({ ...s, trailers: next })),
   });
+  const truck = unitOf(shiftLog.log, shiftLog.log.unit);
+  /** The registration whose height is being looked up. */
+  const looking = useTruckHeights(shiftLog.log, shiftLog.change, shared.view.code);
   // A team code that came with a scanned QR code. A phone that is on a shared list already stays on it.
   const { join } = shared;
   useEffect(() => {
@@ -514,7 +519,12 @@ export function CabApp() {
     const noPanel = saved.hasPanel === false;
     // Never opens the Bluetooth list.
     if (!noPanel && (!deviceRef.current?.gatt?.connected || !rxRef.current)) await reconnectFromTap(false, true);
-    const next: Sent = { feet: spec.feet, inches: spec.inches, trailer: id, fromList: isKnown };
+    // An older panel refuses a height under 13 feet and would go on showing the one before.
+    if (!noPanel && spec.feet < 13 && rxRef.current) {
+      for (let i = 0; i < 20 && !fwNow.current; i++) await new Promise((r) => window.setTimeout(r, 100));
+      if (!fwAtLeast(fwNow.current, FW_LOW)) return `NOT SENT: this panel cannot show a height under 13'0" until its software is updated (${FW_LOW}). It still shows the height before. Go by the sign in the cab.`;
+    }
+    const next: Sent = { feet: spec.feet, inches: spec.inches, trailer: id, fromList: !!id && isKnown };
     const changes = panelChanges.current;
     if (!noPanel) justSent.current = { next, until: Date.now() + SETTLE_MS };
     const ok = noPanel || (await writePanel("height", heightBody(next), (e) => matches(e, next)).catch(() => false));
@@ -529,6 +539,8 @@ export function CabApp() {
       sent: next,
       trailers: isNew && !s.trailers[id] && Object.keys(s.trailers).length < MAX_TRAILERS ? { ...s.trailers, [id]: { feet: next.feet, inches: next.inches } } : s.trailers,
     }));
+    // A truck whose height was just chosen: kept with its registration.
+    if (!id && !isKnown && truck) shiftLog.change((l) => setTruckHeight(l, truck.reg, { feet: next.feet, inches: next.inches, at: Date.now(), hot: true }));
     shiftLog.sent({ trailer: id, feet: next.feet, inches: next.inches });
     return "";
   }
@@ -607,6 +619,7 @@ export function CabApp() {
       const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; name?: string; ledPlan?: number };
       if (typeof msg.fw === "string") {
         setFw(msg.fw);
+        fwNow.current = msg.fw;
         if (linkRef.current) linkRef.current.queues = fwAtLeast(msg.fw, FW_QUEUES);
       }
       const name = msg.name;
@@ -623,7 +636,7 @@ export function CabApp() {
       if (js && !matches(said, js.next) && Date.now() < js.until) return;
       justSent.current = null;
       // The panel says what it shows. That is "sent"; the height being edited is left alone.
-      const h = clampHeight(msg.feet, msg.inches);
+      const h = clampHeight(msg.feet, msg.inches, TRUCK_MIN);
       setSaved((s) => {
         const shown: Sent = {
           ...h,
@@ -967,6 +980,7 @@ export function CabApp() {
     for (const device of old) device?.gatt?.disconnect?.();
     setNeedsTap(false);
     setFw("");
+    fwNow.current = "";
     setLinkStatus("off");
     setLinkMsg("");
     setSaved((s) => ({ ...s, pair: null, sent: null }));
@@ -1257,6 +1271,14 @@ export function CabApp() {
       <p className="link-msg warn" role="alert">
         {noPanel ? "Shown" : "Panel"}: {heightText(sent)}. List: {sent.trailer} is {heightText(listed)}. Check it, then {noPanel ? "enter it" : "send"} again.
       </p>
+    ) : sent && !sent.trailer && truck && !truck.h && looking !== truck.reg ? (
+      <p className="link-msg warn" role="alert">
+        {noPanel ? "Shown" : "Panel"}: {heightText(sent)}. The height of this truck is not set yet. Check it and {noPanel ? "enter it" : "send"} again.
+      </p>
+    ) : sent && !sent.trailer && truck?.h && (truck.h.feet !== sent.feet || truck.h.inches !== sent.inches) ? (
+      <p className="link-msg warn" role="alert">
+        {noPanel ? "Shown" : "Panel"}: {heightText(sent)}. This truck is {heightText(truck.h)}. Check it, then {noPanel ? "enter it" : "send"} again.
+      </p>
     ) : null;
 
   return (
@@ -1385,6 +1407,7 @@ export function CabApp() {
                 {line("Language", LANGS.find((l) => l.code === lang())!.name, () => open("language"))}
                 {line("User guide", "", () => open("manual"))}
                 {line("Trailer list", `${count} trailer${count === 1 ? "" : "s"}`, () => open("trailers"))}
+                {line("Truck height", truck ? `${showReg(truck.reg)} ${truckText(truck.h)}` : "not set", () => open("truck"))}
                 {line("Panel", noPanel ? "none" : linkStatus === "on" ? "connected" : "not connected", () => open("panel"))}
                 {line("Invite a driver", "QR code", () => setQrOpen(true))}
                 {line("Team and name", !shared.view.code ? "not shared" : shared.state === "bad-code" ? "wrong code" : "shared", () => open("team"))}
@@ -1471,19 +1494,10 @@ export function CabApp() {
                 </label>
               </div>
               {listMsg ? <p className="link-msg">{listMsg}</p> : null}
-              <div className="field">
-                <label>Truck without a trailer</label>
-                <p className="fine">Shown as SOLO. Now {heightText(saved.tractor)}.</p>
-              </div>
-              <HeightChips
-                feet={saved.tractor.feet}
-                inches={saved.tractor.inches}
-                locked={false}
-                onFeet={(feet) => setSaved((s) => ({ ...s, tractor: clampHeight(feet, s.tractor.inches) }))}
-                onInches={(inches) => setSaved((s) => ({ ...s, tractor: clampHeight(s.tractor.feet, inches) }))}
-              />
               </>
             ) : null}
+
+            {page === "truck" ? <TruckPage log={shiftLog.log} change={shiftLog.change} shared={!!shared.view.code && shared.state !== "bad-code"} looking={looking} /> : null}
 
             {page === "panel" ? (
               <>
@@ -1708,7 +1722,12 @@ export function CabApp() {
           start={sent?.trailer ?? ""}
           sending={!noPanel}
           trailers={saved.trailers}
-          tractor={saved.tractor}
+          truck={truck ? { reg: truck.reg, spec: truck.h ?? null, looking: looking === truck.reg } : null}
+          onTruck={() => {
+            setQuickOpen(false);
+            setQuickId("");
+            open("truck");
+          }}
           onId={setQuickId}
           onOk={sendNow}
           onClose={() => {
@@ -1727,7 +1746,8 @@ function QuickEntry({
   start,
   sending,
   trailers,
-  tractor,
+  truck,
+  onTruck,
   onId,
   onOk,
   onClose,
@@ -1738,7 +1758,10 @@ function QuickEntry({
   /** false without a panel: the height only shows on the phone. */
   sending: boolean;
   trailers: Record<string, Spec>;
-  tractor: Spec;
+  /** The truck in use, for no trailer. Null: no registration typed yet. */
+  truck: { reg: string; spec: Spec | null; looking: boolean } | null;
+  /** Opens the truck page in Settings. */
+  onTruck: () => void;
   /** The number being typed, so an unknown one is looked up on the shared list. */
   onId: (id: string) => void;
   /** Resolves to "" when it was sent, else to what is wrong. */
@@ -1757,16 +1780,16 @@ function QuickEntry({
     inputRef.current?.select();
   }, []);
   const known = id ? trailers[id] : undefined;
-  const shown: Spec | null = !id ? (bare ? tractor : null) : (known ?? picked2(pick));
+  const shown: Spec | null = !id ? (bare ? (truck?.spec ?? picked2(pick)) : null) : (known ?? picked2(pick));
   async function ok() {
     if (busy) return;
     if (!shown) {
-      setMsg(id ? "Choose the feet and the inches first." : "Type the trailer number, or tap No trailer.");
+      setMsg(id || bare ? "Choose the feet and the inches first." : "Type the trailer number, or tap No trailer.");
       return;
     }
     setBusy(true);
     setMsg(sending ? "Sending\u2026" : "One moment\u2026");
-    const wrong = await onOk({ id, spec: shown, fromList: !!known });
+    const wrong = await onOk({ id, spec: shown, fromList: id ? !!known : !!truck?.spec });
     setBusy(false);
     if (wrong) setMsg(wrong);
     else onClose();
@@ -1810,7 +1833,10 @@ function QuickEntry({
             setMsg("");
             setId("");
             onId("");
+            setPick(NO_PICK);
             setBare(true);
+            // Nothing is typed now: the keys would only cover the heights.
+            closePad();
           }}>
             No trailer
           </button>
@@ -1818,9 +1844,19 @@ function QuickEntry({
         {!id ? (
           <p className="quick-info">
             {bare ? (
-              <>
-                No trailer: <b>{heightText(tractor)}</b> (truck only)
-              </>
+              truck?.spec ? (
+                <>
+                  No trailer, truck <span translate="no">{showReg(truck.reg)}</span>: <b>{heightText(truck.spec)}</b>
+                </>
+              ) : truck?.looking ? (
+                "Looking for the height of this truck\u2026"
+              ) : truck ? (
+                <>
+                  New truck <span translate="no">{showReg(truck.reg)}</span>: set the height without a trailer. OK keeps it for this registration.
+                </>
+              ) : (
+                "Set the height of the truck. With its registration the app remembers it."
+              )
             ) : (
               "Type the trailer number, or tap No trailer."
             )}
@@ -1830,23 +1866,29 @@ function QuickEntry({
             <b>{heightText(known)}</b> from the list
           </p>
         ) : (
-          <>
-            <p className="quick-info">New trailer: set the height. OK saves it to the list.</p>
-            <HeightChips
-              feet={pick.feet}
-              inches={pick.inches}
-              locked={busy}
-              onFeet={(feet) => {
-                setMsg("");
-                setPick((p) => ({ ...p, feet }));
-              }}
-              onInches={(inches) => {
-                setMsg("");
-                setPick((p) => ({ ...p, inches }));
-              }}
-            />
-          </>
+          <p className="quick-info">New trailer: set the height. OK saves it to the list.</p>
         )}
+        {(id ? !known : bare && !truck?.spec && !truck?.looking) ? (
+          <HeightChips
+            feet={pick.feet}
+            inches={pick.inches}
+            locked={busy}
+              truck={!id}
+            onFeet={(feet) => {
+              setMsg("");
+              setPick((p) => ({ ...p, feet }));
+            }}
+            onInches={(inches) => {
+              setMsg("");
+              setPick((p) => ({ ...p, inches }));
+            }}
+          />
+        ) : null}
+        {!id && bare && !truck ? (
+          <button type="button" className="ghost" disabled={busy} onClick={onTruck}>
+            Add the registration
+          </button>
+        ) : null}
         {msg ? <p className="fine">{msg}</p> : null}
         <div className="shift-row">
           <button type="button" className="ghost" disabled={busy} onClick={onClose}>

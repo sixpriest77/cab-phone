@@ -6,6 +6,9 @@
  *  Rules, from GOV.UK "Drivers' hours and tachographs: goods vehicles" (section 1 and annex 2)
  *  and the Road Transport (Working Time) Regulations 2005. Driving time is what the driver reads off the tacho. */
 
+import { TRUCK_MIN, validHeight } from "./shared.ts";
+import { type TruckHeight, tidyReg } from "./truck.ts";
+
 /** Driving time read off the tacho when the break or the end of the shift came: since the last break that
  *  counts, or of the whole shift, whichever the tacho shows. */
 export type Drove = { ms: number; whole: boolean };
@@ -50,7 +53,7 @@ export type CardShift = Shift & {
 export type ActKind = 0 | 1 | 2 | 3 | 4;
 export type Act = { from: number; to: number; kind: ActKind };
 /** A truck. `checked`: the day of its last 8-week inspection. `due`: the Monday of the week it is due, if set by hand. */
-export type Unit = { reg: string; checked: number | null; due: number | null; temp: boolean };
+export type Unit = { reg: string; checked: number | null; due: number | null; temp: boolean; /** Height without a trailer. */ h?: TruckHeight };
 /** A height that went out with Send. It belongs to the shift it falls in, whatever is corrected later. */
 export type SentHeight = { at: number; trailer: string; feet: number; inches: number };
 export type Log = {
@@ -628,7 +631,7 @@ export function kmBetween(log: Log, from: number, to: number): number | null {
 
 /* ---------- the truck ---------- */
 
-export const tidyReg = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+export { tidyReg };
 
 /** AB12CDE is shown as AB12 CDE. */
 export const showReg = (reg: string) => (/^[A-Z]{2}\d{2}[A-Z]{3}$/.test(reg) ? `${reg.slice(0, 4)} ${reg.slice(4)}` : reg);
@@ -650,7 +653,19 @@ export function serviceSign(log: Log, now: number): "" | "soon" | "now" {
 }
 
 export function putUnit(log: Log, u: Unit): Log {
-  return { ...log, units: [...log.units.filter((x) => x.reg !== u.reg), u] };
+  // The service form does not know the height: it stays.
+  const h = u.h ?? unitOf(log, u.reg)?.h;
+  return { ...log, units: [...log.units.filter((x) => x.reg !== u.reg), h ? { ...u, h } : u] };
+}
+
+/** The height of a truck without a trailer. The order of the trucks stays. */
+export function setTruckHeight(log: Log, reg: string, h: TruckHeight): Log {
+  return { ...log, units: log.units.map((u) => (u.reg === reg ? { ...u, h } : u)) };
+}
+
+function cleanHeight(raw: Partial<TruckHeight> | null | undefined): { h?: TruckHeight } {
+  const h = raw && typeof raw === "object" ? validHeight(raw.feet, raw.inches, TRUCK_MIN) : null;
+  return h ? { h: { ...h, at: Number(raw!.at) || 0, ...(raw!.hot === true ? { hot: true as const } : {}) } } : {};
 }
 
 /** Takes over a truck from `at` on. In a running shift the time before keeps the old one. */
@@ -796,7 +811,7 @@ export function cleanLog(v: unknown): Log {
   for (const [day, n] of Object.entries((raw?.km as object | null) ?? {})) if (/^\d{4,6}$/.test(day) && typeof n === "number" && n >= 0) km[day] = n;
   const units = (Array.isArray(raw?.units) ? raw.units : []).flatMap((u: Partial<Unit> | null): Unit[] => {
     const reg = tidyReg(String(u?.reg ?? ""));
-    return u && reg ? [{ reg, checked: time(u.checked), due: time(u.due), temp: u.temp === true }] : [];
+    return u && reg ? [{ reg, checked: time(u.checked), due: time(u.due), temp: u.temp === true, ...cleanHeight(u.h) }] : [];
   });
   const sends = (Array.isArray(raw?.sends) ? raw.sends : []).flatMap((x: Partial<SentHeight> | null) => {
     const at = time(x?.at);

@@ -101,5 +101,7 @@
  "· checked {0}",
  "· not everything checked",
  "· {0} driver {1}",
- "{0}, about {1}. Every height on it is checked for {2}.{3}"
+ "{0}, about {1}. Every height on it is checked for {2}.{3}",
+ "{0}: {1}. The height of this truck is not set yet. Check it and {2} again.",
+ "{0}: {1}. This truck is {2}. Check it, then {3} again."
 ]

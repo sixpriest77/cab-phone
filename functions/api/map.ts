@@ -1,5 +1,5 @@
 import { sameCode } from "./trailers.ts";
-import { validHeight } from "../../src/lib/cab/shared.ts";
+import { TRUCK_MIN, validHeight } from "../../src/lib/cab/shared.ts";
 import { limitFrom, roadsIn, tileOf } from "../../src/lib/cab/road-tiles.ts";
 import { MAX_POINTS } from "../../src/lib/cab/trace.ts";
 import { MAX_SHUT, type Box, type Height, type Limit, MARGIN_IN, type Pt, type RoadPart, type RouteAnswer, type Why, flat, middleOnly, roundLondon, shut, wideRound, shutSmall, whyBad } from "../../src/lib/cab/truck-map.ts";
@@ -178,7 +178,7 @@ export const metresFor = (h: Height, raise: number) => Math.floor((h.feet * 12 +
 async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"]) {
   const body = (await request.json().catch(() => null)) as { points?: unknown; free?: unknown; feet?: unknown; inches?: unknown; raise?: unknown; ways?: unknown; block?: unknown; avoid?: unknown } | null;
   const points = pointsFrom(body?.points);
-  const height = validHeight(body?.feet, body?.inches);
+  const height = validHeight(body?.feet, body?.inches, TRUCK_MIN);
   const drawn = body?.free ?? [];
   if (!points || !height || !Array.isArray(drawn) || !drawn.every((n) => Number.isInteger(n) && n >= 0 && n < points.length - 1)) return reply({ error: "bad-request" }, 400);
   // `raise`: the phone still found a sign that is too low on the way.

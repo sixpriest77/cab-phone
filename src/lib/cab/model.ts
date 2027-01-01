@@ -235,6 +235,8 @@ export const LIGHT_COLOURS: { name: string; rgb: [number, number, number]; show:
 ];
 /** From this firmware on, the panel can switch the light in its case. */
 export const FW_LIGHT = "3.10.0";
+/** Shows a truck lower than 13 feet from this version on. */
+export const FW_LOW = "3.13.0";
 /** Shown until the panel says what its light does. */
 export const LIGHT_START: Light = { on: false, r: 255, g: 150, b: 40, br: 60 };
 /** The light as the panel reports it. Null from a panel without one in its software. */
