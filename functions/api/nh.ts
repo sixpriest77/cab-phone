@@ -81,7 +81,15 @@ export async function check(env: Env, waitUntil: Ctx["waitUntil"], planned: bool
   else if (planned) out.notices = text.split('"situationRecord"').length - 1;
   else
     try {
-      const items = fromNh(JSON.parse(text));
+      const body = JSON.parse(text);
+      const items = fromNh(body);
+      const all = [body.D2Payload.situation ?? []].flat().flatMap((x) => [x.situationRecord ?? []].flat());
+      // Public road data: one notice the app could not use, to see why.
+      const unused = all.filter((r) => !fromNh({ D2Payload: { situation: [{ situationRecord: [r] }] } }).length);
+      out.notices = all.length;
+      out.unused = unused.length;
+      out.suspended = unused.filter((r) => JSON.stringify(r).includes('"suspended"')).length;
+      out.example = JSON.stringify(unused.find((r) => !JSON.stringify(r).includes('"suspended"')) ?? null).slice(0, 3500);
       out.pieces = items.length;
       out.closed = items.filter((i) => i.kind === "CLOSED").length;
       out.roads = [...new Set(items.map((i) => i.road))].slice(0, 12);
