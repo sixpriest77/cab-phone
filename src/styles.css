@@ -1308,12 +1308,13 @@ span.chip {
 .verdict-keys { display: flex; gap: 0.5rem; margin-top: 0.7rem; }
 .verdict-keys button { flex: 1; }
 .map-keys .wide { flex: 1 0 100%; }
-.alt-way { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.3rem; margin: 0.4rem 0; padding-bottom: 0.5rem; border: 1px solid var(--color-line); border-radius: 0.7rem; }
+.alt-way { display: flex; align-items: center; gap: 0.3rem; margin: 0; padding-right: 0.5rem; border: 1px solid var(--color-line); border-radius: 0.7rem; }
 .alt-way.on { border-color: #5b9bff; }
 .alt-way.on .route-row b { background: #1b5fd0; }
-.alt-way .route-row { border: 0; margin: 0; }
-.alt-way > i { margin-right: 0.8rem; font: 0.95rem var(--font-display); letter-spacing: 0.08em; color: var(--color-amber); }
-.alt-way > .ghost { margin-right: 0.6rem; }
+.alt-way .route-row { flex: 1; min-width: 0; margin: 0; border: 0; padding-right: 0; }
+.alt-way > i { flex: none; max-width: 4.6rem; text-align: center; font: 0.95rem var(--font-display); letter-spacing: 0.08em; color: var(--color-amber); }
+.alt-way > .ghost { flex: none; width: 4.6rem; padding: 0.4rem 0.3rem; line-height: 1.2; }
+.map-body:has(.alt-way) .map-box { min-height: 34vh; flex-shrink: 0; }
 .alt-way em { display: block; font-style: normal; font-weight: 600; }
 .alt-way em.shut { color: #ff8a73; }
 .alt-way em.part { color: var(--color-amber); }

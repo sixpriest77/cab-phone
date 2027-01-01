@@ -547,6 +547,12 @@ export function RouteMap({
               </div>
             ) : !usable ? (
               <p className="map-note">Drawing for {feetText(height)}…</p>
+            ) : red.length && info && choosing ? (
+              <button type="button" className="notice-mark" onClick={() => setLook((n) => n + 1)}>
+                <b>!</b>
+                <span>{redText}</span>
+                <i>Show</i>
+              </button>
             ) : red.length ? (
               <Notice key={redNote} id={redNote} head={redText} className="map-note bad">
                 {redText}. {red.every((w) => w.own) ? "You drew this part. Your permit or access must cover it." : "Check the signs, or draw another way."}
