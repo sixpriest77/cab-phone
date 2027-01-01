@@ -17,7 +17,7 @@ export const MAX_POINTS = 60;
 const AT_END_M = 120;
 
 /** `spots`: points along the path, each with the metres to the nearest other road, up to 30. */
-export type Way = { path: Pt[]; spots: Pt[]; clear: number[] };
+export type Way = { path: Pt[]; spots: Pt[]; clear: number[]; /** Side streets that were only touched, and left out. */ left?: string[] };
 export type Traced = Way | { low: number; name: string; at: Pt } | null;
 
 /** The tiles around a line. */
@@ -172,6 +172,67 @@ function follow(trace: XY[], lines: { road: Road; line: XY[] }[], blur: number, 
   return { cost: best.cost, path: path.reverse(), roads: roads.reverse() };
 }
 
+/** A side trip longer than this was meant. */
+const SLIP_M = 2500;
+/** A bit of side street at the end of the drawing, shorter than this, was not. */
+const TAIL_M = 300;
+
+/**
+ * Takes out the side streets a slipping finger touched: the way leaves the road, comes back to the same place, and goes on
+ * in the same direction. A slip road that loops to another road goes on in another one, and stays. Also a short end in a
+ * side street off a main road. `left`: their names.
+ */
+export function withoutSlips(path: XY[], roads: (Road | null)[]): { path: XY[]; roads: (Road | null)[]; left: string[] } {
+  const left = new Set<string>();
+  const dist = (a: XY, b: XY) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const side = (r: Road | null) => !!r && !r.main;
+  const drop = (i: number, j: number) => {
+    for (const r of roads.slice(i, j)) if (side(r) && r!.name) left.add(r!.name);
+    path = [...path.slice(0, i + 1), ...path.slice(j)];
+    roads = [...roads.slice(0, i), null, ...roads.slice(j)];
+  };
+  const heading = (from: number, step: 1 | -1): XY | null => {
+    let n = from;
+    for (let run = 0; path[n + step] && run < 80; n += step) run += dist(path[n], path[n + step]);
+    return n === from ? null : [(path[n][0] - path[from][0]) * step, (path[n][1] - path[from][1]) * step];
+  };
+  for (let i = 1; i < path.length - 2; i++) {
+    let run = 0;
+    let off = 0;
+    let end = -1;
+    for (let j = i + 1; j < path.length - 1 && run < SLIP_M; j++) {
+      const m = dist(path[j - 1], path[j]);
+      run += m;
+      if (side(roads[j - 1])) off += m;
+      if (run > 60 && off > run / 2 && dist(path[i], path[j]) < 40) {
+        const [a, b] = [heading(i, -1), heading(j, 1)];
+        if (a && b && (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b) || 1) > 0.7) end = j;
+      }
+    }
+    if (end > 0) drop(i, end);
+  }
+  const tail = (list: (Road | null)[], at: (n: number) => number) => {
+    let run = 0;
+    let n = 0;
+    while (n < list.length && !list[n]?.main) run += at(n++);
+    return n && n < list.length && run < TAIL_M ? n : 0;
+  };
+  const last = tail([...roads].reverse(), (n) => dist(path[path.length - 1 - n], path[path.length - 2 - n]));
+  if (last) {
+    for (const r of roads.slice(-last)) if (r?.name) left.add(r.name);
+    path = path.slice(0, -last);
+    roads = roads.slice(0, -last);
+  }
+  const first = tail(roads, (n) => dist(path[n], path[n + 1]));
+  if (first) {
+    for (const r of roads.slice(0, first)) if (r?.name) left.add(r.name);
+    path = path.slice(first);
+    roads = roads.slice(first);
+  }
+  const kept = new Set(roads.map((r) => r?.name));
+  return { path, roads, left: [...left].filter((n) => !kept.has(n)) };
+}
+
 /**
  * Puts a drawn line on the roads. `blur`: how many metres off a finger easily is at this zoom. A weight limit does not
  * stop it. A bridge lower than the trailer does, unless the line fits a road beside it as well.
@@ -196,8 +257,9 @@ export function onRoads(drawn: Pt[], roads: Road[], height: number, blur: number
     .filter(({ line }) => line.length > 1 && line.some((q) => q[0] > box[0]) && line.some((q) => q[0] < box[1]) && line.some((q) => q[1] > box[2]) && line.some((q) => q[1] < box[3]));
   const tooLow = (r: Road | null) => r?.limit?.low !== undefined && isTooLow(r.limit.low, height);
   const walls = lines.filter((l) => tooLow(l.road)).map((l) => l.line);
-  const any = follow(trace, lines, blur, reach, []);
-  const safe = follow(trace, lines.filter((l) => !tooLow(l.road)), blur, reach, walls);
+  const clean = (w: ReturnType<typeof follow>) => w && { ...w, ...withoutSlips(w.path, w.roads) };
+  const any = clean(follow(trace, lines, blur, reach, []));
+  const safe = clean(follow(trace, lines.filter((l) => !tooLow(l.road)), blur, reach, walls));
   if (!any) return null;
   const low = any.roads.findIndex(tooLow);
   if (low >= 0 && (!safe || safe.cost > any.cost * 1.3 + 60)) return { low: any.roads[low]!.limit!.low!, name: any.roads[low]!.name, at: back(any.path[low]) };
@@ -225,7 +287,7 @@ export function onRoads(drawn: Pt[], roads: Road[], height: number, blur: number
     return Math.min(30, ...others.near(q).map((o) => Math.hypot(o[0] - q[0], o[1] - q[1])));
   };
   const spots = points(path, SPOT_M);
-  return { path, spots, clear: spots.map(clear) };
+  return { path, spots, clear: spots.map(clear), ...(way.left.length ? { left: way.left } : {}) };
 }
 
 /**

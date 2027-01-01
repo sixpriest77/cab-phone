@@ -174,6 +174,8 @@ export function RouteMap({
   const [spot, setSpot] = useState<Pt | null>(null);
   /** The way being drawn by finger. Null: not drawing. */
   const [trace, setTrace] = useState<{ line: Pt[]; blur: number; ends: number[]; busy?: boolean } | null>(null);
+  /** What was put right in a drawn way. */
+  const [note, setNote] = useState<{ plan: Plan; text: string } | null>(null);
   /** A way made by tapping roads. The first step is the route as it was. Null: not tapping. */
   const [tap, setTap] = useState<{ steps: Step[]; bad: { at: Pt; text: string } | null; busy: Pt | null } | null>(null);
   /** The last drawn way, to see whether the route keeps to it. */
@@ -462,6 +464,7 @@ export function RouteMap({
     setTrace(null);
     way.current = r;
     change(r.plan);
+    if (r.left?.length) setNote({ plan: r.plan, text: `Left out, as your finger only touched it: ${r.left.join(", ")}.` });
   };
   const addTap = async (spot: Pt, px: number) => {
     if (!tap || tap.busy || !plan || feet === undefined || inch === undefined) return;
@@ -646,6 +649,7 @@ export function RouteMap({
                 ) : null}
               </div>
             )}
+            {note && !tap && !trace && !choosing && samePlan(note.plan, plan) ? <p className="map-note">{note.text}</p> : null}
             {trouble && !tap ? (
               <div className="map-note bad notice">
                 <button type="button" className="notice-x" aria-label="Close this notice" onClick={() => setTrouble("")}>

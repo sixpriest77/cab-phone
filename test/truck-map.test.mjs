@@ -452,3 +452,26 @@ test("a slip at the end of a drawn line is told with its place", async () => {
   const r = await useWay({ from: place(53, -1), to: place(53.1, -1), vias: [] }, { line: [[53, -1], [53.1, -1]], cuts: [], bad: [] }, [[53.01, -1], [53.02, -1]], 10, 192, "t", async () => null);
   assert.ok(r.at && /no road under your line/.test(r.problem));
 });
+
+test("a side street touched by a slip is left out, a loop to another road and a street that was meant stay", async () => {
+  const { withoutSlips } = await import("../src/lib/cab/trace.ts");
+  const main = { name: "A406", main: true };
+  const lane = { name: "Regents Avenue", main: false };
+  const east = (a, b, y = 0) => Array.from({ length: Math.round((b - a) / 50) + 1 }, (_, i) => [a + i * 50, y]);
+  // Along the main road, up a side street and back, and on.
+  const up = [[500, 50], [500, 100], [500, 150], [500, 100], [500, 50], [500, 0]];
+  const path = [...east(0, 500), ...up, ...east(550, 1000)];
+  const roads = path.slice(1).map((p, i) => (p[1] || path[i][1] ? lane : main));
+  const r = withoutSlips(path, roads);
+  assert.ok(r.path.every((p) => p[1] === 0) && r.roads.length === r.path.length - 1);
+  assert.deepEqual(r.left, ["Regents Avenue"]);
+  // A loop that ends on a road across the first one.
+  const loop = [[550, 0], [600, 50], [600, 100], [550, 130], [500, 100], [500, 50], [500, 0]];
+  const turned = [...east(0, 500), ...loop, ...Array.from({ length: 10 }, (_, i) => [500, -50 * (i + 1)])];
+  const ramp = { name: "", main: false };
+  const was = turned.slice(1).map((_, i) => (i >= 10 && i < 17 ? ramp : main));
+  assert.equal(withoutSlips(turned, was).path.length, turned.length);
+  // The end in a side street: short was a slip, long was meant.
+  const tail = (m) => { const p = [...east(0, 1000), ...Array.from({ length: m / 50 }, (_, i) => [1000, 50 * (i + 1)])]; return withoutSlips(p, p.slice(1).map((q) => (q[1] ? lane : main))).path.length - 21; };
+  assert.deepEqual([tail(200), tail(500)], [0, 10]);
+});

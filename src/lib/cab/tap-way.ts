@@ -36,7 +36,8 @@ export function tapSpots(at: Pt, roads: Road[], height: number, px: number): { s
   const reach = reachFor(px);
   const near = roads.filter((r) => r.line.length > 1).map((road) => ({ road, ...nearestOn(road, at) })).filter((r) => r.d <= reach).sort((a, b) => a.d - b.d);
   const main = near.filter((r) => r.road.main);
-  const meant = px > 8 && main.length ? main : near;
+  // Close in a main road still wins when the finger nearly touched it.
+  const meant = main.length && (px > 8 || main[0].d < near[0].d + 12 * px) ? main : near;
   const fits = meant.filter((r) => r.road.limit?.low === undefined || !isTooLow(r.road.limit.low, height));
   const first = fits[0];
   if (!first || (meant[0] !== first && px < 8 && first.d > meant[0].d + BESIDE_M / 2)) return { spots: [], low: meant[0]?.road ?? null };
@@ -70,13 +71,13 @@ export async function tapWay(plan: Plan, before: Pt[], at: Pt, px: number, heigh
   const next = (p: Pt): Plan => ({ from: plan.from, to: plan.to, vias: [...before, p], holds: [...before, p] });
   const one = async (p: Pt) => {
     const vias = [...before, p];
-    for (const raise of [0, 2]) {
-      const got = await ask(vias, raise);
-      if (!got) return { p, none: true as const };
-      const r = await checkRoute(got, height, team, null);
-      if (!r.blocked || raise) return { p, ...r };
-    }
-    return { p, none: true as const };
+    const got = await ask(vias, 0);
+    if (!got) return { p, none: true as const };
+    const r = await checkRoute(got, height, team, null);
+    if (!r.blocked) return { p, ...r };
+    // A second try keeps further from low bridges. Without one, the bridge is the reason to tell.
+    const again = await ask(vias, 2);
+    return { p, ...(again ? await checkRoute(again, height, team, null) : r) };
   };
   const all = await Promise.all(spots.map(one));
   const good = all.flatMap((r) => ("none" in r || r.blocked ? [] : [r])).sort((a, b) => Number(turnsBack(a.answer)) - Number(turnsBack(b.answer)) || a.answer.seconds - b.answer.seconds)[0];
