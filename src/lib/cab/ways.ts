@@ -1,6 +1,6 @@
 import { checkRoute } from "./draw-way.ts";
 import { type Low, limitedMetres } from "./trace.ts";
-import { type Pt, type RouteAnswer, metresToLine, points, roundLondon, thin, throughLondon } from "./truck-map.ts";
+import { type Pt, type RouteAnswer, metresToLine, points, roundLondon, thin, throughLondon, turnOffs } from "./truck-map.ts";
 
 /** Two or more ways to choose from. Each one has had its heights looked up; one with a low bridge is
  * never in the list, nor one with a road on the way that trucks may not use, unless there is no other. */
@@ -8,6 +8,8 @@ import { type Pt, type RouteAnswer, metresToLine, points, roundLondon, thin, thr
 const MOST = 3;
 /** Two ways are the same when neither leaves the other by more than this. */
 const SAME_M = 400;
+/** A way that takes this much longer than the quickest is no choice. */
+const SLOW = 1.5;
 const off = (a: Pt[], b: Pt[], step = 200) => points(a, step).filter((p) => metresToLine(p, b) > SAME_M).length;
 const alike = (a: RouteAnswer, b: RouteAnswer) => !off(a.line, b.line) && !off(b.line, a.line);
 
@@ -21,7 +23,7 @@ export type Ways = {
   blocked: Low | null;
 };
 
-export async function findWays(ask: (ways: "more" | "round") => Promise<RouteAnswer[]>, height: number, team: string): Promise<Ways> {
+export async function findWays(ask: (ways: "more" | "round" | "else", block?: Pt) => Promise<RouteAnswer[]>, height: number, team: string): Promise<Ways> {
   const limits = new Map<RouteAnswer, number>();
   const list: RouteAnswer[] = [];
   let own: RouteAnswer | null = null;
@@ -54,8 +56,19 @@ export async function findWays(ask: (ways: "more" | "round") => Promise<RouteAns
   await add(more, true);
   const inner = more.some((r) => throughLondon(r.line));
   // The way round is a bonus: without an answer the others still count.
-  const good = () => list.filter((a) => !limits.get(a));
+  const good = () => {
+    const clean = list.filter((a) => !limits.get(a));
+    const best = Math.min(...clean.map((a) => a.seconds));
+    return clean.filter((a) => a.seconds <= best * SLOW);
+  };
   if (inner || good().length < 2) await add(await ask("round").catch(() => []), false);
+  // Still one: leave it at another place, and see where that leads.
+  const only = good();
+  if (only.length === 1)
+    for (const spot of turnOffs(only[0].line)) {
+      await add(await ask("else", spot).catch(() => []), false);
+      if (good().length > 1) break;
+    }
   if (!list.length && failed) throw failed;
   if (!list.length && across) throw new Error("No way found that trucks may use. The only one goes through the middle of London.");
   const clean = good();

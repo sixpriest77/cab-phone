@@ -2,13 +2,13 @@ import { sameCode } from "./trailers.ts";
 import { validHeight } from "../../src/lib/cab/shared.ts";
 import { limitFrom, roadsIn, tileOf } from "../../src/lib/cab/road-tiles.ts";
 import { MAX_POINTS } from "../../src/lib/cab/trace.ts";
-import { type Box, type Height, type Limit, MARGIN_IN, type Pt, type RoadPart, type RouteAnswer, type Why, flat, roundLondon, whyBad } from "../../src/lib/cab/truck-map.ts";
+import { type Box, type Height, type Limit, MARGIN_IN, type Pt, type RoadPart, type RouteAnswer, type Why, flat, roundLondon, shut, whyBad } from "../../src/lib/cab/truck-map.ts";
 
 /**
  * The truck map, from TomTom. The key stays here; phones never see it.
  *   GET  /api/map/tile/{z}/{x}/{y}                    -> vector tile with truck restrictions
  *   GET  /api/map/search?q=                           -> { places }
- *   POST /api/map/route { points, free, feet, inches } -> RouteAnswer, or with ways: "more" | "round" -> { ways: RouteAnswer[] }
+ *   POST /api/map/route { points, free, feet, inches } -> RouteAnswer, or with ways: "more" | "round" | "else" (and block: a point to stay away from) -> { ways: RouteAnswer[] }
  * All need the X-Team-Code header, so a stranger cannot use up the free monthly allowance.
  */
 type Env = { TEAM_CODE?: string; TOMTOM_KEY?: string };
@@ -171,7 +171,7 @@ function headingAt(line: Pt[]): number | null {
 export const metresFor = (h: Height, raise: number) => Math.floor((h.feet * 12 + h.inches + MARGIN_IN + 1 + raise) * 2.54) / 100;
 
 async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"]) {
-  const body = (await request.json().catch(() => null)) as { points?: unknown; free?: unknown; feet?: unknown; inches?: unknown; raise?: unknown; ways?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { points?: unknown; free?: unknown; feet?: unknown; inches?: unknown; raise?: unknown; ways?: unknown; block?: unknown } | null;
   const points = pointsFrom(body?.points);
   const height = validHeight(body?.feet, body?.inches);
   const drawn = body?.free ?? [];
@@ -180,10 +180,12 @@ async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"])
   const metres = metresFor(height, body?.raise === 2 ? 2 : 0);
   const isFree = new Set(drawn as number[]);
 
-  // Ways to choose from: TomTom's best and two others, or one that stays out of London.
-  if (body?.ways === "more" || body?.ways === "round") {
+  // Ways to choose from: TomTom's best and two others, or one that stays out of London, and away from a place on a way found before.
+  if (body?.ways === "more" || body?.ways === "round" || body?.ways === "else") {
     if (points.length !== 2) return reply({ error: "bad-request" }, 400);
-    const avoid = body.ways === "round" ? roundLondon(points) : [];
+    const block = body.ways === "else" ? pointsFrom([body.block, body.block]) : null;
+    if (body.ways === "else" && !block) return reply({ error: "bad-request" }, 400);
+    const avoid = body.ways === "more" ? [] : [...roundLondon(points), ...(block ? [shut(block[0])] : [])];
     if (body.ways === "round" && !avoid.length) return reply({ ways: [] });
     const found = await oneRoute(points, metres, false, null, key, avoid.length ? { avoid } : { others: 2 });
     if (found instanceof Response) return found;

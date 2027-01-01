@@ -108,8 +108,8 @@ const within = ([lat, lon]: Pt, [s, w, n, e]: Box) => lat > s && lat < n && lon 
 
 /** Inner London. A lorry that only passes goes round it. */
 const INNER: Box = [51.49, -0.2, 51.545, -0.035];
-/** Between it and the M25, north and south. East of them the A12 stays open, the way to the M11: the North Circular has bridges of 15'6". */
-const LONDON: Box[] = [INNER, [51.545, -0.215, 51.675, -0.035], [51.35, -0.25, 51.49, 0.05]];
+/** Between it and the M25, north and south. East of them the A12 and the A10 stay open, the ways to the M25: the North Circular has bridges of 15'6" further west. */
+const LONDON: Box[] = [INNER, [51.545, -0.215, 51.675, -0.1], [51.35, -0.25, 51.49, 0.05]];
 
 export const throughLondon = (line: Pt[]) => points(line, 200).filter((p) => within(p, INNER)).length > 5;
 /** The parts of London to stay out of, without the ones where the trip starts or ends. Empty: it has business in the middle. */
@@ -117,6 +117,13 @@ export function roundLondon(ends: Pt[]): Box[] {
   const near = ([s, w, n, e]: Box): Box => [s - 0.005, w - 0.008, n + 0.005, e + 0.008];
   return ends.some((p) => within(p, near(INNER))) ? [] : LONDON.filter((b) => !ends.some((p) => within(p, near(b))));
 }
+
+/** Places to shut on a way, one at a time, so that the planner leaves it somewhere else. None on a short trip. */
+export function turnOffs(line: Pt[]): Pt[] {
+  const spots = points(line, 200);
+  return spots.length < 75 ? [] : [1 / 2, 1 / 3, 2 / 3].map((part) => spots[Math.round(spots.length * part)]);
+}
+export const shut = ([lat, lon]: Pt): Box => [lat - 0.012, lon - 0.02, lat + 0.012, lon + 0.02];
 
 /** A road with a truck limit: `low` in inches for a bridge, otherwise what the sign says. */
 export type Limit = { text: string; low?: number; night?: boolean; line: Pt[] };

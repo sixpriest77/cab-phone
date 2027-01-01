@@ -229,7 +229,7 @@ export function RouteMap({
     const height = feet * 12 + inch;
     const several = async () => {
       if (!fresh) return false;
-      const found = await (await waysLib()).findWays((kind) => call<{ ways: RouteAnswer[] }>("route", team, { points, feet, inches: inch, ways: kind }, stop.signal).then((r) => r.ways), height, team);
+      const found = await (await waysLib()).findWays((kind, block) => call<{ ways: RouteAnswer[] }>("route", team, { points, feet, inches: inch, ways: kind, ...(block ? { block } : {}) }, stop.signal).then((r) => r.ways), height, team);
       if (mine !== turn.current) return true;
       if (!found.list.length) return false;
       setWays({ ...found, plan, feet, inches: inch });

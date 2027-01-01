@@ -310,3 +310,21 @@ test("the planner is asked for a night, where drawn parts are not", async () => 
   await draw({ points: [ends[0], [52.03, -1], [52.06, -1], ends[1]], free: [1], feet: 16, inches: 0 });
   assert.deepEqual(asked.filter((u) => u.includes("calculateRoute")).map((u) => /departAt=\d{4}-\d\d-\d\dT02:00:00/.test(u)), [true, false, true]);
 });
+
+test("with one good way only, it is left at another place, and a much slower way is no choice", async () => {
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  const way = (lon, seconds) => ({ line: [[52, -1], [52.15, lon], [52.3, -1]], cuts: [], bad: [], why: [], metres: 1, seconds, feet: 16, inches: 0 });
+  const blocks = [];
+  const all = await findWays(async (kind, block) => {
+    if (kind === "else") blocks.push(block);
+    return kind === "more" ? [way(-1, 600)] : kind === "round" ? [] : [blocks.length === 1 ? way(-1.1, 1000) : way(-1.2, 700)];
+  }, 192, "t");
+  assert.equal(blocks.length, 2);
+  assert.deepEqual(all.list.map((r) => r.seconds), [600, 700]);
+  const asked = [];
+  globalThis.fetch = async (url, init) => (asked.push(init?.body), Response.json(answer));
+  await draw({ points: [[52, -1], [52.3, -1]], feet: 16, inches: 0, ways: "else", block: [52.15, -1] });
+  const box = JSON.parse(asked.find(Boolean)).avoidAreas.rectangles.at(-1);
+  assert.ok(box.southWestCorner.latitude < 52.15 && box.northEastCorner.latitude > 52.15);
+  assert.equal((await draw({ points: [[52, -1], [52.3, -1]], feet: 16, inches: 0, ways: "else" })).status, 400);
+});
