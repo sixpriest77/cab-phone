@@ -5,10 +5,12 @@ export type Place = { name: string; lat: number; lon: number };
 export type Height = { feet: number; inches: number };
 
 /** What the driver chose: two ends, and the points the route was pulled through. */
-export type Plan = { from: Place; to: Place; vias: Pt[] };
+/** `free`: the legs the driver drew by hand. Weight and width limits do not stop the route there; the height always does. */
+export type Plan = { from: Place; to: Place; vias: Pt[]; free?: number[] };
 
 /** `night`: only the London night limit, which a permit can allow. Nothing else may ever set it. */
-export type Why = { text: string; night: boolean };
+/** `own`: on a part the driver drew, so it is told but does not stop anything. `low`: a height limit, in inches. */
+export type Why = { text: string; night: boolean; own?: boolean; low?: number; roads?: string[] };
 
 /** What came back, for one trailer height. */
 /** From `from` metres on the route runs on `road`; "" for a street with no number. `exit`: the junction where it leaves. */
@@ -20,6 +22,8 @@ export type RouteAnswer = Height & {
   cuts: number[];
   /** Parts of the line where no truck route was found. */
   bad: [number, number][];
+  /** The parts the driver drew. Only until their limits are looked up. */
+  free?: [number, number][];
   /** The reason for each of those parts. Missing on routes saved before the reasons were known. */
   why?: Why[];
   /** Missing on routes saved before the roads were named. */
@@ -44,11 +48,17 @@ export const feetText = (inches: number) => `${Math.floor(inches / 12)}'${inches
 export const tooLowFor = (drawn: Height, now: Height) => inchesOf(drawn) < inchesOf(now);
 
 export function samePlan(a: Plan, b: Plan) {
-  return JSON.stringify([a.from, a.to, a.vias]) === JSON.stringify([b.from, b.to, b.vias]);
+  return JSON.stringify([a.from, a.to, a.vias, a.free ?? []]) === JSON.stringify([b.from, b.to, b.vias, b.free ?? []]);
+}
+
+/** The plan without one point. The legs after it move up. */
+export function withoutVia(plan: Plan, i: number): Plan {
+  return { ...plan, vias: plan.vias.filter((_, j) => j !== i), free: plan.free?.filter((n) => n !== i && n !== i + 1).map((n) => (n > i ? n - 1 : n)) };
 }
 
 export function backwards(plan: Plan): Plan {
-  return { from: plan.to, to: plan.from, vias: [...plan.vias].reverse() };
+  // Points on the carriageway of one direction are no good for the other.
+  return { from: plan.to, to: plan.from, vias: plan.free?.length ? [] : [...plan.vias].reverse() };
 }
 
 export const flat = (origin: Pt) => {
@@ -106,17 +116,6 @@ export function whyBad(part: Pt[], limits: Limit[], height: number): Why {
     if (near) found.set(near.text, !!near.night);
   }
   return { text: [...found.keys()].join("; "), night: found.size > 0 && [...found.values()].every(Boolean) };
-}
-
-/** Which place in `vias` a new point gets when the line is grabbed at `p`: it must stay in driving order. */
-export function insertAt(p: Pt, drawn: Pick<RouteAnswer, "line" | "cuts">): number {
-  let best = Infinity;
-  let where = 0;
-  for (let i = 0; i + 1 < drawn.line.length; i++) {
-    const d = metresToSegment(p, drawn.line[i], drawn.line[i + 1]);
-    if (d < best) [best, where] = [d, i];
-  }
-  return drawn.cuts.filter((c) => c <= where).length;
 }
 
 /** Fewer points, never more than `tolerance` metres off. A long route would otherwise fill the phone's storage. */
@@ -177,7 +176,7 @@ const isPlace = (p: Place | undefined) => !!p && typeof p.name === "string" && i
 function goodChoice(c: Choice | undefined): boolean {
   const { plan, drawn } = c ?? {};
   return (
-    typeof c?.id === "string" && !!plan && isPlace(plan.from) && isPlace(plan.to) && Array.isArray(plan.vias) && plan.vias.every(isPt) &&
+    typeof c?.id === "string" && !!plan && isPlace(plan.from) && isPlace(plan.to) && Array.isArray(plan.vias) && plan.vias.every(isPt) && (plan.free === undefined || (Array.isArray(plan.free) && plan.free.every(Number.isInteger))) &&
     !!drawn && Array.isArray(drawn.line) && drawn.line.length > 1 && drawn.line.every(isPt) && Array.isArray(drawn.cuts) && Array.isArray(drawn.bad) &&
     [drawn.feet, drawn.inches, drawn.metres, drawn.seconds].every((n) => Number.isFinite(n))
   );

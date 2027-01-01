@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { limitFrom, onRequest } from "../functions/api/map.ts";
-import { backwards, insertAt, loadRoutes, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
+import { onRequest } from "../functions/api/map.ts";
+import { limitFrom } from "../src/lib/cab/road-tiles.ts";
+import { limitsOn, onRoads, withLimits, withTrace } from "../src/lib/cab/trace.ts";
+import { backwards, loadRoutes, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
 
 const env = { TEAM_CODE: "team", TOMTOM_KEY: "secret-key" };
 const real = globalThis.fetch;
@@ -78,10 +80,59 @@ test("thinning keeps the ends, the bend, the pulled points and the red part", ()
   assert.ok(t.line.some((p) => p === line[50]));
 });
 
-test("a pulled point goes in driving order", () => {
-  assert.equal(insertAt([52.01, -1], drawn), 0);
-  assert.equal(insertAt([52.05, -1], drawn), 1);
-  assert.equal(insertAt([52.09, -0.96], drawn), 2);
+// Two carriageways 20 m apart, north on the left, with a bridge on another road.
+const road = (line, more = {}) => ({ line, name: "", oneWay: true, main: true, limit: null, ...more });
+const north = road([[52, -1], [52.01, -1]]);
+const south = road([[52.01, -0.9997], [52, -0.9997]]);
+const bridge = { text: "15'0\" bridge", low: 180, line: [] };
+
+test("a finger line goes on the carriageway of its own direction", () => {
+  const up = onRoads([[52.001, -0.99975], [52.009, -0.99975]], [north, south], 192, 12);
+  assert.ok(up.path.every((p) => Math.abs(p[1] + 1) < 1e-4));
+  const down = onRoads([[52.009, -0.99995], [52.001, -0.99995]], [north, south], 192, 12);
+  assert.ok(down.path.every((p) => Math.abs(p[1] + 0.9997) < 1e-4));
+});
+
+test("a bridge lower than the trailer cannot be drawn through, a weight limit can", () => {
+  const way = [[52.001, -1], [52.009, -1]];
+  const low = { ...north, limit: bridge };
+  assert.equal(onRoads(way, [low, south], 192, 12).low, 180);
+  assert.ok("path" in onRoads(way, [low, south], 180, 12));
+  assert.ok("path" in onRoads(way, [{ ...north, limit: { text: "7.5 t", line: [] } }, south], 192, 12));
+});
+
+test("limits on a drawn part: height blocks, weight is told, the road beside does not count", () => {
+  const line = [[52.001, -1], [52.005, -1], [52.009, -1]];
+  const r = { line, cuts: [], bad: [], why: [], free: [[0, 2]], metres: 1, seconds: 1, feet: 16, inches: 0 };
+  assert.equal(withLimits(r, [{ ...north, limit: bridge }, south], 192).blocked.low, 180);
+  const beside = withLimits(r, [north, { ...south, limit: bridge }], 192);
+  assert.deepEqual([beside.blocked, beside.answer.bad], [null, []]);
+  const told = withLimits(r, [{ ...north, name: "Mill Lane", limit: { text: "7.5 t", line: [] } }], 192);
+  assert.equal(told.blocked, null);
+  assert.deepEqual([told.answer.why[0].text, told.answer.why[0].own, told.answer.why[0].roads], ["7.5 t", true, ["Mill Lane"]]);
+  // No tiles: said, and not as the driver's own business.
+  assert.equal(withLimits(r, null, 192).answer.why[0].own, undefined);
+  assert.equal(limitsOn(r, [{ ...north, limit: { ...bridge, low: 210 } }], 192).bad.length, 0);
+});
+
+test("a drawn part replaces the points that were there", () => {
+  const line = [[52, -1], [52.02, -1], [52.04, -1], [52.06, -1], [52.08, -1]];
+  const plan = { from: { name: "", lat: 52, lon: -1 }, to: { name: "", lat: 52.08, lon: -1 }, vias: [line[1], line[2], line[3]] };
+  const next = withTrace(plan, { line, cuts: [1, 2, 3] }, { path: [[52.03, -1], [52.05, -1]], vias: [[52.031, -1.01], [52.049, -1.01]] });
+  assert.deepEqual(next.vias, [line[1], [52.031, -1.01], [52.049, -1.01], line[3]]);
+  assert.deepEqual(next.free, [2]);
+});
+
+test("on a drawn part the height is still asked for, the weight is not", async () => {
+  const asked = [];
+  globalThis.fetch = async (u) => (asked.push(String(u)), Response.json(answer));
+  const res = await draw({ points: [ends[0], [52.03, -1], [52.06, -1], ends[1]], free: [1], feet: 16, inches: 0 });
+  const r = await res.json();
+  const routes = asked.filter((u) => u.includes("calculateRoute"));
+  assert.equal(routes.length, 3);
+  assert.ok(routes.every((u) => /vehicleHeight=4\.88&/.test(u)));
+  assert.deepEqual(routes.map((u) => u.includes("vehicleWeight")), [true, false, true]);
+  assert.equal(r.free.length, 1);
 });
 
 test("a route drawn for a lower trailer is not good for a higher one", () => {

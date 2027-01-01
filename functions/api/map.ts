@@ -1,15 +1,14 @@
 import { sameCode } from "./trailers.ts";
 import { validHeight } from "../../src/lib/cab/shared.ts";
-import { type Limit, type Pt, type RoadPart, type RouteAnswer, feetText, whyBad } from "../../src/lib/cab/truck-map.ts";
-import { inLondon } from "../../src/lib/cab/closures.ts";
-import { VectorTile } from "@mapbox/vector-tile";
-import { PbfReader } from "pbf";
+import { limitFrom, roadsIn, tileOf } from "../../src/lib/cab/road-tiles.ts";
+import { MAX_POINTS } from "../../src/lib/cab/trace.ts";
+import { type Limit, type Pt, type RoadPart, type RouteAnswer, type Why, flat, whyBad } from "../../src/lib/cab/truck-map.ts";
 
 /**
  * The truck map, from TomTom. The key stays here; phones never see it.
  *   GET  /api/map/tile/{z}/{x}/{y}                    -> vector tile with truck restrictions
  *   GET  /api/map/search?q=                           -> { places }
- *   POST /api/map/route { points, feet, inches }      -> RouteAnswer
+ *   POST /api/map/route { points, free, feet, inches } -> RouteAnswer
  * All need the X-Team-Code header, so a stranger cannot use up the free monthly allowance.
  */
 type Env = { TEAM_CODE?: string; TOMTOM_KEY?: string };
@@ -20,7 +19,6 @@ const HOST = "https://api.tomtom.com";
 const TRUCK = "vehicleWidth=2.55&vehicleWeight=44000";
 /** Tiles list every limit up to this height and the phone picks out its own, so all drivers share the same tiles. */
 const TILE_HEIGHT_M = 5.4;
-const MAX_POINTS = 12;
 /** The free key allows only a few requests a second. */
 const RETRY_MS = 1200;
 
@@ -64,23 +62,6 @@ async function shared(url: string, key: string, waitUntil: Ctx["waitUntil"], typ
 
 /** More than this many tiles for the reasons of one route: left unexplained, and red. */
 const MAX_WHY_TILES = 8;
-const Z = 14;
-
-function tileOf([lat, lon]: Pt): string {
-  const n = 2 ** Z;
-  return `${Z}/${Math.floor(((lon + 180) / 360) * n)}/${Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n)}`;
-}
-
-export function limitFrom(p: Record<string, unknown>, line: Pt[]): Limit | null {
-  if (p.max_height !== undefined && String(p.max_height_unit) === "9") return { text: `${feetText(Number(p.max_height))} bridge`, low: Number(p.max_height), line };
-  if (p.no_entry_icon) return { text: "no trucks sign", line };
-  const when = p.max_weight_period;
-  // London Lorry Control: over 18 t at night.
-  if (p.max_weight) return { text: `${p.max_weight} t${when ? `, ${when}` : ""}`, night: String(p.max_weight) === "18" && !!when && line.every(inLondon), line };
-  if (p.max_width || p.max_length) return { text: p.max_width ? "width limit" : "length limit", line };
-  return null;
-}
-
 async function limitsAlong(part: Pt[], key: string, waitUntil: Ctx["waitUntil"]): Promise<Limit[] | null> {
   const tiles = new Set<string>();
   part.forEach((b, i) => {
@@ -92,19 +73,7 @@ async function limitsAlong(part: Pt[], key: string, waitUntil: Ctx["waitUntil"])
   for (const name of tiles) {
     const res = await tile(name, key, waitUntil);
     if (!res.ok) return null;
-    const roads = new VectorTile(new PbfReader(new Uint8Array(await res.arrayBuffer()))).layers.roads;
-    const [z, x, y] = name.split("/").map(Number);
-    for (let i = 0; i < (roads?.length ?? 0); i++) {
-      const f = roads.feature(i);
-      // Drawing the shape is the slow part, and most roads have no limit.
-      if (!limitFrom(f.properties, [])) continue;
-      const g = f.toGeoJSON(x, y, z).geometry;
-      const lines = g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : [];
-      for (const l of lines) {
-        const limit = limitFrom(f.properties, l.map(([lon, lat]): Pt => [lat, lon]));
-        if (limit) out.push(limit);
-      }
-    }
+    for (const road of roadsIn(await res.arrayBuffer(), name, false)) if (road.limit) out.push(road.limit);
   }
   return out;
 }
@@ -151,17 +120,14 @@ function pointsFrom(value: unknown): Pt[] | null {
   return out.every(([lat, lon]) => lat > 49 && lat < 61 && lon > -9 && lon < 2.5) ? out : null;
 }
 
-async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"]) {
-  const body = (await request.json().catch(() => null)) as { points?: unknown; feet?: unknown; inches?: unknown } | null;
-  const points = pointsFrom(body?.points);
-  const height = validHeight(body?.feet, body?.inches);
-  if (!points || !height) return reply({ error: "bad-request" }, 400);
-  // Rounded up, never down.
-  const metres = Math.ceil((height.feet * 12 + height.inches) * 2.54) / 100;
+type Answer = { routes?: TomTomRoute[]; detailedError?: { code?: string } };
+
+/** One request. `free`: a part the driver drew, where only the height counts. */
+async function oneRoute(points: Pt[], metres: number, free: boolean, heading: number | null, key: string): Promise<TomTomRoute | Response> {
   const url =
     `${HOST}/routing/1/calculateRoute/${points.map((p) => p.map((n) => n.toFixed(5)).join(",")).join(":")}/json?key=${encodeURIComponent(key)}` +
-      `&travelMode=truck&vehicleHeight=${metres}&${TRUCK}&vehicleLength=16.5&vehicleCommercial=true&traffic=false&sectionType=travelMode`;
-  type Answer = { routes?: TomTomRoute[]; detailedError?: { code?: string } };
+    `&travelMode=truck&vehicleHeight=${metres}${free ? "" : `&${TRUCK}&vehicleLength=16.5&vehicleCommercial=true`}&traffic=false&sectionType=travelMode` +
+    (heading === null ? "" : `&vehicleHeading=${heading}`);
   // The instructions only name the roads. A route without names is better than none.
   let res = await ask(`${url}&instructionsType=text&language=en-GB`);
   let answer = (await res.json().catch(() => ({}))) as Answer;
@@ -169,36 +135,65 @@ async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"])
     res = await ask(url);
     answer = (await res.json().catch(() => ({}))) as Answer;
   }
-  const best = answer.routes?.[0];
-  if (!best) {
-    const code = answer.detailedError?.code ?? "";
-    return res.status === 429 ? reply({ error: "limit" }, 429) : reply({ error: code === "NO_ROUTE_FOUND" ? "no-route" : "route" }, 502);
+  if (answer.routes?.[0]) return answer.routes[0];
+  return res.status === 429 ? reply({ error: "limit" }, 429) : reply({ error: answer.detailedError?.code === "NO_ROUTE_FOUND" ? "no-route" : "route" }, 502);
+}
+
+/** Which way the line runs at its end, in degrees from north. */
+function headingAt(line: Pt[]): number | null {
+  const end = line[line.length - 1];
+  for (let i = line.length - 2; i >= 0; i--) {
+    const [x, y] = flat(line[i])(end);
+    if (Math.hypot(x, y) > 5) return (Math.round((Math.atan2(x, y) * 180) / Math.PI) + 360) % 360;
   }
+  return null;
+}
+
+async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"]) {
+  const body = (await request.json().catch(() => null)) as { points?: unknown; free?: unknown; feet?: unknown; inches?: unknown } | null;
+  const points = pointsFrom(body?.points);
+  const height = validHeight(body?.feet, body?.inches);
+  const drawn = body?.free ?? [];
+  if (!points || !height || !Array.isArray(drawn) || !drawn.every((n) => Number.isInteger(n) && n >= 0 && n < points.length - 1)) return reply({ error: "bad-request" }, 400);
+  // Rounded up, never down.
+  const metres = Math.ceil((height.feet * 12 + height.inches) * 2.54) / 100;
+  const isFree = new Set(drawn as number[]);
+
   const line: Pt[] = [];
   const cuts: number[] = [];
-  for (const leg of best.legs ?? []) {
-    cuts.push(line.length);
-    for (const p of leg.points ?? []) line.push([p.latitude, p.longitude]);
+  const bad: [number, number][] = [];
+  const why: Why[] = [];
+  const free: [number, number][] = [];
+  const instructions: Instruction[] = [];
+  let length = 0;
+  let seconds = 0;
+  // Legs with the same rules go in one request.
+  for (let a = 0; a < points.length - 1; ) {
+    let b = a + 1;
+    while (b < points.length - 1 && isFree.has(b) === isFree.has(a)) b++;
+    const own = isFree.has(a);
+    const part = await oneRoute(points.slice(a, b + 1), metres, own, a ? headingAt(line) : null, key);
+    if (part instanceof Response) return part;
+    const from = line.length;
+    for (const leg of part.legs ?? []) {
+      cuts.push(line.length);
+      for (const p of leg.points ?? []) line.push([p.latitude, p.longitude]);
+    }
+    if (own) free.push([from, line.length - 1]);
+    // Parts TomTom could not plan for a truck.
+    for (const s of part.sections ?? []) {
+      if (s.travelMode === "truck") continue;
+      bad.push([from + s.startPointIndex, from + s.endPointIndex]);
+      const piece = line.slice(from + s.startPointIndex, from + s.endPointIndex + 1);
+      const limits = await limitsAlong(piece, key, waitUntil).catch(() => null);
+      why.push(limits ? whyBad(piece, limits, height.feet * 12 + height.inches) : { text: "", night: false });
+    }
+    for (const i of part.guidance?.instructions ?? []) instructions.push({ ...i, routeOffsetInMeters: (i.routeOffsetInMeters ?? 0) + length });
+    length += part.summary?.lengthInMeters ?? 0;
+    seconds += part.summary?.travelTimeInSeconds ?? 0;
+    a = b;
   }
-  // Parts TomTom could not plan for a truck.
-  const bad = (best.sections ?? []).filter((s) => s.travelMode !== "truck").map((s): [number, number] => [s.startPointIndex, s.endPointIndex]);
-  const why = [];
-  for (const [a, b] of bad) {
-    const part = line.slice(a, b + 1);
-    const limits = await limitsAlong(part, key, waitUntil).catch(() => null);
-    why.push(limits ? whyBad(part, limits, height.feet * 12 + height.inches) : { text: "", night: false });
-  }
-  const out: RouteAnswer = {
-    line,
-    cuts: cuts.slice(1),
-    bad,
-    why,
-    roads: roadsFrom(best.guidance?.instructions ?? []),
-    metres: best.summary?.lengthInMeters ?? 0,
-    seconds: best.summary?.travelTimeInSeconds ?? 0,
-    feet: height.feet,
-    inches: height.inches,
-  };
+  const out: RouteAnswer = { line, cuts: cuts.slice(1), bad, why, ...(free.length ? { free } : {}), roads: roadsFrom(instructions), metres: length, seconds, feet: height.feet, inches: height.inches };
   return reply(out);
 }
 

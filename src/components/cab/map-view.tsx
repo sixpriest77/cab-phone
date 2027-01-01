@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { type GeoJSONSource, LngLatBounds, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { NEAR_IN, type Plan, type Pt, type RouteAnswer, insertAt, thin } from "@/lib/cab/truck-map";
+import { NEAR_IN, type Plan, type Pt, type RouteAnswer, feetText, thin, withoutVia } from "@/lib/cab/truck-map";
+import { isOnRoute } from "@/lib/cab/draw-way";
+import { limitFrom } from "@/lib/cab/road-tiles";
 
 setWorkerUrl(workerUrl);
 
@@ -11,8 +13,8 @@ const RED = "#d01f1a";
 const AMBER = "#e2a21a";
 /** A sign this close to the route counts as beside it. */
 const BESIDE_M = 150;
-/** Only this close can a finger change the route. Further out every touch just moves the map. */
-const PULL_ZOOM = 12;
+/** Only this close can a finger draw, and the two ends be moved. */
+const DRAW_ZOOM = 12.5;
 const FONT = ["Panel Narrow"];
 const xy = (p: Pt): [number, number] => [p[1], p[0]];
 
@@ -37,7 +39,7 @@ function signs(height: number, line: Pt[] | null): StyleSpecification["layers"] 
   const close = ["all", upTo(height + NEAR_IN), [">", inches, height]];
   const layer = (id: string, filter: unknown, minzoom: number, image: string): StyleSpecification["layers"][number] => ({
     id, type: "symbol", source: "t", "source-layer": "roads", minzoom, filter: filter as Expr,
-    layout: { "symbol-placement": "point", "icon-image": image, "icon-size": by([[9, 0.75], [13, 1]]), "text-field": limitText, "text-font": FONT, "text-size": by([[9, 10.5], [13, 14]]), "icon-padding": 1, "text-padding": 0, "symbol-sort-key": inches as unknown as Expr },
+    layout: { "symbol-placement": "point", "icon-image": image, "icon-size": by([[9, 0.42], [13, 0.52], [16, 0.7]]), "text-field": limitText, "text-font": FONT, "text-size": by([[9, 6.5], [13, 8], [16, 10.5]]), "icon-padding": 1, "text-padding": 0, "symbol-sort-key": inches as unknown as Expr },
     paint: { "text-color": "#111" },
   });
   return [
@@ -60,6 +62,7 @@ function style(height: number): StyleSpecification {
     sources: {
       t: { type: "vector", tiles: [`${location.origin}/api/map/tile/{z}/{x}/{y}`], minzoom: 5, maxzoom: 14, attribution: "© TomTom" },
       route: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      trace: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     },
     layers: [
       { id: "bg", type: "background", paint: { "background-color": "#efece3" } },
@@ -75,7 +78,7 @@ function style(height: number): StyleSpecification {
       })),
       { id: "route-edge", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#0b2f73", "line-width": by([[6, 5], [12, 8], [16, 13]]), "line-opacity": ["case", ["get", "old"], 0.3, 1] } },
       { id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": by([[6, 3.4], [12, 5.6], [16, 10]]), "line-opacity": ["case", ["get", "old"], 0.35, 1] } },
-      { id: "route-hit", type: "line", source: "route", paint: { "line-color": "#000", "line-opacity": 0, "line-width": 34 } },
+      { id: "trace", type: "line", source: "trace", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#c2189b", "line-width": 7, "line-opacity": 0.75 } },
       { id: "street-name", type: "symbol", source: "t", "source-layer": "roads", minzoom: 14, filter: ["has", "name"], layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": FONT, "text-size": 13 }, paint: { "text-color": "#4b463b", "text-halo-color": "#fff", "text-halo-width": 1.5 } },
       { id: "road-number", type: "symbol", source: "t", "source-layer": "roads", minzoom: 7, filter: ["has", "shield_icon_text_0"], layout: { "symbol-placement": "line", "symbol-spacing": 320, "text-rotation-alignment": "viewport", "text-field": ["get", "shield_icon_text_0"], "text-font": FONT, "text-size": 13, "text-padding": 14 }, paint: { "text-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], ["M", "A"], "#fff", "#111"], "text-halo-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], "M", "#1c4f9c", "A", "#1d6b3f", "#fff"], "text-halo-width": 3 } },
       { id: "place", type: "symbol", source: "t", "source-layer": "places", maxzoom: 14, layout: { "text-field": ["get", "name"], "text-font": FONT, "text-size": ["interpolate", ["linear"], ["to-number", ["get", "display_class"], 12], 5, 19, 12, 13], "symbol-sort-key": ["to-number", ["get", "priority"], 200], "text-padding": 8 }, paint: { "text-color": "#26231c", "text-halo-color": "#fff", "text-halo-width": 2 } },
@@ -124,6 +127,8 @@ function pin(label: string, cls: string) {
   return el;
 }
 
+const traceLine = (pts: Pt[]) => ({ type: "Feature" as const, properties: {}, geometry: { type: "LineString" as const, coordinates: pts.map(xy) } });
+
 const features = (line: RouteAnswer | null, old: boolean, permit: boolean) => {
   const part = (pts: Pt[], color: string) => ({ type: "Feature" as const, properties: { old, color }, geometry: { type: "LineString" as const, coordinates: pts.map(xy) } });
   return {
@@ -142,19 +147,24 @@ export type MapViewProps = {
   team: string;
   /** Goes up by one to show the next red part. */
   look: number;
-  /** The same for the pulled points. */
-  lookVia: number;
+  /** A place to show. */
+  spot: Pt | null;
+  /** A finger draws now. `trace`: the way drawn so far, in one or more goes. */
+  drawing: boolean;
+  trace: Pt[];
+  /** `blur`: how many metres off the finger may be at this zoom. */
+  onTrace: (trace: Pt[], blur: number) => void;
   onPlan: (next: Plan) => void;
   onTrouble: (message: string) => void;
   /** The company has a London night permit: that limit is amber, not red. */
   permit: boolean;
 };
 
-export default function MapView({ plan, drawn, old, height, team, look, lookVia, onPlan, onTrouble, permit }: MapViewProps) {
+export default function MapView({ plan, drawn, old, height, team, look, spot, drawing, trace, onTrace, onPlan, onTrouble, permit }: MapViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
-  const live = useRef({ plan, drawn, old, onPlan, onTrouble, permit });
-  live.current = { plan, drawn, old, onPlan, onTrouble, permit };
+  const live = useRef({ plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit });
+  live.current = { plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit };
   const framed = useRef("");
   const [close, setClose] = useState(false);
 
@@ -202,7 +212,7 @@ export default function MapView({ plan, drawn, old, height, team, look, lookVia,
       if (id === "low" || id === "near") m.addImage(id, sign(id === "low" ? RED : AMBER), { pixelRatio: 2 });
     });
     m.on("load", paint);
-    const zoomed = () => setClose(m.getZoom() >= PULL_ZOOM);
+    const zoomed = () => setClose(m.getZoom() >= DRAW_ZOOM);
     m.on("zoom", zoomed);
     zoomed();
     m.on("error", (e) => {
@@ -212,42 +222,82 @@ export default function MapView({ plan, drawn, old, height, team, look, lookVia,
       else if (status || !navigator.onLine) live.current.onTrouble("The map did not load. Bridges may be missing.");
     });
 
-    // Pull the line on to another road.
-    const grab = (e: MapMouseEvent | MapTouchEvent) => {
-      const { drawn: d, old: o, plan: p } = live.current;
-      if (m.getZoom() < PULL_ZOOM || !d || o || ("points" in e && e.points.length > 1) || (e.originalEvent.target as HTMLElement).closest(".map-pin")) return;
+    // One finger draws, two move the map.
+    const begin = (e: MapMouseEvent | MapTouchEvent) => {
+      if (!live.current.drawing || m.getZoom() < DRAW_ZOOM || ("points" in e && e.points.length > 1)) return;
       e.preventDefault();
-      const at = insertAt([e.lngLat.lat, e.lngLat.lng], d);
-      const from = e.point;
-      const ghost = new Marker({ element: pin("", "via") }).setLngLat(e.lngLat);
-      let to: { lat: number; lng: number } | null = null;
+      const mine: Pt[] = [[e.lngLat.lat, e.lngLat.lng]];
+      let last = e.point;
+      const show = (more: Pt[]) => (m.getSource("trace") as GeoJSONSource | undefined)?.setData(traceLine([...live.current.trace, ...more]));
       const move = (n: MapMouseEvent | MapTouchEvent) => {
-        if ("points" in n && n.points.length > 1) return stop();
-        if (!to && from.dist(n.point) < 10) return;
-        if (!to) ghost.addTo(m);
-        to = n.lngLat;
-        ghost.setLngLat(n.lngLat);
+        if ("points" in n && n.points.length > 1) return cancel();
+        if (last.dist(n.point) < 3) return;
+        last = n.point;
+        mine.push([n.lngLat.lat, n.lngLat.lng]);
+        show(mine);
       };
+      const second = (n: MapTouchEvent) => n.points.length > 1 && cancel();
       const stop = () => {
         m.off("mousemove", move);
         m.off("touchmove", move);
+        m.off("touchstart", second);
         m.off("mouseup", drop);
         m.off("touchend", drop);
-        m.off("touchcancel", stop);
-        ghost.remove();
+        m.off("touchcancel", cancel);
+      };
+      const cancel = () => {
+        stop();
+        show([]);
       };
       const drop = () => {
         stop();
-        if (to) live.current.onPlan({ ...p, vias: [...p.vias.slice(0, at), [to.lat, to.lng], ...p.vias.slice(at)] });
+        // Four pixels: as close as a finger gets.
+        if (mine.length > 2) live.current.onTrace([...live.current.trace, ...mine], (4 * 78271.5 * Math.cos((mine[0][0] * Math.PI) / 180)) / 2 ** m.getZoom());
+        else show([]);
       };
       m.on("mousemove", move);
       m.on("touchmove", move);
+      m.on("touchstart", second);
       m.on("mouseup", drop);
       m.on("touchend", drop);
-      m.on("touchcancel", stop);
+      m.on("touchcancel", cancel);
     };
-    m.on("mousedown", "route-hit", grab);
-    m.on("touchstart", "route-hit", grab);
+    m.on("mousedown", begin);
+    m.on("touchstart", begin);
+
+    // A tap on a small sign shows it large.
+    let bubble: Marker | null = null;
+    m.on("click", (e) => {
+      bubble?.remove();
+      bubble = null;
+      if (live.current.drawing) return;
+      const { x, y } = e.point;
+      const hit = (layers: string[], r: number) => m.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers });
+      const f = hit(["low-route", "near-route", "low", "near", "dot"], 16)[0] ?? hit(["no-lorry", "no-lorry-night"], 8)[0];
+      const limit = f && limitFrom(f.properties, [[e.lngLat.lat, e.lngLat.lng]]);
+      if (!f || !limit) return;
+      const g = f.geometry;
+      const mid = g.type === "LineString" ? g.coordinates[g.coordinates.length >> 1] : g.type === "Point" ? g.coordinates : null;
+      const at: Pt = limit.low !== undefined && mid ? [mid[1], mid[0]] : [e.lngLat.lat, e.lngLat.lng];
+      const el = document.createElement("div");
+      el.className = "map-sign";
+      const big = document.createElement("strong");
+      big.textContent = limit.low !== undefined ? feetText(limit.low) : limit.text;
+      if (limit.low === undefined) big.className = "text";
+      else if (limit.low > live.current.height) big.className = "near";
+      const road = document.createElement("span");
+      road.textContent = [f.properties.shield_icon_text_0, f.properties.name].filter(Boolean).join(", ") || "Road without a name";
+      const where = document.createElement("span");
+      where.textContent = "…";
+      el.append(big, road, where);
+      const mine = new Marker({ element: el, anchor: "bottom" }).setLngLat(xy(at)).addTo(m);
+      bubble = mine;
+      const { drawn: d, old: o } = live.current;
+      void isOnRoute(at, limit.text, d && !o ? d.line : null, live.current.height, team).then((on) => {
+        where.textContent = on === null ? "" : on ? "ON YOUR ROUTE" : "Not on your route";
+        if (on) el.classList.add("on");
+      });
+    });
     return () => {
       map.current = null;
       m.remove();
@@ -281,44 +331,65 @@ export default function MapView({ plan, drawn, old, height, team, look, lookVia,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [look]);
 
-  // The two ends and the pulled points can be moved too. A tap on a pulled point takes it away.
+  useEffect(() => {
+    const m = map.current;
+    (m?.getSource("trace") as GeoJSONSource | undefined)?.setData(traceLine(trace));
+  }, [trace]);
+
+  // A limit on the route itself is told large, without a tap.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !drawn || old) return;
+    const marks = drawn.bad.flatMap(([a, b], i) => {
+      const w = drawn.why?.[i];
+      if (!w?.text || (permit && w.night)) return [];
+      const el = document.createElement("div");
+      el.className = "map-limit";
+      el.textContent = w.text;
+      return [new Marker({ element: el, anchor: "bottom", offset: [0, -8] }).setLngLat(xy(drawn.line[(a + b) >> 1])).addTo(m)];
+    });
+    return () => marks.forEach((k) => k.remove());
+  }, [drawn, old, permit]);
+
+  // The two ends and the pulled points of older routes can be moved too. A tap on a pulled point takes it away.
   useEffect(() => {
     const m = map.current;
     if (!m) return;
     const add = (at: LngLatLike, label: string, cls: string, put: (p: { lat: number; lng: number }) => Plan, tap?: () => Plan) => {
       const el = pin(label, cls);
-      const mark = new Marker({ element: el, draggable: close }).setLngLat(at).addTo(m);
+      const mark = new Marker({ element: el, draggable: close && !drawing }).setLngLat(at).addTo(m);
       let moved = false;
       mark.on("dragstart", () => (moved = true));
       mark.on("dragend", () => {
         live.current.onPlan(put(mark.getLngLat()));
         setTimeout(() => (moved = false));
       });
-      if (tap && close) el.addEventListener("click", () => !moved && live.current.onPlan(tap()));
+      if (tap && close && !drawing) el.addEventListener("click", () => !moved && live.current.onPlan(tap()));
       return mark;
     };
     const end = (which: "from" | "to", label: string) =>
-      add([plan[which].lon, plan[which].lat], label, "end", (q) => ({ ...plan, [which]: { name: "Point on the map", lat: q.lat, lon: q.lng } }));
+      add([plan[which].lon, plan[which].lat], label, "end", (q) => ({ ...plan, [which]: { name: "Point on the map", lat: q.lat, lon: q.lng }, free: plan.free?.filter((n) => n !== (which === "from" ? 0 : plan.vias.length)) }));
     const marks = [
-      ...plan.vias.map((v, i) =>
-        add(xy(v), "", "via", (q) => ({ ...plan, vias: plan.vias.map((w, j): Pt => (j === i ? [q.lat, q.lng] : w)) }), () => ({ ...plan, vias: plan.vias.filter((_, j) => j !== i) })),
+      // The points of a drawn way are only for the route planner.
+      ...plan.vias.flatMap((v, i) =>
+        plan.free?.includes(i) || plan.free?.includes(i + 1)
+          ? []
+          : [add(xy(v), "", "via", (q) => ({ ...plan, vias: plan.vias.map((w, j): Pt => (j === i ? [q.lat, q.lng] : w)) }), () => withoutVia(plan, i))],
       ),
       end("from", "A"),
       end("to", "B"),
     ];
     return () => marks.forEach((k) => k.remove());
-  }, [plan, close]);
+  }, [plan, close, drawing]);
 
   useEffect(() => {
-    const v = plan.vias[(lookVia - 1) % plan.vias.length];
-    if (lookVia && v) map.current?.easeTo({ center: xy(v), zoom: Math.max(map.current.getZoom(), 14) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lookVia]);
+    if (spot) map.current?.easeTo({ center: xy(spot), zoom: Math.max(map.current.getZoom(), 15) });
+  }, [spot]);
 
   return (
-    <div className="map-box">
+    <div className={drawing ? "map-box drawing" : "map-box"}>
       <div ref={box} />
-      {close ? null : <p className="map-hint">Zoom in to pull the route</p>}
+      {drawing ? <p className="map-hint">{close ? "One finger draws, two move the map" : "Zoom in with two fingers to draw"}</p> : null}
     </div>
   );
 }
