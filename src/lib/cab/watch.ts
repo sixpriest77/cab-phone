@@ -31,6 +31,54 @@ const roadAt = (roads: RoadPart[] | undefined, metres: number) => roads?.filter(
 const miles = (m: number) => `${Math.max(0, Math.round(m / 1609.344))} mi`;
 const WORDS: Record<Incident["kind"], string> = { CLOSED: "Closed", ACCIDENT: "Accident", LANES: "Lane closed", WORKS: "Roadworks", BREAKDOWN: "Broken-down vehicle" };
 
+/** What the driver meets there, in two words. */
+function whatOf(h: OnRoute): string {
+  if (h.kind === "CLOSED") return h.slip ? "SLIP CLOSED" : "CLOSED";
+  if (h.kind === "ACCIDENT") return "ACCIDENT";
+  if (h.kind === "BREAKDOWN") return "BREAKDOWN";
+  if (h.kind === "LANES" || /\blanes?\b[^.]*clos|clos[^.]*\blanes?\b/i.test(h.text)) return "LANE CLOSED";
+  return /narrow lane/i.test(h.text) ? "NARROW LANES" : "ROADWORKS";
+}
+
+/** "between A389 and A395" is "A389 to A395", "J5-J6" stays. */
+const placeText = (s: string) =>
+  s
+    .replace(/^(?:between(?: to)?|connector at|at|the)\s+(?=\S)/i, "")
+    .replace(/(J\w+)-(J\w+)/gi, (_, a: string, b: string) => `${a.toUpperCase()} to ${b.toUpperCase()}`)
+    .replace(/\s+and\s+/, " to ")
+    .replace(/\s*\/+\s*(?=[AMJ]\d)/g, " ")
+    .trim();
+
+/** One thing on the way, for the phone's picture. */
+export type RoadRow = { road: string; what: string; when: string; where: string; note: string; hot: boolean };
+
+/** The same as on the Roads page, the worst first. One notice for several pieces of a road is one row. */
+export function roadRows(report: Report, w: WatchState): RoadRow[] {
+  const say = (road: string, what: string, where: string): RoadRow => ({ road, what, when: "", where, note: "", hot: true });
+  const out: RoadRow[] = [];
+  if (w.fault === "low") out.push(say("LOW BRIDGE", feetText(w.low?.low ?? 0), `${w.low?.road ? `On ${w.low.road}. ` : ""}Do not use this route`));
+  if (w.fault === "lower") out.push(say("WRONG HEIGHT", "", "Route drawn for a lower trailer"));
+  if (w.fault === "unchecked") out.push(say("NO DATA", "", "Heights not checked"));
+  if (w.missing.planned) out.push(say("NO DATA", "", "Planned closures not checked"));
+  if (w.missing.live) out.push(say("NO DATA", "", "Accidents not checked"));
+  if (w.missing.london) out.push(say("NO DATA", "", "London not checked"));
+  const seen = new Map<string, { row: RoadRow; places: string[]; miles: number }>();
+  for (const h of report.variants[0].hits) {
+    const a = h.event.about;
+    if (!a) continue;
+    const key = [h.event.road, a.what, h.event.where, a.text].join("|");
+    const had = seen.get(key);
+    if (had) {
+      if (a.place && !had.places.includes(a.place)) had.places.push(a.place);
+      had.miles = Math.min(had.miles, a.miles);
+    } else seen.set(key, { row: { road: h.event.road, what: a.what, when: h.event.where.replace(" - ", "-"), where: "", note: a.text, hot: h.serious }, places: a.place ? [a.place] : [], miles: a.miles });
+  }
+  for (const { row, places, miles: m } of seen.values()) out.push({ ...row, where: [places.slice(0, 2).join(", "), `after ${m} mi`].filter(Boolean).join(" \u00b7 ") });
+  const spare = report.pick > 0 && !report.allBlocked && !w.fault ? report.variants[report.pick] : null;
+  if (spare) out.splice(1, 0, { road: spare.variant.name, what: "IS OPEN", when: "", where: "No known closure on this spare", note: "", hot: false });
+  return out;
+}
+
 function eventOf(h: OnRoute, c: Choice, nowMs: number): RoadEvent {
   const road = h.road || roadAt(c.drawn.roads, h.from) || "ROAD";
   const ahead = h.startMs !== undefined && h.startMs > nowMs;
@@ -42,6 +90,7 @@ function eventOf(h: OnRoute, c: Choice, nowMs: number): RoadEvent {
     severity: ahead && h.kind !== "CLOSED" ? "Planned" : "",
     where: hoursText(h, nowMs),
     detail: `${WORDS[h.kind]}${h.place ? `, ${h.place}` : ""}, ${miles(h.from)} from the start. ${h.src === "NH" ? "National Highways" : "TfL"}: ${h.text}`.slice(0, 260),
+    about: { what: whatOf(h), place: placeText(h.place), miles: Math.max(0, Math.round(h.from / 1609.344)), text: h.text },
     startMs: h.startMs,
     endMs: h.endMs,
   };

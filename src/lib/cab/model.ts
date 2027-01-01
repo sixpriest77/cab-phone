@@ -60,6 +60,8 @@ export type RoadEvent = {
   /** Lanes shut out of the lanes the carriageway has, when the feed says. */
   lanesClosed?: number;
   lanesTotal?: number;
+  /** For the phone's picture: what it is, where, how far from the start, and the notice in its own words. */
+  about?: { what: string; place: string; miles: number; text: string };
 };
 
 type TflDisruption = {

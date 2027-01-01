@@ -6,7 +6,7 @@ import { useMarks } from "./use-marks";
 import { type MarkHit, markDay, markText, marksOn } from "@/lib/cab/marks";
 import { isSerious, nextTime, tripFrom } from "@/lib/cab/closures";
 import { type Height, type RouteAnswer, type SavedRoute, feetText, heightFault, inchesOf } from "@/lib/cab/truck-map";
-import { MAP_ID, roadNames, watchLines, watchReport, watchVerdict } from "@/lib/cab/watch";
+import { MAP_ID, roadNames, roadRows, watchLines, watchReport, watchVerdict } from "@/lib/cab/watch";
 
 const clockNow = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 /** An unchanged list goes to the panel again only after this: the panel repaints for it. */
@@ -60,7 +60,7 @@ export function useMapWatch(o: { routes: SavedRoute[]; journeyId: string; team: 
   }, [sig, o.nowMs]);
 
   if (!route || !report) return null;
-  return { route, chosen: chosen!, when, report, lines: panel, updated, state, closures, marks: ownMarks, verdict: watchVerdict(route, report, state, o.now), feed: { live: !state.missing.live, closures: !state.missing.planned, tfl: !state.missing.london } };
+  return { route, chosen: chosen!, when, report, rows: roadRows(report, state), lines: panel, updated, state, closures, marks: ownMarks, verdict: watchVerdict(route, report, state, o.now), feed: { live: !state.missing.live, closures: !state.missing.planned, tfl: !state.missing.london } };
 }
 export type MapWatch = NonNullable<ReturnType<typeof useMapWatch>>;
 

@@ -66,6 +66,22 @@ export function wxWindows(wx: Wx): { now: WxWindow; next: WxWindow | null } {
   };
 }
 
+/** The phone's own picture has room for more: now, and the hours 1, 2 and 4 from now. */
+export function wxHours(wx: Wx): (WxWindow & { chance: number | null })[] {
+  const { now } = wxWindows(wx);
+  const h = wx.raw?.hourly;
+  const num = (v: unknown) => (typeof v === "number" ? v : null);
+  const first = Number(wx.upd.slice(3, 5)) >= 30 ? 2 : 1;
+  const later = [first, first + 1, first + 3].flatMap((i) => {
+    const time = h?.time?.[i];
+    if (typeof time !== "string") return [];
+    const chance = num(h?.precipitation_probability?.[i]);
+    const [temp, gust] = [num(h?.temperature_2m?.[i]), num(h?.wind_gusts_10m?.[i])];
+    return [{ time: time.slice(11, 16), icon: wxIcon(num(h?.weather_code?.[i]) ?? 3, h?.is_day?.[i] !== 0, chance), temp: temp === null ? null : Math.round(temp), gust: gust === null ? null : Math.round(gust), chance }];
+  });
+  return [{ ...now, time: "NOW", chance: num(h?.precipitation_probability?.[0]) }, ...later];
+}
+
 export async function fetchWx(lat: number, lon: number): Promise<Wx> {
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}` +

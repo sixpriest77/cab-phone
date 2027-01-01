@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { MapWatch } from "@/components/cab/map-watch";
 import { type Shown, Face38, type Turn } from "@/components/cab/face38";
-import { type Log, HOUR, allShifts, clock, currentShift, nextUp, serviceSign } from "@/lib/cab/shift-log";
+import { type Log, type Shift, HOUR, allShifts, breakTime, clock, currentShift, nextUp, serviceSign, worked } from "@/lib/cab/shift-log";
 import { type Wx, type WxIcon, type WxWindow, HOT_MPH, wxWindows } from "@/lib/cab/weather";
 
 /** The main page: the panel's picture, which takes turns with the road, the weather and the next break, and the three cards. */
@@ -25,6 +25,17 @@ export function cleanPic(value: unknown): Pic {
 const WX_OLD_MS = HOUR;
 const fresh = (wx: Wx | null, now: number): wx is Wx => !!wx && now - wx.at < WX_OLD_MS;
 
+const span = (ms: number) => `${Math.floor(ms / HOUR)}:${String(Math.floor((ms % HOUR) / 60_000)).padStart(2, "0")}`;
+const shiftFacts = (s: Shift, now: number): [string, string][] => {
+  const limit = s.start + 13 * HOUR;
+  return [
+    ["Started", clock(s.start)],
+    ["Worked", span(worked(s, now))],
+    ["Breaks", span(breakTime(s, now))],
+    now < limit ? ["13 h ends", clock(limit)] : ["15 h ends", clock(limit + 2 * HOUR)],
+  ];
+};
+
 /** The height and the trailer number stand on every turn. Nothing to say, no turn. */
 export function Picture({ p, pic, turning, watch, wx, log, now, onQuick }: { p: Shown; pic: Pic; /** Only on the main page; elsewhere the height page stays. */ turning: boolean; watch: MapWatch | null; wx: Wx | null; log: Log; now: number; onQuick: () => void }) {
   const [tick, setTick] = useState(0);
@@ -37,9 +48,9 @@ export function Picture({ p, pic, turning, watch, wx, log, now, onQuick }: { p: 
   }, [on, pic.every]);
   const shift = currentShift(log);
   const turns: Turn[] = [{ kind: "height" }];
-  if (pic.roads && watch && !watch.state.checking) turns.push({ kind: "roads", lines: watch.lines, updated: watch.updated });
+  if (pic.roads && watch && !watch.state.checking) turns.push({ kind: "roads", rows: watch.rows, updated: watch.updated });
   if (pic.weather && fresh(wx, now)) turns.push({ kind: "weather", wx });
-  if (pic.time && shift) turns.push({ kind: "time", next: nextUp(shift, now) });
+  if (pic.time && shift) turns.push({ kind: "time", next: nextUp(shift, now), facts: shiftFacts(shift, now) });
   return (
     <div className="pic">
       <Face38 p={p} turn={on ? turns[tick % turns.length] : turns[0]} onQuick={onQuick} />
