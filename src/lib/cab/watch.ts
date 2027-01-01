@@ -2,7 +2,7 @@ import { type Hit as OnRoute, type Incident, hoursText, isSerious } from "./clos
 import type { PanelLine, RoadEvent } from "./model.ts";
 import { fitWhere } from "./panel-feed.ts";
 import { type Hit, type Leg, type Report, type VariantReport, panelLines } from "./route.ts";
-import { type Choice, type Height, type RoadPart, type SavedRoute, feetText, heightFault, inchesOf } from "./truck-map.ts";
+import { type Choice, type Height, type RoadPart, type SavedRoute, feetText, heightFault, inchesOf, type RouteAnswer } from "./truck-map.ts";
 
 /** A route saved on the map, watched on the Roads page and on the panel without opening the map. */
 
@@ -45,6 +45,11 @@ function eventOf(h: OnRoute, c: Choice, nowMs: number): RoadEvent {
     startMs: h.startMs,
     endMs: h.endMs,
   };
+}
+
+/** One line for a way to choose: "M25 CLOSED 22:00 - 05:30". */
+export function hitText(h: OnRoute, w: RouteAnswer, nowMs: number): string {
+  return `${h.road || roadAt(w.roads, h.from) || "ROAD"} ${h.kind === "LANES" ? "LANE CLOSED" : h.kind} ${hoursText(h, nowMs)}`;
 }
 
 const legOf = (road: string): Leg => ({ road: road.split(" ")[0], from: null, to: null, dir: null, words: [] });

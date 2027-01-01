@@ -4,7 +4,7 @@ import { onRequest } from "../functions/api/map.ts";
 import { limitFrom } from "../src/lib/cab/road-tiles.ts";
 import { limitedMetres, withAll, limitsOn, lowOn, onRoads, pointsFor, withLimits, withTrace } from "../src/lib/cab/trace.ts";
 import { findWays, holdWay } from "../src/lib/cab/ways.ts";
-import { backwards, heightFault, isTooLow, loadRoutes, roundLondon, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
+import { backwards, heightFault, isTooLow, loadRoutes, roundLondon, shutAt, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
 
 const env = { TEAM_CODE: "team", TOMTOM_KEY: "secret-key" };
 const real = globalThis.fetch;
@@ -321,10 +321,42 @@ test("with one good way only, it is left at another place, and a much slower way
   }, 192, "t");
   assert.equal(blocks.length, 2);
   assert.deepEqual(all.list.map((r) => r.seconds), [600, 700]);
+  // The points of a line lie close in bends and far apart on a motorway.
+  const uneven = [...Array.from({ length: 200 }, (_, i) => [52 + i * 0.00005, -1]), [52.2, -1], [52.3, -1]];
+  const [mid] = shutAt(uneven, [{ from: 11000, to: 11240 }]);
+  assert.ok(Math.abs(mid[0] - 52.1) < 0.001);
   const asked = [];
   globalThis.fetch = async (url, init) => (asked.push(init?.body), Response.json(answer));
   await draw({ points: [[52, -1], [52.3, -1]], feet: 16, inches: 0, ways: "else", block: [52.15, -1] });
   const box = JSON.parse(asked.find(Boolean)).avoidAreas.rectangles.at(-1);
   assert.ok(box.southWestCorner.latitude < 52.15 && box.northEastCorner.latitude > 52.15);
   assert.equal((await draw({ points: [[52, -1], [52.3, -1]], feet: 16, inches: 0, ways: "else" })).status, 400);
+});
+
+test("other ways for a saved route leave out the saved one and those with a closure, and stay away from the closed road", async () => {
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  const way = (lon, seconds) => ({ line: [[52, -1], [52.15, lon], [52.3, -1]], cuts: [], bad: [], why: [], metres: 1, seconds, feet: 16, inches: 0 });
+  const have = way(-1, 600);
+  const kinds = [];
+  const ask = async (kind) => (kinds.push(kind), kind === "more" ? [way(-1, 600), way(-1.1, 650)] : kind === "round" ? [way(-1.2, 1300)] : []);
+  const shut = (line) => line[1][1] === -1.1;
+  const r = await findWays(ask, 192, "t", { have, avoid: [[52.15, -1]], shut });
+  assert.deepEqual(r.list.map((x) => x.seconds), [1300]);
+  assert.equal(r.own, null);
+  // Nothing shut: the much slower one is no choice, and the saved way is not offered again.
+  assert.deepEqual((await findWays(ask, 192, "t", { have, avoid: [], shut: () => false })).list.map((x) => x.seconds), [650]);
+  // A closure in the middle gives places on the line. One at the start has no way round.
+  const line = [[52, -1], [52.3, -1]];
+  assert.equal(shutAt(line, [{ from: 10000, to: 14000 }]).length, 3);
+  assert.equal(shutAt(line, [{ from: 0, to: 400 }]).length, 0);
+  assert.ok(shutAt(line, Array.from({ length: 9 }, (_, i) => ({ from: 5000 + i * 2000, to: 5500 + i * 2000 }))).length <= 6);
+  // The points of a line lie close in bends and far apart on a motorway.
+  const uneven = [...Array.from({ length: 200 }, (_, i) => [52 + i * 0.00005, -1]), [52.2, -1], [52.3, -1]];
+  const [mid] = shutAt(uneven, [{ from: 11000, to: 11240 }]);
+  assert.ok(Math.abs(mid[0] - 52.1) < 0.001);
+  const asked = [];
+  globalThis.fetch = async (url, init) => (asked.push(init?.body), Response.json(answer));
+  await draw({ points: [[52, -1], [52.3, -1]], feet: 16, inches: 0, ways: "else", block: [52.1, -1], avoid: Array(9).fill([52.15, -1]) });
+  assert.equal(JSON.parse(asked.find(Boolean)).avoidAreas.rectangles.length, 10);
+  assert.equal((await draw({ points: [[52, -1], [52.3, -1]], feet: 16, inches: 0, ways: "round", avoid: [[1, 1]] })).status, 400);
 });

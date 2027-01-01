@@ -99,10 +99,11 @@ export function LeaveAt({ leaveMs, planned, endMs, onChange }: { leaveMs: number
 }
 
 /** The picked route: its roads, what is shut, and the spares. */
-export function MapWatchSheet({ watch: w, now, onPick, onMap, onDelete }: { watch: MapWatch; now: Height | null; onPick: (choice: string) => void; onMap: () => void; onDelete: () => void }) {
+export function MapWatchSheet({ watch: w, now, onPick, onMap, onAlt, onDelete }: { watch: MapWatch; now: Height | null; onPick: (choice: string) => void; onMap: () => void; /** Other ways, closure or not. */ onAlt: () => void; onDelete: () => void }) {
   const names = roadNames(w.chosen.drawn.roads, w.chosen.drawn.metres);
   const ready = !w.state.checking && !w.state.missing.planned;
   const shown = w.report.variants[0];
+  const spare = ready && w.report.pick > 0 && !w.report.allBlocked ? w.report.variants[w.report.pick].variant : null;
   const told = (
     <>
       <strong>{w.verdict.head}</strong>
@@ -116,16 +117,31 @@ export function MapWatchSheet({ watch: w, now, onPick, onMap, onDelete }: { watc
       {w.verdict.tone === "hot" && !w.state.fault ? (
         <Notice key={id} id={id} head={w.verdict.head} className="verdict hot">
           {told}
+          {shown.serious.length ? (
+            <div className="verdict-keys">
+              {spare ? (
+                <button type="button" className="solid" onClick={() => onPick(spare.id)}>
+                  Use {spare.name.toLowerCase()}
+                </button>
+              ) : null}
+              <button type="button" className={spare ? "ghost" : "solid"} onClick={onAlt}>
+                Find a way round
+              </button>
+            </div>
+          ) : null}
         </Notice>
       ) : (
         <div className={`verdict ${w.verdict.tone}`}>{told}</div>
       )}
-      <div className="shift-row">
+      <div className="shift-row route-keys">
         <span className="leg-line">{names.join(" \u2192 ") || `${Math.round(w.chosen.drawn.metres / 1609.344)} miles`}</span>
         <button type="button" className="ghost" onClick={onMap}>
           Map
         </button>
-        <DeleteButton key={w.route.id} onDelete={onDelete} />
+        <button type="button" className="ghost" onClick={onAlt}>
+          Alt
+        </button>
+        <DeleteButton key={w.route.id} label="Del" onDelete={onDelete} />
       </div>
       {w.route.choices.length > 1 ? (
         <div className="route-list">

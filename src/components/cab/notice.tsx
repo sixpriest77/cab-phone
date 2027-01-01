@@ -33,7 +33,7 @@ export function Notice({ id, head, className, children }: { id: string; /** What
 }
 
 /** Deletes on the second tap. The first one is forgotten after a few seconds. */
-export function DeleteButton({ onDelete, className = "ghost" }: { onDelete: () => void; className?: string }) {
+export function DeleteButton({ onDelete, className = "ghost", label = "Delete" }: { onDelete: () => void; className?: string; label?: string }) {
   const [sure, setSure] = useState(false);
   useEffect(() => {
     if (!sure) return;
@@ -42,7 +42,7 @@ export function DeleteButton({ onDelete, className = "ghost" }: { onDelete: () =
   }, [sure]);
   return (
     <button type="button" className={sure ? `${className} danger` : className} onClick={() => (sure ? onDelete() : setSure(true))}>
-      {sure ? "Delete? Tap again" : "Delete"}
+      {sure ? "Delete? Tap again" : label}
     </button>
   );
 }

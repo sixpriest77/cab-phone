@@ -42,6 +42,19 @@ async function london() {
   return { made: Date.now(), items: fromTfl(await res.json()) };
 }
 
+/** All notices for these days. What was read a moment ago is not asked again. */
+export async function readAll(team: string, days: string[], town: boolean) {
+  const jobs = [
+    read("live", LIVE_MS, () => nationalHighways("unplanned", team)),
+    town ? read("london", LIVE_MS, london) : Promise.resolve(null),
+    ...days.map((d) => read(d, PLANNED_MS, () => nationalHighways(`planned/${d}`, team))),
+  ];
+  const [live, tfl, ...planned] = await Promise.allSettled(jobs);
+  const missing: Missing = { live: live.status === "rejected", london: tfl.status === "rejected", planned: planned.some((p) => p.status === "rejected") };
+  const got = [live, tfl, ...planned].flatMap((p) => (p.status === "fulfilled" && p.value ? [p.value] : []));
+  return { missing, at: Math.min(Date.now(), ...got.map((g) => g.made)), items: got.flatMap((g) => g.items) };
+}
+
 /** What could not be read. Without it an empty list means nothing. */
 export type Missing = { planned: boolean; live: boolean; london: boolean };
 const ALL: Missing = { planned: true, live: true, london: true };
@@ -63,16 +76,10 @@ export function useClosures(team: string, lines: { id: string; drawn: RouteAnswe
     let wait: ReturnType<typeof setTimeout>;
     const check = async () => {
       if (document.visibilityState !== "visible") return;
-      const jobs = [
-        read("live", LIVE_MS, () => nationalHighways("unplanned", team)),
-        inTown ? read("london", LIVE_MS, london) : Promise.resolve(null),
-        ...days.split(" ").map((d) => read(d, PLANNED_MS, () => nationalHighways(`planned/${d}`, team))),
-      ];
-      const [live, town, ...planned] = await Promise.allSettled(jobs);
+      const got = await readAll(team, days.split(" "), inTown);
       if (mine !== turn.current) return;
-      const missing = { live: live.status === "rejected", london: town.status === "rejected", planned: planned.some((p) => p.status === "rejected") };
-      const got = [live, town, ...planned].flatMap((p) => (p.status === "fulfilled" && p.value ? [p.value] : []));
-      setRaw({ key, missing, at: Math.min(Date.now(), ...got.map((g) => g.made)), items: got.flatMap((g) => g.items) });
+      const { missing } = got;
+      setRaw({ key, ...got });
       wait = setTimeout(() => void check(), missing.live || missing.london || missing.planned ? AGAIN_MS : 60_000);
     };
     void check();

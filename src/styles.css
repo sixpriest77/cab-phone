@@ -1301,3 +1301,20 @@ span.chip {
 .notice-mark i { font-style: normal; text-decoration: underline; }
 .map-foot .notice-mark { margin: 0; }
 .ghost.danger { background: var(--color-alert); color: #fff; }
+
+.route-keys { flex-wrap: wrap; }
+.route-keys .leg-line { flex: 1 0 100%; }
+.route-keys .ghost { flex: 1; }
+.verdict-keys { display: flex; gap: 0.5rem; margin-top: 0.7rem; }
+.verdict-keys button { flex: 1; }
+.map-keys .wide { flex: 1 0 100%; }
+.alt-way { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.3rem; margin: 0.4rem 0; padding-bottom: 0.5rem; border: 1px solid var(--color-line); border-radius: 0.7rem; }
+.alt-way.on { border-color: #5b9bff; }
+.alt-way.on .route-row b { background: #1b5fd0; }
+.alt-way .route-row { border: 0; margin: 0; }
+.alt-way > i { margin-right: 0.8rem; font: 0.95rem var(--font-display); letter-spacing: 0.08em; color: var(--color-amber); }
+.alt-way > .ghost { margin-right: 0.6rem; }
+.alt-way em { display: block; font-style: normal; font-weight: 600; }
+.alt-way em.shut { color: #ff8a73; }
+.alt-way em.part { color: var(--color-amber); }
+.alt-way em.open { color: #9fd197; }

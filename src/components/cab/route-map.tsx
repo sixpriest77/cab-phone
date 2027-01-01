@@ -15,15 +15,18 @@ import {
   inchesOf,
   loadRoutes,
   samePlan,
+  shutAt,
   storeRoutes,
   thin,
   turnsBack,
 } from "@/lib/cab/truck-map";
 
+import { type Hit, type TripWindow, daysOf, forTrip, inLondon, isSerious, onRoute, tripFrom } from "@/lib/cab/closures";
 import type { Ways } from "@/lib/cab/ways";
-import { roadNames } from "@/lib/cab/watch";
+import { hitText, roadNames } from "@/lib/cab/watch";
 
 import { DeleteButton, Notice } from "./notice";
+import { type Missing, readAll } from "./use-closures";
 
 const waysLib = () => import("@/lib/cab/ways");
 const drawWay = () => import("@/lib/cab/draw-way");
@@ -138,12 +141,18 @@ export function RouteMap({
   now,
   team,
   start: first,
+  alt,
+  leaveMs,
   onClose,
 }: {
   now: Trailer | null;
   team: string;
   /** A saved route to open at once. */
   start?: string;
+  /** Look for other ways for it at once. */
+  alt?: boolean;
+  /** When the driver leaves, for the closures on the other ways. Null: now. */
+  leaveMs: number | null;
   /** With the saved route that was open. */
   onClose: (route?: string) => void;
 }) {
@@ -169,8 +178,11 @@ export function RouteMap({
   /** The ways found for a plan without points, and the one that is looked at. */
   const [ways, setWays] = useState<(Ways & { plan: Plan; feet: number; inches: number }) | null>(null);
   const [at, setAt] = useState(0);
-  const [choosing, setChoosing] = useState<"" | "look" | "busy">("");
+  const [choosing, setChoosing] = useState<"" | "find" | "look" | "busy">("");
   const turn = useRef(0);
+  /** Other ways for a saved route: what is known to be shut on each, and which are saved already (their number). */
+  const [info, setInfo] = useState<{ hits: Hit[][]; missing: Missing; saved: number[] } | null>(null);
+  const [wanted, setWanted] = useState(!!alt);
 
   const plan = plans.at(-1) ?? null;
   const route = routes.find((r) => r.id === open?.route);
@@ -301,8 +313,93 @@ export function RouteMap({
     } else change(ways.plan);
   };
 
+  /** Other ways for the saved route that is open, closure or not. The one in use is the first in the list. */
+  const findOthers = async () => {
+    if (!plan || !choice || !route || feet === undefined || inch === undefined) return;
+    const mine = ++turn.current;
+    const have = usable ? drawn.answer : null;
+    setTrouble("");
+    setError("");
+    setInfo(null);
+    setChoosing("find");
+    try {
+      const when: TripWindow = tripFrom(leaveMs, (have ?? choice.drawn).seconds, Date.now());
+      const [lib, news] = await Promise.all([waysLib(), readAll(team, daysOf(when), true)]);
+      const hitsOn = (line: Pt[]) => forTrip(onRoute(line, news.items), when, Date.now());
+      const avoid = have ? shutAt(have.line, hitsOn(have.line).filter(isSerious)) : [];
+      const points = [[plan.from.lat, plan.from.lon], [plan.to.lat, plan.to.lon]];
+      const found = await lib.findWays(
+        (kind, block) => call<{ ways: RouteAnswer[] }>("route", team, { points, feet, inches: inch, ways: kind, ...(block ? { block } : {}), ...(avoid.length ? { avoid } : {}) }).then((r) => r.ways),
+        height,
+        team,
+        { have, avoid, shut: (line) => hitsOn(line).some(isSerious) },
+      );
+      if (mine !== turn.current) return;
+      const list = have ? [have, ...found.list] : found.list;
+      if (!found.list.length) {
+        setChoosing("");
+        return setTrouble(`No other way found that trucks may use at this height${avoid.length ? " and that goes round the closure" : ""}.`);
+      }
+      setInfo({ hits: list.map((w) => hitsOn(w.line)), missing: news.missing, saved: list.map((w) => route.choices.findIndex((c) => lib.alike(c.drawn, w))) });
+      setWays({ ...found, list, plan, feet, inches: inch });
+      const i = have ? 1 : 0;
+      setAt(i);
+      setDrawn({ plan, answer: list[i] });
+      setChoosing("look");
+    } catch (e) {
+      if (mine !== turn.current) return;
+      setChoosing("");
+      setTrouble((e as Error).message || FAILED);
+    }
+  };
+  useEffect(() => {
+    if (!wanted || !choice || (!usable && !error)) return;
+    setWanted(false);
+    void findOthers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, choice, usable, error]);
+  const leaveOthers = () => {
+    if (!choice) return;
+    turn.current++;
+    setWays(null);
+    setInfo(null);
+    setChoosing("");
+    setTrouble("");
+    setDrawn({ plan: choice.plan, answer: choice.drawn });
+  };
+  /** Keeps one of the other ways with the route, as a spare or as the one to drive. */
+  const keepWay = async (i: number, use: boolean) => {
+    if (!ways || !info || !plan || !route) return;
+    const is = info.saved[i];
+    if (is >= 0) {
+      keep(routes.map((r) => (r.id === route.id ? { ...r, pick: r.choices[is].id } : r)));
+      return onClose(route.id);
+    }
+    const answer = ways.list[i];
+    setChoosing("busy");
+    setTrouble("");
+    const mine = ++turn.current;
+    try {
+      const base: Plan = { from: plan.from, to: plan.to, vias: [] };
+      const ends = (vias: Pt[]) => [[plan.from.lat, plan.from.lon], ...vias, [plan.to.lat, plan.to.lon]];
+      const cuts = answer === ways.own ? null : await (await waysLib()).holdWay(answer.line, (vias) => call<RouteAnswer>("route", team, { points: ends(vias), feet, inches: inch }).then((r) => r.line));
+      if (mine !== turn.current) return;
+      const vias = (cuts ?? []).map((n) => answer.line[n]);
+      const c: Choice = { id: newId(), plan: { ...base, vias, ...(vias.length ? { holds: vias } : {}) }, drawn: cuts ? { ...answer, cuts } : answer };
+      keep(routes.map((r) => (r.id === route.id ? { ...r, pick: use ? c.id : r.pick, choices: [...r.choices, c] } : r)));
+      if (use) return onClose(route.id);
+      setInfo({ ...info, saved: info.saved.map((n, j) => (j === i ? route.choices.length : n)) });
+      setChoosing("look");
+    } catch (e) {
+      if (mine !== turn.current) return;
+      setChoosing("look");
+      setTrouble((e as Error).message || FAILED);
+    }
+  };
+
   const show = (r: SavedRoute, c: Choice) => {
     turn.current++;
+    setInfo(null);
     setWays(null);
     setChoosing("");
     setTrace(null);
@@ -321,6 +418,7 @@ export function RouteMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const start = (p: Plan) => {
+    setInfo(null);
     setWays(null);
     setAt(0);
     setChoosing("");
@@ -359,6 +457,7 @@ export function RouteMap({
   };
   const back = () => {
     turn.current++;
+    setInfo(null);
     setWays(null);
     setChoosing("");
     setTrace(null);
@@ -494,7 +593,36 @@ export function RouteMap({
 
             {choosing && ways ? (
               <>
-                {ways.list.map((w, i) => (
+                {info ? (
+                  <>
+                    {ways.list.map((w, i) => {
+                      const serious = info.hits[i].filter(isSerious);
+                      const lanes = info.hits[i].find((h) => h.kind === "LANES");
+                      const gap = info.missing.planned || info.missing.live || (info.missing.london && w.line.some(inLondon));
+                      const is = info.saved[i];
+                      return (
+                        <div key={i} className={i === at ? "alt-way on" : "alt-way"}>
+                          <button type="button" aria-pressed={i === at} disabled={choosing === "busy"} className="route-row way" onClick={() => lookAt(i)}>
+                            <b>{i + 1}</b>
+                            <span>
+                              <strong>{roadNames(w.roads, w.metres).map((r) => r.split(" ")[0]).join(", ") || "Local roads"}</strong>
+                              {miles(w.metres)}, about {hours(w.seconds)}
+                              <em className={serious.length ? "shut" : gap || lanes ? "part" : "open"}>{serious.length ? `${hitText(serious[0], w, Date.now())}${serious.length > 1 ? ` and ${serious.length - 1} more` : ""}` : gap ? "Closures NOT checked" : lanes ? hitText(lanes, w, Date.now()) : "No known closure"}</em>
+                            </span>
+                          </button>
+                          {is >= 0 ? (
+                            <i>{route?.choices[is]?.id === choice?.id ? "IN USE" : `SAVED, ROUTE ${is + 1}`}</i>
+                          ) : (
+                            <button type="button" className="ghost small" disabled={choosing === "busy" || !route || route.choices.length >= MAX_CHOICES} onClick={() => void keepWay(i, false)}>
+                              Save as spare
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {route && route.choices.length >= MAX_CHOICES ? <p className="map-note">{MAX_CHOICES} ways are saved for this route. Delete one to save another.</p> : null}
+                  </>
+                ) : ways.list.map((w, i) => (
                   <button key={i} type="button" aria-pressed={i === at} disabled={choosing === "busy"} className={i === at ? "route-row way on" : "route-row way"} onClick={() => lookAt(i)}>
                     <b>{i + 1}</b>
                     <span>
@@ -504,14 +632,21 @@ export function RouteMap({
                   </button>
                 ))}
                 <div className="map-keys">
-                  <button type="button" className="ghost small" onClick={back}>
-                    Routes
+                  <button type="button" className="ghost small" onClick={info ? leaveOthers : back}>
+                    {info ? "Back" : "Routes"}
                   </button>
-                  <button type="button" className="solid" disabled={choosing === "busy"} onClick={() => void take()}>
+                  <button type="button" className="solid" disabled={choosing === "busy" || (!!info && info.saved[at] < 0 && !!route && route.choices.length >= MAX_CHOICES)} onClick={() => void (info ? keepWay(at, true) : take())}>
                     {choosing === "busy" ? "One moment\u2026" : `Use route ${at + 1}`}
                   </button>
                 </div>
               </>
+            ) : choosing === "find" ? (
+              <div className="map-keys">
+                <p className="map-note">Looking for other ways…</p>
+                <button type="button" className="ghost small" onClick={leaveOthers}>
+                  Cancel
+                </button>
+              </div>
             ) : trace ? (
               <div className="map-keys">
                 <button type="button" className="ghost small" onClick={() => (turn.current++, setTrace(null))}>
@@ -528,14 +663,18 @@ export function RouteMap({
               </div>
             ) : (
               <div className="map-keys">
-                <button type="button" className="solid" disabled={!usable} onClick={() => (setTrouble(""), setTrace({ line: [], blur: 0 }))}>
-                  Draw my way
-                </button>
-                {ways && ways.list.length > 1 ? (
-                  <button type="button" className="ghost small" onClick={others}>
+                {saved && (usable || error) ? (
+                  <button type="button" className="solid wide" onClick={() => void findOthers()}>
+                    Other routes
+                  </button>
+                ) : ways && ways.list.length > 1 ? (
+                  <button type="button" className="solid wide" onClick={others}>
                     Other routes
                   </button>
                 ) : null}
+                <button type="button" className="ghost small" disabled={!usable} onClick={() => (setTrouble(""), setTrace({ line: [], blur: 0 }))}>
+                  Draw my way
+                </button>
                 {plan.vias.some((v) => !held(plan, v)) ? (
                   <button type="button" className="ghost small" onClick={() => change({ ...plan, vias: [], free: [], holds: [] })}>
                     Remove my changes
@@ -598,7 +737,7 @@ export function RouteMap({
                       {drop === choice.id ? "Sure?" : "Delete this one"}
                     </button>
                   ) : (
-                    <span className="fine">Saved. Draw another way to make a spare.</span>
+                    <span className="fine">Saved.</span>
                   )
                 ) : (
                   <>
@@ -616,7 +755,7 @@ export function RouteMap({
               <i className="always" /> No trucks, weight or width limit
               <i className="hours" /> Limit at set hours, such as London at night. Tap a road to read it.
             </p>
-            <p className="map-warn">Small height signs are limits near your route. Tap one to see which road it is on. Not every bridge is on this map. The road sign decides. Closures are not shown here.</p>
+            <p className="map-warn">Small height signs are limits near your route. Tap one to see which road it is on. Not every bridge is on this map. The road sign decides. {info ? "Closures: National Highways and TfL only." : "Closures are not shown here."}</p>
           </div>
         </div>
       )}

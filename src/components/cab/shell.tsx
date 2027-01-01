@@ -731,8 +731,10 @@ export function CabApp() {
   const [quickOpen, setQuickOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [mapStart, setMapStart] = useState<string>();
-  const openMap = (route?: string) => {
+  const [mapAlt, setMapAlt] = useState(false);
+  const openMap = (route?: string, alt = false) => {
     setMapStart(route);
+    setMapAlt(alt);
     setMapOpen(true);
   };
   /** Resolves to "" once the height has gone out, else to what is wrong. The picture then shows what was sent,
@@ -1798,7 +1800,7 @@ export function CabApp() {
         </section>
 
         {qrOpen ? <InviteQr team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setQrOpen(false)} /> : null}
-        {mapOpen ? <RouteMap now={sent} team={shared.state === "bad-code" ? "" : shared.view.code} start={mapStart} onClose={(route) => {
+        {mapOpen ? <RouteMap now={sent} team={shared.state === "bad-code" ? "" : shared.view.code} start={mapStart} alt={mapAlt} leaveMs={saved.leaveMs ?? null} onClose={(route) => {
           const routes = loadRoutes();
           setMapRoutes(routes);
           setMapOpen(false);
@@ -1916,7 +1918,7 @@ export function CabApp() {
               {watch ? (
                 <>
                   <LeaveAt leaveMs={saved.leaveMs ?? null} planned={watch.when.planned} endMs={watch.when.endMs} onChange={(leaveMs) => setSaved((s) => ({ ...s, leaveMs }))} />
-                  <MapWatchSheet watch={watch} now={sent} onPick={pickWay} onMap={() => openMap(watching)} onDelete={() => removeMapRoute(watching)} />
+                  <MapWatchSheet watch={watch} now={sent} onPick={pickWay} onMap={() => openMap(watching)} onAlt={() => openMap(watching, true)} onDelete={() => removeMapRoute(watching)} />
                   {!watch.state.checking && Object.values(watch.state.missing).some(Boolean) ? (
                     <button type="button" className="solid" onClick={watch.closures.again}>
                       Try again

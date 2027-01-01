@@ -125,6 +125,24 @@ export function turnOffs(line: Pt[]): Pt[] {
 }
 export const shut = ([lat, lon]: Pt): Box => [lat - 0.012, lon - 0.02, lat + 0.012, lon + 0.02];
 
+/** Just the closed road, not the ones around it. */
+export const shutSmall = ([lat, lon]: Pt): Box => [lat - 0.0015, lon - 0.0025, lat + 0.0015, lon + 0.0025];
+/** TomTom takes ten boxes: three for London, one to leave a way elsewhere, and these. */
+export const MAX_SHUT = 6;
+/** Where to shut the road for closures that lie on the way, `from` and `to` in metres along it. Not at the ends: there is no way round those. */
+export function shutAt(line: Pt[], hits: { from: number; to: number }[]): Pt[] {
+  const sofar = [0];
+  for (let i = 1; i < line.length; i++) sofar.push(sofar[i - 1] + Math.hypot(...flat(line[i - 1])(line[i])));
+  const end = sofar[sofar.length - 1];
+  const parts = hits.length > MAX_SHUT / 3 ? [0.5] : [0.5, 0.1, 0.9];
+  const spots = parts.flatMap((part) => hits.map((h) => Math.round(h.from + (h.to - h.from) * part))).filter((m) => m > 1000 && m < end - 1000);
+  return [...new Set(spots)].slice(0, MAX_SHUT).map((m): Pt => {
+    const i = sofar.findIndex((d) => d >= m);
+    const part = (m - sofar[i - 1]) / (sofar[i] - sofar[i - 1]);
+    return [line[i - 1][0] + (line[i][0] - line[i - 1][0]) * part, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * part];
+  });
+}
+
 /** A road with a truck limit: `low` in inches for a bridge, otherwise what the sign says. */
 export type Limit = { text: string; low?: number; night?: boolean; line: Pt[] };
 
