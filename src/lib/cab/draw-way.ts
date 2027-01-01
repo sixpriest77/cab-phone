@@ -1,6 +1,6 @@
 import { type Road, roadsIn, tileOf } from "./road-tiles.ts";
 import { type Low, farthest, inOrder, limitsOn, lowOn, withAll, onRoads, pointsFor, tilesAlong, withLimits, withTrace } from "./trace.ts";
-import { type Height, MARGIN_IN, type Plan, type Pt, type RouteAnswer, type Why, feetText, inchesOf, isTooLow, metresToLine } from "./truck-map.ts";
+import { type Height, MARGIN_IN, type Plan, type Pt, type RouteAnswer, type Why, feetText, inchesOf, isTooLow, metresToLine, points } from "./truck-map.ts";
 
 /** Drawing by finger, with the map tiles fetched by the phone. */
 
@@ -65,7 +65,7 @@ export async function recheck(answer: RouteAnswer, now: Height, team: string): P
   return { ...rest, checked: inchesOf(now) + MARGIN_IN, ...(low ? { low: { low: low.low, road: low.road } } : {}) };
 }
 
-async function roadsFor(names: string[], team: string): Promise<Road[]> {
+export async function roadsFor(names: string[], team: string): Promise<Road[]> {
   const all = await Promise.all(
     names.map(async (name) => {
       const had = kept.get(name);
@@ -80,6 +80,9 @@ async function roadsFor(names: string[], team: string): Promise<Road[]> {
   return all.flat();
 }
 
+/** The truck planner through these points, A and B added. `raise`: a second try, for a higher trailer. */
+export type RouteAsk = (vias: Pt[], raise: number) => Promise<RouteAnswer | null>;
+
 /** The plan with the drawn way in it, or a message why not. `ask` is the route planner: see pointsFor. */
 export async function useWay(plan: Plan, drawn: RouteAnswer, trace: Pt[], blur: number, height: number, team: string, ask: (vias: Pt[]) => Promise<Pt[] | null>): Promise<{ plan: Plan; path: Pt[] } | { problem: string; at?: Pt }> {
   const line = inOrder(trace, drawn.line);
@@ -90,10 +93,16 @@ export async function useWay(plan: Plan, drawn: RouteAnswer, trace: Pt[], blur: 
     return { problem: "The roads did not load. Check the signal and try again." };
   }
   const way = onRoads(line, roads, height, blur);
-  if (!way) return { problem: "No road found along your line. Zoom in and draw it again." };
+  if (!way) {
+    // The first place with no road under it, often a slip of the finger at the end.
+    const reach = Math.max(50, 3.5 * blur);
+    const spots = [line[0], ...points(line, 200), line[line.length - 1]];
+    const lost = spots.find((p) => !roads.some((road) => road.line.length > 1 && metresToLine(p, road.line) <= reach));
+    return { problem: lost ? "There is no road under your line at the place shown. Undo that line, or draw it again closer in." : "Your line does not follow one road after the other. Undo the last line, or draw it again closer in.", at: lost };
+  }
   if ("low" in way) return { problem: `${lowText(way.low, way.name, height)} The route was not changed.`, at: way.at };
   const vias = await pointsFor(way, ask);
-  if (!vias) return { problem: "No truck route along your line. The route was not changed." };
+  if (!vias) return { problem: `The planner has no way for a ${feetText(height)} truck along your line. The route was not changed.` };
   return { plan: withTrace(plan, drawn, { path: way.path, vias }), path: way.path };
 }
 

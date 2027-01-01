@@ -1272,6 +1272,9 @@ span.chip {
 .map-pin { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; border: 3px solid #fff; background: #111; color: #fff; font: 700 1rem var(--font-panel-num); box-shadow: 0 1px 4px #0008; cursor: grab; }
 .map-pin.way { background: #6b7380; cursor: pointer; }
 .map-pin.way.on { background: #1b5fd0; }
+.map-pin.tap { background: #1b5fd0; pointer-events: none; }
+.map-pin.tap.busy { background: #6b7380; }
+.map-pin.tap.bad { background: #b3201a; }
 .route-row.way { align-items: center; }
 .route-row.way b { display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; border-radius: 50%; background: #6b7380; color: #fff; }
 .route-row.way.on { border-color: #5b9bff; }

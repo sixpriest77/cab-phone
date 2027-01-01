@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Choice,
   MAX_CHOICES,
@@ -24,12 +24,14 @@ import {
 
 import { type Hit, type TripWindow, daysOf, forTrip, inLondon, isSerious, onRoute, tripFrom } from "@/lib/cab/closures";
 import type { Ways } from "@/lib/cab/ways";
+import type { Step } from "@/lib/cab/tap-way";
 import { hitText, roadNames } from "@/lib/cab/watch";
 
 import { DeleteButton, Notice } from "./notice";
 import { type Missing, readAll } from "./use-closures";
 
 const waysLib = () => import("@/lib/cab/ways");
+const tapLib = () => import("@/lib/cab/tap-way");
 const drawWay = () => import("@/lib/cab/draw-way");
 const MapView = lazy(() => import("./map-view"));
 
@@ -38,6 +40,7 @@ type Found = { name: string; address: string; lat: number; lon: number };
 
 const NONE: Pt[] = [];
 const NO_WAYS: RouteAnswer[] = [];
+const NO_TAPS: { at: Pt; kind: "" | "bad" | "busy" }[] = [];
 
 /** On this phone: the company has a London Lorry Control permit. */
 const PERMIT = "cab-map-permit-v1";
@@ -170,7 +173,9 @@ export function RouteMap({
   const [look, setLook] = useState(0);
   const [spot, setSpot] = useState<Pt | null>(null);
   /** The way being drawn by finger. Null: not drawing. */
-  const [trace, setTrace] = useState<{ line: Pt[]; blur: number; busy?: boolean } | null>(null);
+  const [trace, setTrace] = useState<{ line: Pt[]; blur: number; ends: number[]; busy?: boolean } | null>(null);
+  /** A way made by tapping roads. The first step is the route as it was. Null: not tapping. */
+  const [tap, setTap] = useState<{ steps: Step[]; bad: { at: Pt; text: string } | null; busy: Pt | null } | null>(null);
   /** The last drawn way, to see whether the route keeps to it. */
   const way = useRef<{ plan: Plan; path: Pt[] } | null>(null);
   const [again, setAgain] = useState(0);
@@ -447,17 +452,57 @@ export function RouteMap({
     const r = await (await drawWay()).useWay(plan, drawn.answer, trace.line, trace.blur, height, team, ask).catch((e: Error) => ({ problem: e.message || FAILED, at: undefined }));
     // Cancelled, or another route was opened meanwhile.
     if (mine !== turn.current) return;
-    setTrace(null);
     if ("problem" in r) {
+      // The line stays: one wrong stroke can be taken back.
+      setTrace({ ...trace, busy: false });
       setTrouble(r.problem);
       if (r.at) setSpot(r.at);
       return;
     }
+    setTrace(null);
     way.current = r;
     change(r.plan);
   };
+  const addTap = async (spot: Pt, px: number) => {
+    if (!tap || tap.busy || !plan || feet === undefined || inch === undefined) return;
+    const mine = ++turn.current;
+    setTap({ ...tap, bad: null, busy: spot });
+    const before = tap.steps.length > 1 ? tap.steps[tap.steps.length - 1].plan.vias : [];
+    const ask = (vias: Pt[], raise: number) =>
+      call<RouteAnswer>("route", team, { points: [[plan.from.lat, plan.from.lon], ...vias, [plan.to.lat, plan.to.lon]], feet, inches: inch, ...(raise ? { raise } : {}) }).catch((e: Error) => {
+        if (e.message === TROUBLE["no-route"]) return null;
+        throw e;
+      });
+    const r = await tapLib()
+      .then((lib) => lib.tapWay(plan, before, spot, px, height, team, ask))
+      .catch((e: Error) => ({ problem: e.message || FAILED, at: spot }));
+    if (mine !== turn.current) return;
+    setTap("problem" in r ? { ...tap, bad: { at: r.at, text: r.problem }, busy: null } : { steps: [...tap.steps, r], bad: null, busy: null });
+  };
+  const undoTap = () => {
+    if (!tap) return;
+    turn.current++;
+    setTap(tap.bad || tap.busy ? { ...tap, bad: null, busy: null } : { ...tap, steps: tap.steps.slice(0, Math.max(1, tap.steps.length - 1)) });
+  };
+  const useTaps = () => {
+    const last = tap?.steps[tap.steps.length - 1];
+    if (!last || !tap || tap.steps.length < 2) return;
+    turn.current++;
+    setTap(null);
+    change(last.plan);
+    setDrawn(last);
+  };
+  const tapTop = tap?.steps[tap.steps.length - 1];
+  const tapCount = tap ? tap.steps.length - 1 : 0;
+  const tapPins = useMemo(() => {
+    if (!tap) return NO_TAPS;
+    const good = tap.steps.length > 1 ? tap.steps[tap.steps.length - 1].plan.vias : [];
+    return [...good.map((at) => ({ at, kind: "" as const })), ...(tap.bad ? [{ at: tap.bad.at, kind: "bad" as const }] : tap.busy ? [{ at: tap.busy, kind: "busy" as const }] : [])];
+  }, [tap]);
+  const tapRed = tapCount ? [...new Set((tapTop?.answer.why ?? []).filter((w) => !(permit && w.night)).map((w) => [w.text || "a truck limit", w.roads?.join(", ")].filter(Boolean).join(" on ")))].join("; ") : "";
   const back = () => {
     turn.current++;
+    setTap(null);
     setInfo(null);
     setWays(null);
     setChoosing("");
@@ -536,10 +581,22 @@ export function RouteMap({
       ) : (
         <div className="map-body">
           <Suspense fallback={<div className="map-box" />}>
-            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} spot={spot} drawing={!!trace && !trace.busy} trace={trace?.line ?? NONE} onTrace={(line, blur) => setTrace((t) => t && { line, blur: Math.max(t.blur, blur) })} onPlan={change} onTrouble={setTrouble} permit={permit} ways={choosing && ways ? ways.list : NO_WAYS} at={at} onWay={lookAt} />
+            <MapView plan={plan} drawn={tapTop?.answer ?? drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} spot={spot} drawing={!!trace && !trace.busy} trace={trace?.line ?? NONE} onTrace={(line, blur) => setTrace((t) => t && { line, blur: Math.max(t.blur, blur), ends: [...t.ends, line.length] })} onPlan={change} onTrouble={setTrouble} permit={permit} ways={choosing && ways ? ways.list : NO_WAYS} at={at} onWay={lookAt} onTap={tap ? addTap : null} taps={tapPins} />
           </Suspense>
           <div className="map-foot">
-            {error ? (
+            {tap ? (
+              tap.bad ? (
+                <div className="map-note bad">{tap.bad.text}</div>
+              ) : tap.busy ? (
+                <p className="map-note">Finding the way through point {tapCount + 1}…</p>
+              ) : tapCount && tapTop ? (
+                <div className={tapRed ? "map-note bad" : "map-note ok"}>
+                  {miles(tapTop.answer.metres)}, about {hours(tapTop.answer.seconds)}. Every height on it is checked for {feetText(height)}.{tapRed ? ` Red part: ${tapRed}.` : ""}
+                </div>
+              ) : (
+                <p className="map-note">Tap the roads you want, in order from A to B. One finger moves the map, two zoom.</p>
+              )
+            ) : error ? (
               <div className="map-note bad">
                 {error}{" "}
                 <button type="button" className="ghost small" onClick={() => setAgain((n) => n + 1)}>
@@ -589,7 +646,7 @@ export function RouteMap({
                 ) : null}
               </div>
             )}
-            {trouble ? (
+            {trouble && !tap ? (
               <div className="map-note bad notice">
                 <button type="button" className="notice-x" aria-label="Close this notice" onClick={() => setTrouble("")}>
                   {"\u2715"}
@@ -655,14 +712,33 @@ export function RouteMap({
                   Cancel
                 </button>
               </div>
+            ) : tap ? (
+              <>
+                <div className="map-keys">
+                  <button type="button" className="ghost" disabled={!tapCount && !tap.bad && !tap.busy} onClick={undoTap}>
+                    {tapCount || tap.bad || tap.busy ? `Undo point ${tapCount + (tap.bad || tap.busy ? 1 : 0)}` : "Undo"}
+                  </button>
+                  <button type="button" className="solid" disabled={!tapCount || !!tap.busy || !!tap.bad} onClick={useTaps}>
+                    Use my way
+                  </button>
+                </div>
+                <div className="map-keys">
+                  <button type="button" className="ghost small" onClick={() => (turn.current++, setTap(null))}>
+                    Cancel
+                  </button>
+                  <button type="button" className="ghost small" onClick={() => (turn.current++, setTap(null), setTrouble(""), setTrace({ line: [], blur: 0, ends: [] }))}>
+                    Draw with finger
+                  </button>
+                </div>
+              </>
             ) : trace ? (
               <div className="map-keys">
-                <button type="button" className="ghost small" onClick={() => (turn.current++, setTrace(null))}>
+                <button type="button" className="ghost small" onClick={() => (turn.current++, setTrouble(""), setTrace(null))}>
                   Cancel
                 </button>
                 {trace.line.length && !trace.busy ? (
-                  <button type="button" className="ghost small" onClick={() => setTrace({ line: [], blur: 0 })}>
-                    Start again
+                  <button type="button" className="ghost small" onClick={() => (setTrouble(""), setTrace({ ...trace, line: trace.line.slice(0, trace.ends.at(-2) ?? 0), ends: trace.ends.slice(0, -1) }))}>
+                    Undo last line
                   </button>
                 ) : null}
                 <button type="button" className="solid" disabled={!trace.line.length || trace.busy} onClick={() => void draw()}>
@@ -680,7 +756,7 @@ export function RouteMap({
                     Other routes
                   </button>
                 ) : null}
-                <button type="button" className="ghost small" disabled={!usable} onClick={() => (setTrouble(""), setTrace({ line: [], blur: 0 }))}>
+                <button type="button" className="ghost small" disabled={!usable} onClick={() => drawn && (setTrouble(""), setTap({ steps: [drawn], bad: null, busy: null }))}>
                   Draw my way
                 </button>
                 {plan.vias.some((v) => !held(plan, v)) ? (
@@ -691,7 +767,7 @@ export function RouteMap({
               </div>
             )}
 
-            {!choosing && route && route.choices.length > 1 ? (
+            {!choosing && !tap && !trace && route && route.choices.length > 1 ? (
               <div className="chips">
                 {route.choices.map((c, i) => (
                   <button key={c.id} type="button" className={c.id === choice?.id ? "chip on" : "chip"} onClick={() => show(route, c)}>
@@ -701,7 +777,7 @@ export function RouteMap({
               </div>
             ) : null}
 
-            {trace || choosing ? null : naming !== null ? (
+            {trace || tap || choosing ? null : naming !== null ? (
               <div className="map-keys">
                 <input aria-label="Name of this route" value={naming} maxLength={40} onChange={(e) => setNaming(e.target.value)} />
                 <button type="button" className="solid" disabled={!usable} onClick={() => store("new")}>

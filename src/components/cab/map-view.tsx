@@ -167,13 +167,17 @@ export type MapViewProps = {
   ways: RouteAnswer[];
   at: number;
   onWay: (i: number) => void;
+  /** Taps on the map are points of the way. `px`: metres in a pixel. */
+  onTap: ((at: Pt, px: number) => void) | null;
+  taps: { at: Pt; kind: "" | "bad" | "busy" }[];
 };
 
-export default function MapView({ plan, drawn, old, height, team, look, spot, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay }: MapViewProps) {
+export default function MapView({ plan, drawn, old, height, team, look, spot, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay, onTap, taps }: MapViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
-  const live = useRef({ plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay });
-  live.current = { plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay };
+  const live = useRef({ plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay, onTap });
+  live.current = { plan, drawn, old, height, drawing, trace, onTrace, onPlan, onTrouble, permit, ways, at, onWay, onTap };
+  const tapping = !!onTap;
   const framed = useRef("");
   const [close, setClose] = useState(false);
 
@@ -283,6 +287,7 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
       bubble?.remove();
       bubble = null;
       if (live.current.drawing) return;
+      if (live.current.onTap) return live.current.onTap([e.lngLat.lat, e.lngLat.lng], (78271.5 * Math.cos((e.lngLat.lat * Math.PI) / 180)) / 2 ** m.getZoom());
       const { x, y } = e.point;
       const hit = (layers: string[], r: number) => m.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers });
       const f = hit(["low-route", "near-route", "low", "near", "dot"], 16)[0] ?? hit(["no-lorry", "no-lorry-night"], 8)[0];
@@ -345,6 +350,13 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
   useEffect(() => {
     const m = map.current;
     if (!m) return;
+    const marks = taps.map((t, i) => new Marker({ element: pin(String(i + 1), `way tap ${t.kind}`) }).setLngLat(xy(t.at)).addTo(m));
+    return () => marks.forEach((k) => k.remove());
+  }, [taps]);
+
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
     const set = () => {
       m.setFilter("dot", upTo(height + MARGIN_IN));
       // Coarser than the drawn line: this runs for every sign.
@@ -391,14 +403,14 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
     if (!m) return;
     const add = (at: LngLatLike, label: string, cls: string, put: (p: { lat: number; lng: number }) => Plan, tap?: () => Plan) => {
       const el = pin(label, cls);
-      const mark = new Marker({ element: el, draggable: close && !drawing }).setLngLat(at).addTo(m);
+      const mark = new Marker({ element: el, draggable: close && !drawing && !tapping }).setLngLat(at).addTo(m);
       let moved = false;
       mark.on("dragstart", () => (moved = true));
       mark.on("dragend", () => {
         live.current.onPlan(put(mark.getLngLat()));
         setTimeout(() => (moved = false));
       });
-      if (tap && close && !drawing) el.addEventListener("click", () => !moved && live.current.onPlan(tap()));
+      if (tap && close && !drawing && !tapping) el.addEventListener("click", () => !moved && live.current.onPlan(tap()));
       return mark;
     };
     const end = (which: "from" | "to", label: string) =>
@@ -414,14 +426,14 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
       end("to", "B"),
     ];
     return () => marks.forEach((k) => k.remove());
-  }, [plan, close, drawing]);
+  }, [plan, close, drawing, tapping]);
 
   useEffect(() => {
     if (spot) map.current?.easeTo({ center: xy(spot), zoom: Math.max(map.current.getZoom(), 15) });
   }, [spot]);
 
   return (
-    <div className={drawing ? "map-box drawing" : "map-box"}>
+    <div className={drawing || tapping ? "map-box drawing" : "map-box"}>
       <div ref={box} />
       {drawing ? <p className="map-hint">{close ? "One finger draws, two move the map" : "Zoom in with two fingers to draw"}</p> : null}
     </div>

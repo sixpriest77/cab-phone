@@ -424,3 +424,31 @@ test("a way spoilt by one bridge gets just that bridge shut, and a permit lets n
   assert.deepEqual(without.list.map((w) => w.seconds), [800]);
   assert.ok(without.left.some((t) => t.startsWith("18 t")) && without.left.some((t) => t.startsWith("7.5 t")));
 });
+
+test("a tap means the nearest road, both carriageways, far out only a main road, and never one under a low bridge", async () => {
+  const { tapSpots, tapWay } = await import("../src/lib/cab/tap-way.ts");
+  const road = (lon, more = {}) => ({ line: [[52, lon], [52.02, lon]], name: "", oneWay: false, main: false, limit: null, ...more });
+  const north = road(-1, { main: true, oneWay: true, name: "A10" });
+  const south = { ...north, line: [[52.02, -1.0003], [52, -1.0003]] };
+  const lane = road(-0.9995);
+  const at = [52.01, -0.9996];
+  // Close in the lane is meant, far out the main road with its two sides.
+  assert.deepEqual(tapSpots(at, [north, south, lane], 192, 1).spots.map((p) => p[1]), [-0.9995]);
+  assert.deepEqual(tapSpots(at, [north, south, lane], 192, 40).spots.map((p) => p[1]), [-1, -1.0003]);
+  assert.equal(tapSpots([52.01, -0.9], [north], 192, 1).spots.length, 0);
+  const under = road(-1, { name: "Station Road", limit: { text: "", low: 183, line: [] } });
+  const low = tapSpots([52.01, -1], [under], 192, 1);
+  assert.ok(!low.spots.length && low.low.name === "Station Road");
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  const place = (lat, lon) => ({ name: "x", lat, lon });
+  const r = await tapWay({ from: place(52, -1), to: place(52.1, -1), vias: [] }, [], [52.01, -1], 1, 192, "t", async () => null);
+  assert.match(r.problem, /^Point 1 does not work: there is no road here/);
+});
+
+test("a slip at the end of a drawn line is told with its place", async () => {
+  const { useWay } = await import("../src/lib/cab/draw-way.ts");
+  globalThis.fetch = async () => new Response(null, { status: 204 });
+  const place = (lat, lon) => ({ name: "x", lat, lon });
+  const r = await useWay({ from: place(53, -1), to: place(53.1, -1), vias: [] }, { line: [[53, -1], [53.1, -1]], cuts: [], bad: [] }, [[53.01, -1], [53.02, -1]], 10, 192, "t", async () => null);
+  assert.ok(r.at && /no road under your line/.test(r.problem));
+});
