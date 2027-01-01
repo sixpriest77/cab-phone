@@ -830,7 +830,8 @@ p.leg-line { margin: 0.6rem 0 0; }
   .home, .sub { max-width: none; height: 100%; box-sizing: border-box; }
   .home { padding: 0.5rem 0; grid-template: "pic icons" minmax(0, 1fr) "note note" auto "cards cards" auto / minmax(0, 1fr) auto; gap: 0.5rem 0.7rem; }
   .home-top { grid-area: icons; align-self: center; }
-  .home-top h1, .home .wide-key { display: none; }
+  .home-top h1, .home .wide-key:not(.every) { display: none; }
+  .home .every { grid-area: note; min-height: 2.8rem; }
   .icons { flex-direction: column; }
   .home .pic { grid-area: pic; height: 100%; aspect-ratio: auto; }
   .home .link-msg { grid-area: note; margin: 0; }

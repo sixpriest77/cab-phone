@@ -26,9 +26,9 @@ export function fromIcon() {
   return (navigator as Navigator & { standalone?: boolean }).standalone === true || window.matchMedia?.("(display-mode: standalone)").matches === true;
 }
 
-/** The code at the end of a panel's Bluetooth name ("Cab Card K7M"). Panels before that update have none. */
+/** The code at the end of a panel's Bluetooth name ("Cab Card K7M", "Cab Card Master1"). Panels before that update have none. */
 export function panelCode(name: string | undefined): string {
-  return name?.match(/^Cab Card ([A-Z0-9]{2,6})$/)?.[1] ?? "";
+  return name?.match(/^Cab Card ([A-Za-z0-9]{2,10})$/)?.[1] ?? "";
 }
 
 type InstallEvent = Event & { prompt: () => Promise<unknown> };

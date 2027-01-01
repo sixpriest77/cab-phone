@@ -292,6 +292,8 @@ export function CabApp() {
   }, []);
   const [now, setNow] = useState(() => new Date());
   const [linkMsg, setLinkMsg] = useState("");
+  /** The phone's list was closed without a choice: the panel may have got a new name. */
+  const [notListed, setNotListed] = useState(false);
   // Bluetooth diagnostics, shown in Settings > Panel: why the app could not reconnect by itself.
   const [bleDiag, setBleDiag] = useState<string[]>([]);
   const diag = (line: string) => {
@@ -545,11 +547,13 @@ export function CabApp() {
       text = `${head[0]}}`;
     }
     try {
-      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number };
+      const msg = JSON.parse(text) as { feet?: number; inches?: number; page?: number; fw?: string; trailer?: string; fromList?: number; name?: string };
       if (typeof msg.fw === "string") {
         setFw(msg.fw);
         if (linkRef.current) linkRef.current.queues = fwAtLeast(msg.fw, FW_QUEUES);
       }
+      const name = msg.name;
+      if (typeof name === "string" && panelCode(name)) setSaved((s) => (s.pair && s.pair.name !== name ? { ...s, pair: { ...s.pair, name } } : s));
       if (typeof msg.page === "number") keepOnHeight(msg.page);
       // An answer from before the last tap is not what the light does now.
       const told = lightFrom(msg);
@@ -615,7 +619,7 @@ export function CabApp() {
     // Another panel than this phone's own never gets connected by a wrong pick; that takes Change panel.
     const own = panelCode(mine?.name);
     const other = panelCode(device.name);
-    if (own && other && own !== other) throw new Error(`That is panel ${other}, yours is ${own}. To switch, use Change panel in Settings.`);
+    if (own && other && own !== other && device.id !== mine?.id) throw new Error(`That is panel ${other}, yours is ${own}. To switch, use Change panel in Settings.`);
     const server = await device.gatt?.connect();
     if (!server) throw new Error("no gatt");
     const service = await server.getPrimaryService(NORDIC_UART);
@@ -649,13 +653,15 @@ export function CabApp() {
     const answers = switchOnAnswers(service, link).finally(() => {
       answersSet = true;
     });
-    const pair = { id: device.id, name: device.name || "Cab panel" };
+    // The phone can go on showing the old name of a renamed panel: the name from its own answer stays.
+    const pair = { id: device.id, name: (device.id === mine?.id && own ? mine?.name : device.name) || "Cab panel" };
     diag(`Connected to ${pair.name}.`);
     wantLink.current = true;
     deviceRef.current = device;
     setNeedsTap(false);
     setSaved((s) => ({ ...s, pair, hasPanel: true, guide: s.guide === "connect" || s.guide === "help" ? "mine" : s.guide }));
     setLinkStatus("on");
+    setNotListed(false);
     setLinkMsg(`Linked to ${pair.name}. It stays linked while this page is open.`);
     if (!listened.current.has(device)) {
       listened.current.add(device);
@@ -823,6 +829,7 @@ export function CabApp() {
       const message = err instanceof Error ? err.message : "";
       if (/cancel/i.test(message)) {
         setLinkStatus("off");
+        setNotListed(!!panelCode(saved.pair?.name));
         setLinkMsg("Choose Cab Card in the list.");
         return;
       }
@@ -873,11 +880,12 @@ export function CabApp() {
       if (gen !== linkGen.current) return;
       const message = err instanceof Error ? err.message : "";
       diag(`Connect failed: ${message || String(err)}`);
-      wantLink.current = !!pair;
+      wantLink.current = !!saved.pair;
       forceChooser.current = true;
       setNeedsTap(true);
       setLinkStatus("off");
       const closed = /cancel/i.test(message) || (err instanceof DOMException && err.name === "NotFoundError");
+      setNotListed(closed && !!pair && !!panelCode(pair.name));
       setLinkMsg(/^That is panel/.test(message) ? message : closed ? "No panel chosen." : "Could not connect. Check that the panel is on and near, then try again.");
     } finally {
       if (gen === linkGen.current) connecting.current = false;
@@ -1167,6 +1175,12 @@ export function CabApp() {
       <i aria-hidden="true">{"\u203a"}</i>
     </button>
   );
+  const everyPanel =
+    notListed && saved.pair && linkStatus === "off" ? (
+      <button type="button" className="ghost wide-key every" onClick={() => void pairNew(false, null)}>
+        {panelCode(saved.pair.name)} not in the list? Show every panel
+      </button>
+    ) : null;
   const count = Object.keys(saved.trailers).length;
   const shown: Shown = { imperial: height.imperial, trailer: sent?.trailer ?? "", fromList: sent?.fromList ?? false, heightSet: !!sent };
   const picture = (
@@ -1252,6 +1266,7 @@ export function CabApp() {
               Connect to the panel
             </button>
           ) : null}
+          {everyPanel}
           <button type="button" className="solid wide-key change-trailer" onClick={() => setQuickOpen(true)}>
             {sent ? "Change trailer" : "Enter trailer"}
           </button>
@@ -1476,6 +1491,7 @@ export function CabApp() {
                 </button>
               </div>
               {linkMsg ? <p className="link-msg">{linkMsg}</p> : null}
+              {everyPanel}
               {fw ? <p className="fine">Panel software {fw}.</p> : null}
               {bleDiag.length ? (
                 <p className="fine ble-diag">
@@ -1524,6 +1540,7 @@ export function CabApp() {
                       Connect to the panel
                     </button>
                   ) : null}
+                  {everyPanel}
                 </>
               )
             ) : null}
