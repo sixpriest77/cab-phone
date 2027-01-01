@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { type GeoJSONSource, LngLatBounds, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { type Hit, hoursText, isSerious } from "@/lib/cab/closures";
 import { NEAR_IN, type Plan, type Pt, type RouteAnswer, insertAt, thin } from "@/lib/cab/truck-map";
 
 setWorkerUrl(workerUrl);
@@ -61,7 +60,6 @@ function style(height: number): StyleSpecification {
     sources: {
       t: { type: "vector", tiles: [`${location.origin}/api/map/tile/{z}/{x}/{y}`], minzoom: 5, maxzoom: 14, attribution: "© TomTom" },
       route: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
-      hits: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     },
     layers: [
       { id: "bg", type: "background", paint: { "background-color": "#efece3" } },
@@ -77,8 +75,6 @@ function style(height: number): StyleSpecification {
       })),
       { id: "route-edge", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#0b2f73", "line-width": by([[6, 5], [12, 8], [16, 13]]), "line-opacity": ["case", ["get", "old"], 0.3, 1] } },
       { id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "color"], "line-width": by([[6, 3.4], [12, 5.6], [16, 10]]), "line-opacity": ["case", ["get", "old"], 0.35, 1] } },
-      { id: "hits-edge", type: "line", source: "hits", layout: { "line-cap": "round" }, paint: { "line-color": "#fff", "line-width": by([[6, 7], [12, 11], [16, 17]]) } },
-      { id: "hits", type: "line", source: "hits", layout: { "line-cap": "round" }, paint: { "line-color": ["get", "color"], "line-width": by([[6, 4.5], [12, 7.5], [16, 12]]) } },
       { id: "route-hit", type: "line", source: "route", paint: { "line-color": "#000", "line-opacity": 0, "line-width": 34 } },
       { id: "street-name", type: "symbol", source: "t", "source-layer": "roads", minzoom: 14, filter: ["has", "name"], layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": FONT, "text-size": 13 }, paint: { "text-color": "#4b463b", "text-halo-color": "#fff", "text-halo-width": 1.5 } },
       { id: "road-number", type: "symbol", source: "t", "source-layer": "roads", minzoom: 7, filter: ["has", "shield_icon_text_0"], layout: { "symbol-placement": "line", "symbol-spacing": 320, "text-rotation-alignment": "viewport", "text-field": ["get", "shield_icon_text_0"], "text-font": FONT, "text-size": 13, "text-padding": 14 }, paint: { "text-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], ["M", "A"], "#fff", "#111"], "text-halo-color": ["match", ["slice", ["get", "shield_icon_text_0"], 0, 1], "M", "#1c4f9c", "A", "#1d6b3f", "#fff"], "text-halo-width": 3 } },
@@ -144,10 +140,6 @@ export type MapViewProps = {
   /** Trailer height in inches. */
   height: number;
   team: string;
-  /** What is in the way at the time of the trip. */
-  hits: Hit[];
-  /** Goes up by one to show the next closure or accident. */
-  lookHit: number;
   /** Goes up by one to show the next red part. */
   look: number;
   /** The same for the pulled points. */
@@ -158,7 +150,7 @@ export type MapViewProps = {
   permit: boolean;
 };
 
-export default function MapView({ plan, drawn, old, height, team, hits, lookHit, look, lookVia, onPlan, onTrouble, permit }: MapViewProps) {
+export default function MapView({ plan, drawn, old, height, team, look, lookVia, onPlan, onTrouble, permit }: MapViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
   const live = useRef({ plan, drawn, old, onPlan, onTrouble, permit });
@@ -316,39 +308,6 @@ export default function MapView({ plan, drawn, old, height, team, hits, lookHit,
     ];
     return () => marks.forEach((k) => k.remove());
   }, [plan, close]);
-
-  useEffect(() => {
-    const m = map.current;
-    if (!m) return;
-    const order = [...hits].sort((a, b) => Number(isSerious(a)) - Number(isSerious(b)));
-    const set = () =>
-      (m.getSource("hits") as GeoJSONSource | undefined)?.setData({
-        type: "FeatureCollection",
-        features: order.map((h) => ({ type: "Feature", properties: { color: isSerious(h) ? RED : AMBER }, geometry: { type: "LineString", coordinates: h.line.map(xy) } })),
-      });
-    if (m.isStyleLoaded()) set();
-    else m.once("load", set);
-    const tags = hits.filter(isSerious).map((h) => {
-      const el = document.createElement("div");
-      el.className = "map-tag";
-      el.textContent = `${h.road ? `${h.road} ` : ""}${h.kind}\n${hoursText(h, Date.now())}`;
-      return new Marker({ element: el, anchor: "left", offset: [14, 0] }).setLngLat(xy(h.line[h.line.length >> 1])).addTo(m);
-    });
-    return () => {
-      m.off("load", set);
-      tags.forEach((t) => t.remove());
-    };
-  }, [hits]);
-
-  useEffect(() => {
-    const bad = hits.filter(isSerious);
-    const h = bad[(lookHit - 1) % bad.length];
-    if (!lookHit || !h) return;
-    const bounds = new LngLatBounds();
-    for (const p of h.line) bounds.extend(xy(p));
-    map.current?.fitBounds(bounds, { padding: 90, maxZoom: 14 });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lookHit]);
 
   useEffect(() => {
     const v = plan.vias[(lookVia - 1) % plan.vias.length];

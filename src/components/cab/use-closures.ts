@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SOON_MS, type Hit, type Incident, boxesFor, forTrip, fromDetails, fromTile, onRoute, tilesFor } from "@/lib/cab/closures";
-import type { TripWindow } from "@/lib/cab/route";
+import { SOON_MS, type Hit, type Incident, type TripWindow, boxesFor, forTrip, fromDetails, fromTile, onRoute, tilesFor } from "@/lib/cab/closures";
 import type { RouteAnswer } from "@/lib/cab/truck-map";
 
-/** Planned closures are asked for once an hour, fresh ones every quarter of an hour, while the map is open on the screen. */
-const PLANNED_MS = 60 * 60_000;
-const LIVE_MS = 15 * 60_000;
+/** How often this phone asks. The Worker has one answer for all drivers and asks TomTom itself only twice a day. */
+const PLANNED_MS = 2 * 60 * 60_000;
+const LIVE_MS = 20 * 60_000;
 /** After a failure. */
 const AGAIN_MS = 2 * 60_000;
-const MOST_TILES = 80;
+const MOST_TILES = 160;
 
-type Kept = { at: number; items: Incident[] };
+/** `at`: when this phone asked. `made`: when TomTom was asked. */
+type Kept = { at: number; made: number; items: Incident[] };
 const kept = new Map<string, Kept>();
 
 async function get(path: string, team: string, maxAge: number, read: (r: Response) => Promise<Incident[]>): Promise<Kept> {
@@ -18,7 +18,7 @@ async function get(path: string, team: string, maxAge: number, read: (r: Respons
   if (old && Date.now() - old.at < maxAge) return old;
   const res = await fetch(`/api/map/${path}`, { headers: { "X-Team-Code": team }, signal: AbortSignal.timeout(25_000) });
   if (!res.ok) throw new Error(res.status === 429 ? "limit" : "failed");
-  const next = { at: Date.now(), items: await read(res) };
+  const next = { at: Date.now(), made: Number(res.headers.get("X-Checked-At")) || Date.now(), items: await read(res) };
   kept.set(path, next);
   return next;
 }
@@ -32,11 +32,11 @@ export type Closures = {
   hits: Record<string, Hit[]>;
 };
 
-export function useClosures(team: string, lines: { id: string; drawn: RouteAnswer }[], window: TripWindow, nowMs: number): Closures & { again: () => void } {
+export function useClosures(team: string, lines: { id: string; drawn: RouteAnswer; live: boolean }[], window: TripWindow, nowMs: number): Closures & { again: () => void } {
   const [raw, setRaw] = useState<{ state: Closures["state"]; liveFailed: boolean; at: number; key: string; items: Incident[] }>({ state: "checking", liveFailed: false, at: 0, key: "", items: [] });
   const [tick, setTick] = useState(0);
   const boxes = useMemo(() => [...new Set(lines.flatMap((l) => boxesFor(l.drawn.line)))].sort(), [lines]);
-  const tiles = useMemo(() => [...new Set(lines.flatMap((l) => tilesFor(l.drawn.line)))].sort(), [lines]);
+  const tiles = useMemo(() => [...new Set(lines.flatMap((l) => (l.live ? tilesFor(l.drawn.line) : [])))].sort(), [lines]);
   // Accidents of now say nothing about a trip that starts later.
   const soon = window.startMs - nowMs < SOON_MS;
   const key = boxes.join(" ") + tiles.join(" ");
@@ -55,7 +55,7 @@ export function useClosures(team: string, lines: { id: string; drawn: RouteAnswe
       for (const p of planned) {
         if (p.status === "fulfilled") {
           items.push(...p.value.items);
-          at = Math.min(at, p.value.at);
+          at = Math.min(at, p.value.made);
         } else state = (p.reason as Error).message === "limit" ? "limit" : "failed";
       }
       if (mine !== turn.current) return;

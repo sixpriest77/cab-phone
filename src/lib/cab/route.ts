@@ -452,18 +452,6 @@ export function tripWindow(trip: TripTime, nowMs: number): TripWindow {
   return { startMs: nowMs, endMs: nowMs + NOW_HOURS * 3_600_000, planned: false };
 }
 
-/** The same hours on a chosen day ("2027-01-07"); without one, or once that trip is over, the next time they come. */
-export function tripWindowOn(trip: TripTime, date: string, nowMs: number): TripWindow {
-  const [y, m, d] = date.split("-").map(Number);
-  if (trip.on && y && m && d) {
-    const day = new Date(y, m - 1, d);
-    const startMs = clockOn(day, trip.from, 0);
-    const endMs = clockOn(day, trip.to, trip.to <= trip.from ? 1 : 0);
-    if (endMs > nowMs) return { startMs: Math.max(nowMs, startMs), endMs, planned: true };
-  }
-  return tripWindow(trip, nowMs);
-}
-
 function inWindow(event: RoadEvent, w: TripWindow, nowMs: number): boolean {
   if (event.startMs !== undefined && event.startMs > w.endMs) return false;
   if (event.endMs !== undefined) return event.endMs > w.startMs;
@@ -628,6 +616,8 @@ const NO_PLACE = /^(?:JCT|JUNCTIONS?|SLIP|LINK|EXIT|ENTRY|ACCESS|LANES?|ROAD|STR
  *  one word ("HARBET-RD"), and a text that names no place goes out empty rather than as "JCT". */
 export function panelPlace(place: string, placed = true): string {
   const mark = placed ? "" : "?";
+  // Hours and delays of a route from the map: "22:00-05:30", "+12MIN".
+  if (/^(?:\d\d:\d\d - \d\d:\d\d|\+\d+ min)$/.test(place)) return place.replace(/\s/g, "").toUpperCase();
   if (/(?:^|[\s(])J\d/i.test(place)) return placed ? place : `? ${place}`;
   const text = upper(place.replace(/[\u2013\u2014]/g, "-"), 200).replace(DIR_START, "");
   const roads = text.match(/\bBETWEEN\s+(?:THE\s+)?([AM]\d+(?:\(M\))?)(?![\d(]).*?\bAND\s+(?:THE\s+)?([AM]\d+(?:\(M\))?)(?![\d(])/);

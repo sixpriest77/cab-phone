@@ -2,22 +2,18 @@
 
 export type Pt = [lat: number, lon: number];
 export type Place = { name: string; lat: number; lon: number };
-type Height = { feet: number; inches: number };
+export type Height = { feet: number; inches: number };
 
 /** What the driver chose: two ends, and the points the route was pulled through. */
-export type Plan = {
-  from: Place;
-  to: Place;
-  vias: Pt[];
-  /** Places the route must keep off, to go round a closure. */
-  avoid?: Pt[];
-};
-export const MAX_AVOID = 10;
+export type Plan = { from: Place; to: Place; vias: Pt[] };
 
 /** `night`: only the London night limit, which a permit can allow. Nothing else may ever set it. */
 export type Why = { text: string; night: boolean };
 
 /** What came back, for one trailer height. */
+/** From `from` metres on the route runs on `road`; "" for a street with no number. `exit`: the junction where it leaves. */
+export type RoadPart = { road: string; from: number; exit?: string };
+
 export type RouteAnswer = Height & {
   line: Pt[];
   /** Where in the line each point the route was pulled through is. */
@@ -26,6 +22,8 @@ export type RouteAnswer = Height & {
   bad: [number, number][];
   /** The reason for each of those parts. Missing on routes saved before the reasons were known. */
   why?: Why[];
+  /** Missing on routes saved before the roads were named. */
+  roads?: RoadPart[];
   metres: number;
   seconds: number;
 };
@@ -46,11 +44,9 @@ export const feetText = (inches: number) => `${Math.floor(inches / 12)}'${inches
 export const tooLowFor = (drawn: Height, now: Height) => inchesOf(drawn) < inchesOf(now);
 
 export function samePlan(a: Plan, b: Plan) {
-  const key = (p: Plan) => JSON.stringify([p.from, p.to, p.vias, p.avoid ?? []]);
-  return key(a) === key(b);
+  return JSON.stringify([a.from, a.to, a.vias]) === JSON.stringify([b.from, b.to, b.vias]);
 }
 
-/** Without the places to keep off: a closure is on one side of the road. */
 export function backwards(plan: Plan): Plan {
   return { from: plan.to, to: plan.from, vias: [...plan.vias].reverse() };
 }
@@ -181,7 +177,7 @@ const isPlace = (p: Place | undefined) => !!p && typeof p.name === "string" && i
 function goodChoice(c: Choice | undefined): boolean {
   const { plan, drawn } = c ?? {};
   return (
-    typeof c?.id === "string" && !!plan && isPlace(plan.from) && isPlace(plan.to) && Array.isArray(plan.vias) && plan.vias.every(isPt) && (plan.avoid === undefined || (Array.isArray(plan.avoid) && plan.avoid.every(isPt))) &&
+    typeof c?.id === "string" && !!plan && isPlace(plan.from) && isPlace(plan.to) && Array.isArray(plan.vias) && plan.vias.every(isPt) &&
     !!drawn && Array.isArray(drawn.line) && drawn.line.length > 1 && drawn.line.every(isPt) && Array.isArray(drawn.cuts) && Array.isArray(drawn.bad) &&
     [drawn.feet, drawn.inches, drawn.metres, drawn.seconds].every((n) => Number.isFinite(n))
   );

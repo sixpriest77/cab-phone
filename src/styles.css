@@ -1148,6 +1148,10 @@ label.ghost {
   letter-spacing: 0;
 }
 
+.trip-time input.on {
+  border-color: var(--color-fg);
+}
+
 .nodes {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1270,7 +1274,3 @@ span.chip {
   .map-body { flex-direction: row; }
   .map-foot { width: 17rem; padding-top: 4.9rem; }
 }
-.map-tag { padding: 0.2rem 0.5rem; border-radius: 0.5rem; background: #d01f1a; color: #fff; font: 700 0.95rem/1.15 var(--font-panel-num); white-space: pre; pointer-events: none; }
-.map-when { text-decoration: underline; min-height: 2rem; text-align: left; }
-.map-day { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.4rem; }
-.map-day input { min-height: 2.5rem; padding: 0 0.7rem; border: 1px solid var(--color-line); border-radius: 0.8rem; background: var(--color-bg); color-scheme: dark; }

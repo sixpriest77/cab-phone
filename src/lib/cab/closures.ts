@@ -1,9 +1,28 @@
 import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
-import type { TripWindow } from "./route.ts";
-import { type Pt, type RouteAnswer, flat, metresToSegment, points } from "./truck-map.ts";
+import { type Pt, flat, metresToSegment, points } from "./truck-map.ts";
 
 /** What is in the way on a drawn route, from TomTom: planned and present closures, and fresh accidents and queues. */
+
+/** From leaving until well after the last mile. */
+export type TripWindow = { startMs: number; endMs: number };
+/** Breaks, queues and a later start. */
+const SLACK_MS = 2 * 3_600_000;
+
+/** `leaveMs` null: leaving now. A trip that must be over counts as now again. */
+export function tripFrom(leaveMs: number | null, driveS: number, nowMs: number): TripWindow & { planned: boolean } {
+  const len = driveS * 1000 + SLACK_MS;
+  if (leaveMs !== null && leaveMs + len > nowMs) return { startMs: Math.max(nowMs, leaveMs), endMs: leaveMs + len, planned: true };
+  return { startMs: nowMs, endMs: nowMs + len, planned: false };
+}
+
+/** The next time the clock shows this. */
+export function nextTime(clockText: string, nowMs: number): number {
+  const [h, m] = clockText.split(":").map(Number);
+  const d = new Date(nowMs);
+  const today = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m).getTime();
+  return today > nowMs - 60_000 ? today : new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, h, m).getTime();
+}
 
 export type Kind = "CLOSED" | "ACCIDENT" | "LANES" | "WORKS" | "BREAKDOWN" | "QUEUE";
 export type Incident = { kind: Kind; road: string; line: Pt[]; startMs?: number; endMs?: number; delayMin?: number; live: boolean };
@@ -20,7 +39,8 @@ const QUEUE_MIN = 10;
 const ON_ROUTE_M = 10;
 /** An incident with no end, or one just reported, says nothing about a trip that starts later than this. */
 export const SOON_MS = 2 * 3_600_000;
-const LIVE_Z = 11;
+/** At 12 most closures of main roads are in the tiles (53 of 59 in London); at 11 only two thirds. */
+const LIVE_Z = 12;
 
 const time = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : undefined);
 const swap = (l: number[][]): Pt[] => l.map(([lon, lat]) => [lat, lon]);
@@ -146,28 +166,4 @@ export function hoursText(h: Incident, nowMs: number): string {
   if (h.startMs !== undefined && h.endMs !== undefined && h.endMs - h.startMs < 86_400_000) return `${clock(h.startMs)} - ${clock(h.endMs)}`;
   if (h.endMs !== undefined) return `until ${day(h.endMs)}`;
   return h.startMs !== undefined && h.startMs > nowMs ? `from ${day(h.startMs)}` : "now";
-}
-
-export const windowText = (w: TripWindow) => (w.planned ? `${day(w.startMs)}, ${clock(w.startMs)} - ${clock(w.endMs)}` : "the next 4 hours");
-
-/** Places the new route must keep off: both ends of each closure and along it, no more than `room` in all. */
-export function avoidPoints(drawn: Pick<RouteAnswer, "line">, closed: Hit[], room: number): Pt[] {
-  const each = Math.max(1, Math.floor(room / Math.max(1, closed.length)));
-  return closed.slice(0, room).flatMap((h) => {
-    const len = h.to - h.from;
-    // Clear of the junction at either end, which stays open.
-    const edge = Math.min(80, len / 4);
-    const n = len < 200 ? 1 : Math.min(each, 1 + Math.ceil(len / 500));
-    return Array.from({ length: n }, (_, i) => pointAt(drawn.line, n === 1 ? h.from + len / 2 : h.from + edge + (i / (n - 1)) * (len - 2 * edge)));
-  });
-}
-
-function pointAt(line: Pt[], metres: number): Pt {
-  let left = metres;
-  for (let i = 0; i + 1 < line.length; i++) {
-    const len = Math.hypot(...flat(line[i])(line[i + 1]));
-    if (len >= left && len > 0) return [line[i][0] + (left / len) * (line[i + 1][0] - line[i][0]), line[i][1] + (left / len) * (line[i + 1][1] - line[i][1])];
-    left -= len;
-  }
-  return line[line.length - 1];
 }

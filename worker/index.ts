@@ -9,7 +9,7 @@ import { onRequest as trailers } from "../functions/api/trailers.ts";
 type Env = {
   TEAM_CODE?: string;
   TOMTOM_KEY?: string;
-  TRAILERS?: { get: (k: string, t: "json") => Promise<unknown>; put: (k: string, v: string) => Promise<void> };
+  TRAILERS?: NonNullable<Parameters<typeof trailers>[0]["env"]["TRAILERS"]> & NonNullable<Parameters<typeof map>[0]["env"]["TRAILERS"]>;
   ASSETS: { fetch: (req: Request) => Promise<Response> };
 };
 

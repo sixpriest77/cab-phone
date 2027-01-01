@@ -10,6 +10,9 @@ import { TimeSheet, useShiftLog } from "@/components/cab/time-sheet";
 import { takeShared } from "@/lib/cab/card-file";
 import { serviceSign } from "@/lib/cab/shift-log";
 import { GUIDE_STEPS, type GuideStep, type Phone, SetupGuide, fromIcon, hasBluetooth, panelCode, thisPhone } from "@/components/cab/setup-guide";
+import { LeaveAt, MapWatchSheet, useMapWatch } from "@/components/cab/map-watch";
+import { MAP_ID } from "@/lib/cab/watch";
+import { type SavedRoute, loadRoutes, storeRoutes } from "@/lib/cab/truck-map";
 import { RouteMap } from "@/components/cab/route-map";
 import { InviteQr } from "@/components/cab/invite-qr";
 import { type Invite, readInvite } from "@/lib/cab/invite";
@@ -119,6 +122,8 @@ type Saved = {
   delaysSerious: boolean;
   /** Show events whose place on the road cannot be read, marked with a ?. */
   showUnplaced: boolean;
+  /** When the driver leaves on a route from the map. Null: now. */
+  leaveMs?: number | null;
   /** Check the roads again every five minutes while the app is open. */
   auto: boolean;
   /** When the trip is driven. Only closures in these hours count. */
@@ -360,11 +365,12 @@ function loadSaved(): Saved {
       pair: pair && pair.id ? { id: String(pair.id), name: String(pair.name || "Cab panel") } : null,
       journeys,
       journeyId:
-        parsed.journeyId === QUICK_ID || journeys.some((j) => j.id === parsed.journeyId) ? String(parsed.journeyId) : journeys[0].id,
+        parsed.journeyId === QUICK_ID || String(parsed.journeyId).startsWith(MAP_ID) || journeys.some((j) => j.id === parsed.journeyId) ? String(parsed.journeyId) : journeys[0].id,
       delaysSerious: parsed.delaysSerious === true,
       showUnplaced: parsed.showUnplaced !== false,
       auto: parsed.auto !== false,
       trip: cleanTrip(parsed.trip),
+      leaveMs: typeof parsed.leaveMs === "number" ? parsed.leaveMs : null,
       quick: typeof parsed.quick === "string" ? parsed.quick.slice(0, 600) : "",
       onlySerious: parsed.onlySerious === true,
       muted: cleanMuted(parsed.muted),
@@ -577,7 +583,25 @@ export function CabApp() {
   const roads = useMemo(() => journeyRoads(journey), [journey]);
   const roadsKey = roads.join(",");
 
-  const report = useMemo(
+  // Routes drawn on the truck map. They live in their own storage on this phone.
+  const [mapRoutes, setMapRoutes] = useState<SavedRoute[]>(() => (typeof window === "undefined" ? [] : loadRoutes()));
+  const watch = useMapWatch({
+    routes: mapRoutes,
+    journeyId: saved.journeyId,
+    team: shared.state === "bad-code" ? "" : shared.view.code,
+    now: sent,
+    leaveMs: saved.leaveMs ?? null,
+    onlySerious: saved.onlySerious,
+    nowMs: now.getTime(),
+  });
+  const watching = watch?.route.id ?? "";
+  const pickWay = (choice: string) => {
+    const next = mapRoutes.map((r) => (r.id === watching ? { ...r, pick: choice } : r));
+    setMapRoutes(next);
+    storeRoutes(next);
+  };
+
+  const typed = useMemo(
     () =>
       evaluate(journey.variants, shownEvents, {
         delaysSerious: saved.delaysSerious,
@@ -589,8 +613,11 @@ export function CabApp() {
     [journey, shownEvents, saved.delaysSerious, saved.showUnplaced, saved.onlySerious, saved.trip, now],
   );
 
+  const report = watch?.report ?? typed;
   const noRoads = (report.variants[report.pick]?.legs.length ?? 0) === 0;
-  const lines = useMemo(() => linesFor(report, feed), [report, feed]);
+  const typedLines = useMemo(() => linesFor(typed, feed), [typed, feed]);
+  const lines = watch?.lines ?? typedLines;
+  const roadsAt = watch?.updated ?? updated;
 
   const payload: PanelPayload = {
     page: saved.page,
@@ -606,10 +633,11 @@ export function CabApp() {
     rotRoad: saved.rotRoad,
     rotWeather: saved.rotWeather,
     lines,
-    updated,
+    updated: roadsAt,
   };
 
   async function loadRoads(auto = false, lock = true) {
+    if (watch) return watch.closures.again();
     if (lock) setBusy(true);
     lastCheck.current = Date.now();
     try {
@@ -669,7 +697,7 @@ export function CabApp() {
     const timer = window.setTimeout(() => void loadRef.current(true, false), firstLoad.current ? 300 : 900);
     firstLoad.current = false;
     return () => window.clearTimeout(timer);
-  }, [ready, roadsKey]);
+  }, [ready, roadsKey, watching]);
 
   useEffect(() => {
     if (!ready || !saved.auto) return;
@@ -694,6 +722,11 @@ export function CabApp() {
   /** The only way a height or trailer reaches the panel. A new trailer goes on the list here. */
   const [quickOpen, setQuickOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [mapStart, setMapStart] = useState<string>();
+  const openMap = (route?: string) => {
+    setMapStart(route);
+    setMapOpen(true);
+  };
   /** Resolves to "" once the height has gone out, else to what is wrong. The picture then shows what was sent,
    *  and goes back to the panel's own height if the panel reports another one. */
   async function sendNow(over?: { id: string; spec: Spec; fromList: boolean }): Promise<string> {
@@ -1307,11 +1340,11 @@ export function CabApp() {
   // panel that says it is older goes without.
   const appFeed = linkStatus === "on" && panelReady && (!fw || fwAtLeast(fw, FW_APP_FEED));
   const feedBody = useMemo(() => {
-    if (updated === "--") return "";
-    const ok = feed ? (feed.live || feed.closures || feed.tfl ? 1 : 0) : 0;
+    if (roadsAt === "--") return "";
+    const ok = watch ? (watch.feed.closures ? 1 : 0) : feed ? (feed.live || feed.closures || feed.tfl ? 1 : 0) : 0;
     const serious = [...new Set(report.variants.flatMap((v) => v.serious.map((h) => h.event.id)))].slice(0, 20);
-    return JSON.stringify({ feed: { ok, lines: lines.slice(0, 6), updated, serious } });
-  }, [lines, updated, feed, report]);
+    return JSON.stringify({ feed: { ok, lines: lines.slice(0, 6), updated: roadsAt, serious } });
+  }, [lines, roadsAt, feed, report, watch?.feed.closures]); // eslint-disable-line react-hooks/exhaustive-deps
   const wxBody = wx?.raw ? JSON.stringify({ wx: { ...wx.raw, name: wx.place || "", upd: wx.upd } }) : "";
   // The same forecast fetched again is not news, except when "in 1 hour" moves on to the next full hour.
   const wxSig = wx?.raw ? JSON.stringify([wx.raw, wx.place, wxWindows(wx).next?.time]) : "";
@@ -1749,7 +1782,12 @@ export function CabApp() {
         </section>
 
         {qrOpen ? <InviteQr team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setQrOpen(false)} /> : null}
-        {mapOpen ? <RouteMap now={sent} team={shared.state === "bad-code" ? "" : shared.view.code} trip={saved.trip} onTrip={(trip) => setSaved((s) => ({ ...s, trip }))} onClose={() => setMapOpen(false)} /> : null}
+        {mapOpen ? <RouteMap now={sent} team={shared.state === "bad-code" ? "" : shared.view.code} start={mapStart} onClose={(route) => {
+          const routes = loadRoutes();
+          setMapRoutes(routes);
+          setMapOpen(false);
+          if (route && routes.some((r) => r.id === route)) pickJourney(MAP_ID + route);
+        }} /> : null}
         {quickOpen ? (
           <QuickEntry
             start={sent?.trailer ?? ""}
@@ -1849,21 +1887,40 @@ export function CabApp() {
           {tab === "roads" && (
             <div className="sheet roads">
               <h2>Roads page</h2>
-              <button type="button" className="solid" onClick={() => setMapOpen(true)}>
-                Truck map
-              </button>
+              <div className="chips">
+                {mapRoutes.map((r) => (
+                  <button key={r.id} type="button" className={r.id === watching ? "chip on" : "chip"} onClick={() => pickJourney(MAP_ID + r.id)}>
+                    {r.name}
+                  </button>
+                ))}
+                <button type="button" className={mapRoutes.length ? "chip" : "solid"} onClick={() => openMap()}>
+                  + New route on map
+                </button>
+              </div>
+              {watch ? (
+                <>
+                  <LeaveAt leaveMs={saved.leaveMs ?? null} planned={watch.when.planned} endMs={watch.when.endMs} onChange={(leaveMs) => setSaved((s) => ({ ...s, leaveMs }))} />
+                  <MapWatchSheet watch={watch} now={sent} onPick={pickWay} onMap={() => openMap(watching)} />
+                  {watch.state.state === "failed" ? (
+                    <button type="button" className="solid" onClick={watch.closures.again}>
+                      Try again
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+              {mapRoutes.length ? <p className="step">Typed routes</p> : null}
               <div className="chips">
                 <button type="button" className={quickOn ? "chip on" : "chip"} onClick={() => pickJourney(QUICK_ID)}>
                   Quick trip
                 </button>
                 {saved.journeys.map((j) => (
-                  <button key={j.id} type="button" className={!quickOn && j.id === journey.id ? "chip on" : "chip"} onClick={() => pickJourney(j.id)}>
+                  <button key={j.id} type="button" className={!watch && !quickOn && j.id === journey.id ? "chip on" : "chip"} onClick={() => pickJourney(j.id)}>
                     {j.name}
                   </button>
                 ))}
               </div>
 
-              {(() => {
+              {watch ? null : (() => {
                 const variant = journey.variants.find((v) => v.id === shown?.variant.id) ?? journey.variants[0];
                 const write = (value: string) =>
                   quickOn ? setSaved((s) => ({ ...s, quick: value })) : editVariant(journey.id, variant.id, (v) => ({ ...v, text: value }));
@@ -1909,7 +1966,7 @@ export function CabApp() {
                 );
               })()}
 
-              {picking ? null : (
+              {picking || watch ? null : (
               <>
               <TripHours trip={saved.trip} onChange={(trip) => setSaved((s) => ({ ...s, trip }))} />
 
