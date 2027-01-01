@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, clampHeight } from "@/components/cab/sign";
 import { LightCard, LightKeys, LightSwitch, TimerPage, timerText } from "@/components/cab/light";
 import { FW_TIMER, type LampTimer, NO_PLAN, TIMER_OFF, cleanTimer, planBody, timerSet } from "@/lib/cab/lamp-timer";
-import { PIC_DEFAULT, PIC_TIMES, Picture, type Pic, TimeCard, RoadsCard, WeatherCard, cleanPic } from "@/components/cab/home";
+import { PIC_DEFAULT, PIC_TIMES, Picture, type Pic, TimeCard, RoadsCard, WeatherCard, WeatherPage, cleanPic } from "@/components/cab/home";
 import { type Wx, fetchWx } from "@/lib/cab/weather";
 import { type Loc, cleanLoc, currentPosition, mayLocate, metresBetween, placeName, SAME_PLACE_M } from "@/lib/cab/location";
 import { Keypad, closePad, pad } from "@/components/cab/keypad";
@@ -251,10 +251,11 @@ function loadSaved(): Saved {
 }
 
 /** The pages. Settings has pages of its own; Back goes one step up. */
-type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "timer" | "guide";
+type Page = "home" | "roads" | "time" | "weather" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "timer" | "guide";
 const TITLES: Record<Exclude<Page, "home">, string> = {
   roads: "Roads",
   time: "Time",
+  weather: "Weather",
   settings: "Settings",
   trailers: "Trailer list",
   panel: "Panel",
@@ -267,7 +268,7 @@ const TITLES: Record<Exclude<Page, "home">, string> = {
   guide: "Setup",
 };
 const picTime = (s: number) => (s === 0 ? "Off" : s === 60 ? "1 min" : `${s} s`);
-const above = (page: Page): Page => (["home", "roads", "time", "settings"].includes(page) ? "home" : page === "guide" ? "panel" : page === "timer" ? "light" : "settings");
+const above = (page: Page): Page => (["home", "roads", "time", "weather", "settings"].includes(page) ? "home" : page === "guide" ? "panel" : page === "timer" ? "light" : "settings");
 
 export function CabApp() {
   const [saved, setSaved] = useState<Saved>(DEFAULTS);
@@ -1308,7 +1309,7 @@ export function CabApp() {
           <div className={noPanel ? "now-cards" : "now-cards four"}>
             <RoadsCard watch={watch} saved={mapRoutes.length} onTap={() => open("roads")} />
             <TimeCard log={shiftLog.log} now={now.getTime()} onTap={() => open("time")} />
-            <WeatherCard wx={wx} place={wx?.place ?? saved.loc?.name ?? ""} busy={locBusy} trouble={locMsg} now={now.getTime()} onTap={() => void updateLocation()} />
+            <WeatherCard wx={wx} place={wx?.place ?? saved.loc?.name ?? ""} busy={locBusy} trouble={locMsg} now={now.getTime()} onTap={() => (open("weather"), void updateLocation())} />
             {noPanel ? null : <LightCard lamp={lamp} why={noLamp} timer={timerText(saved.timer)} change={changeLight} onOpen={() => open("light")} />}
           </div>
         </div>
@@ -1316,6 +1317,10 @@ export function CabApp() {
         <div className="sub">
           <div className="side">
             {picture}
+            <button type="button" className="mini" aria-label={`${sent ? heightText(sent) : "No height"}, change trailer`} onClick={() => setQuickOpen(true)}>
+              <b>{sent ? heightText(sent) : "--"}</b>
+              <span>{sent ? sent.trailer || "SOLO" : ""}</span>
+            </button>
             <div className="back">
               <button type="button" className="ghost" onClick={back}>
                 {"\u2039"} Back
@@ -1326,6 +1331,8 @@ export function CabApp() {
           <div className={`body ${page}`} key={page}>
             {mismatch}
             {page === "time" ? <TimeSheet data={shiftLog} shared={sharedCard} onSharedDone={() => setSharedCard(null)} /> : null}
+
+            {page === "weather" ? <WeatherPage wx={wx} place={wx?.place ?? saved.loc?.name ?? ""} busy={locBusy} trouble={locMsg} now={now.getTime()} onRefresh={() => void updateLocation()} /> : null}
 
             {page === "roads" ? (
               <>

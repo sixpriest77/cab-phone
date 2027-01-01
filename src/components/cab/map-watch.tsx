@@ -112,6 +112,17 @@ export function MapWatchSheet({ watch: w, now, onPick, onMap, onAlt, onDelete, c
   const told = (
     <>
       <strong>{w.verdict.head}</strong>
+      {shown.serious.length && !w.state.fault
+        ? w.rows
+            .filter((r) => r.hot && r.when)
+            .slice(0, 3)
+            .map((r, i, all) => (
+              <p key={i} className="where">
+                {all.length > 1 ? `${r.road} ${r.what} ${r.when} \u00b7 ` : ""}
+                {r.where}
+              </p>
+            ))
+        : null}
       <p>{w.verdict.sub}</p>
     </>
   );

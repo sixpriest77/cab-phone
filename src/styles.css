@@ -936,3 +936,64 @@ input[aria-invalid="true"] { border-color: var(--color-alert); color: #ff8a73; }
   .typing .quick-box .field { margin: 0; }
   .typing .map-form { margin: 0 0 0 50%; width: 50%; max-width: none; padding: 0 1rem 1rem 0.4rem; }
 }
+
+/* ---- The weather's page ---- */
+.wx-head { display: flex; align-items: center; gap: 0.7rem; margin: 0.6rem 0; }
+.wx-head strong { flex: 1; min-width: 0; font-family: var(--font-display); font-weight: 700; font-size: 1.5rem; }
+.wx-head span { color: var(--color-muted); }
+.wx-head .old { color: var(--color-amber); }
+.wx-hours { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+.wx-hours.old { opacity: 0.55; }
+.wx-hour { display: grid; justify-items: center; align-content: space-between; gap: 0.15rem; padding: 0.6rem 0.3rem; border: 1px solid var(--color-line); border-radius: 1rem; background: var(--color-surface); font-family: var(--font-display); font-weight: 700; font-size: 1.5rem; line-height: 1.1; }
+.wx-hour small { font-size: 1.5rem; color: var(--color-muted); }
+.wx-hour svg { width: 4.2rem; height: 4.2rem; border-radius: 0.8rem; background: #c9b27a; }
+.wx-hour b { font-size: 3.4rem; line-height: 1; }
+.wx-hour em { font-style: normal; font-size: 2.1rem; }
+.wx-hour .hot { padding: 0 0.6rem; border-radius: 0.5rem; background: var(--color-amber); color: #14120e; }
+
+.verdict .where { font-weight: 600; font-size: 1.05rem; color: var(--color-fg); }
+
+/* ---- Lying in its holder on the dashboard: a page has the whole screen, in larger type. Height and trailer stand small in the corner. ---- */
+.mini { display: none; }
+@media (orientation: landscape) and (max-height: 600px) {
+  .sub { grid-template-columns: 8.6rem minmax(0, 1fr); }
+  .sub .side { align-self: stretch; display: flex; flex-direction: column; gap: 0.6rem; padding: 0.5rem 0; }
+  .sub .side .pic { display: none; }
+  .mini { display: grid; justify-items: center; gap: 0.35rem; padding: 0.55rem 0.3rem 0.5rem; border-radius: 0.8rem; background: #c9b27a; color: #000; font-family: "Anton", sans-serif; line-height: 1; }
+  .mini b { font-weight: 400; font-size: 3.1rem; }
+  .mini span { font-size: 1.8rem; }
+  .sub .back { flex: 1; flex-direction: column-reverse; align-items: stretch; justify-content: flex-start; margin: 0; }
+  .sub .back h2 { flex: 1; font-size: 1.35rem; line-height: 1.1; text-align: center; overflow-wrap: anywhere; }
+  .sub .back .ghost { min-height: 4rem; border-radius: 1rem; font-size: 1.35rem; }
+  .sub .body { zoom: 1.3; height: calc(100dvh / 1.3); }
+  .body.weather { display: flex; flex-direction: column; }
+  .body.weather { zoom: 1; height: 100dvh; }
+  .wx-head { margin: 0 0 0.5rem; }
+  .wx-head strong { font-size: 1.9rem; }
+  .wx-head span { font-size: 1.15rem; }
+  .wx-hours { flex: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .wx-hour { font-size: 1.75rem; }
+  .wx-hour small { font-size: 1.9rem; }
+  .wx-hour b { font-size: 4.4rem; }
+  .wx-hour em { font-size: 2.7rem; }
+  .body.roads .verdict { margin-top: 0.3rem; }
+  .body.roads .verdict strong { font-size: 2rem; }
+  .verdict .where { font-size: 1.2rem; }
+  .body.time .next-up b { font-size: 4.6rem; }
+  .body.time .time-buttons.stay { grid-template-columns: 1fr 2fr; }
+  .body.time .time-buttons.stay:not(:has(> :nth-child(2))) { grid-template-columns: 1fr; }
+  .body.time .time-buttons.stay > div > button, .body.time .time-buttons.stay > button { padding: 0 0.3rem; }
+  .typing .sub { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .typing .sub .side { align-self: start; }
+  .typing .sub .mini { display: flex; align-items: baseline; justify-content: center; gap: 1rem; }
+  .typing .sub .body { zoom: 1; height: 100dvh; }
+}
+@media (orientation: landscape) and (max-height: 360px) {
+  .sub .body { zoom: 1.15; height: calc(100dvh / 1.15); }
+  .body.weather { zoom: 1; height: 100dvh; }
+  .wx-hour { font-size: 1.5rem; }
+  .wx-hour svg { width: 3.4rem; height: 3.4rem; }
+  .wx-hour b { font-size: 3.6rem; }
+  .wx-hour em { font-size: 2.3rem; }
+  .typing .sub .body { zoom: 1; height: 100dvh; }
+}

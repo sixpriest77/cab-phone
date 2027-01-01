@@ -2,7 +2,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { MapWatch } from "@/components/cab/map-watch";
 import { type Shown, Face38, type Turn } from "@/components/cab/face38";
 import { type Log, type Shift, HOUR, allShifts, breakTime, clock, currentShift, nextUp, serviceSign, worked } from "@/lib/cab/shift-log";
-import { type Wx, type WxIcon, type WxWindow, HOT_MPH, wxWindows } from "@/lib/cab/weather";
+import { type Wx, type WxIcon, type WxWindow, HOT_MPH, wxHours, wxWindows } from "@/lib/cab/weather";
+import { WxGlyph } from "@/components/cab/wx-icons";
 
 /** The main page: the panel's picture, which takes turns with the road, the weather and the next break, and the three cards. */
 
@@ -119,11 +120,47 @@ function Sky({ w }: { w: WxWindow }) {
 
 export function WeatherCard({ wx, place, busy, trouble, now, onTap }: { wx: Wx | null; place: string; busy: boolean; /** Why there is no position. */ trouble: string; now: number; onTap: () => void }) {
   const name = place ? `Weather \u00b7 ${place}` : "Weather";
-  const mark = busy ? "\u2026" : "\u21bb";
+  const mark = "\u203a";
   if (!wx) return <Card name={name} head={busy ? "Finding you" : "No weather yet"} sub={trouble || "Tap to get it for where you are"} tone="idle" mark={mark} onTap={onTap} />;
   const { now: w, next } = wxWindows(wx);
   const old = now - wx.at >= WX_OLD_MS;
   const later = next ? `${next.time}: ${next.temp ?? "-"}\u00b0 ${SKY[next.icon]} \u00b7 gusts ${next.gust ?? "-"} mph` : "";
   const sub = trouble || (old ? `Old, from ${Math.round((now - wx.at) / HOUR) || 1} h ago. Tap to get it again` : later);
   return <Card name={name} head={<Sky w={w} />} sub={sub} tone={old ? "idle" : (w.gust ?? 0) >= HOT_MPH ? "due" : ""} mark={mark} onTap={onTap} />;
+}
+
+/** The weather's own page, to read from the dashboard: now and the next hours, strong gusts in amber. */
+export function WeatherPage({ wx, place, busy, trouble, now, onRefresh }: { wx: Wx | null; place: string; busy: boolean; trouble: string; now: number; onRefresh: () => void }) {
+  const old = !!wx && now - wx.at >= WX_OLD_MS;
+  return (
+    <>
+      <div className="wx-head">
+        <strong>{place || "Weather"}</strong>
+        <span className={old ? "old" : ""}>{wx ? `${old ? "Old, " : ""}updated ${clock(wx.at)}` : ""}</span>
+        <button type="button" className="ghost" disabled={busy} onClick={onRefresh}>
+          {busy ? "Finding you" : "Refresh"}
+        </button>
+      </div>
+      {trouble ? <p className="link-msg warn">{trouble}</p> : null}
+      {wx ? (
+        <div className={old ? "wx-hours old" : "wx-hours"}>
+          {wxHours(wx).map((h) => (
+            <div key={h.time} className="wx-hour">
+              <small>{h.time}</small>
+              <svg viewBox="0 0 100 100" role="img" aria-label={SKY[h.icon]}>
+                <WxGlyph icon={h.icon} box={{ x: 10, y: 10, size: 80 }} />
+              </svg>
+              <b>{h.temp ?? "-"}{"\u00b0"}</b>
+              <span>{h.chance === null ? "-" : `${h.chance}%`} rain</span>
+              <span className={(h.gust ?? 0) >= HOT_MPH ? "gust hot" : "gust"}>
+                <em>{h.gust ?? "-"}</em> mph
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="step">{busy ? "Finding you" : "No weather yet"}</p>
+      )}
+    </>
+  );
 }
