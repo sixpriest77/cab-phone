@@ -44,34 +44,14 @@ export function LightKeys({ lamp, change }: { lamp: Light; change: Change }) {
   );
 }
 
-/** At the bottom of the main page. Lying flat there is no room for the keys: a card like the others opens the light's page. */
-export function LightCard({ lamp, why, timer, change, onOpen }: { lamp: Light | null; why: string; timer: string; change: Change; onOpen: () => void }) {
+/** The small button at the end of the row: it opens the light's page. */
+export function LightButton({ lamp, onOpen }: { lamp: Light | null; onOpen: () => void }) {
   return (
-    <>
-      <button type="button" className={`now-card light-short ${lamp ? "" : "idle always"}`} onClick={onOpen}>
-        <span className="now-card-text">
-          <small>Light</small>
-          <b>
-            {lamp ? <i className="spot" style={{ background: lamp.on ? shade(lamp) : "transparent" }} /> : null}
-            {lamp ? (lamp.on ? `${lamp.br}%` : "Off") : "Not available"}
-          </b>
-          <span className="now-card-sub">{lamp ? timer : why}</span>
-        </span>
-        <i aria-hidden="true">{"\u203a"}</i>
-      </button>
-      {lamp ? (
-        <div className="light-card">
-          <div className="light-top">
-            <button type="button" onClick={onOpen}>
-              <small>Light</small>
-              <span>{timer} {"\u203a"}</span>
-            </button>
-            <LightSwitch lamp={lamp} change={change} />
-          </div>
-          <LightKeys lamp={lamp} change={change} />
-        </div>
-      ) : null}
-    </>
+    <button type="button" className={lamp ? "light-button" : "light-button none"} aria-label="Light menu" onClick={onOpen}>
+      <i className="spot" style={{ background: lamp?.on ? shade(lamp) : "transparent" }} />
+      <small>Light</small>
+      <span>{lamp ? (lamp.on ? `${lamp.br}%` : "Off") : "-"}</span>
+    </button>
   );
 }
 

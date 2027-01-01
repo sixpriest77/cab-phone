@@ -1,11 +1,10 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MapWatch } from "@/components/cab/map-watch";
-import { type Shown, Face38, type Turn } from "@/components/cab/face38";
+import { type Kind, type Shown, Face38, type Turn } from "@/components/cab/face38";
 import { type Log, type Shift, HOUR, allShifts, breakTime, clock, currentShift, nextUp, serviceSign, worked } from "@/lib/cab/shift-log";
-import { type Wx, type WxIcon, type WxWindow, HOT_MPH, wxHours, wxWindows } from "@/lib/cab/weather";
-import { WxGlyph } from "@/components/cab/wx-icons";
+import { type Wx, type WxIcon, type WxWindow, HOT_MPH, wxWindows } from "@/lib/cab/weather";
 
-/** The main page: the panel's picture, which takes turns with the road, the weather and the next break, and the three cards. */
+/** The main page: the big picture (the panel's, the roads, the weather or the working time) and the buttons that turn it. */
 
 /** What takes turns on the picture, and how long each stays, in seconds (0: the height page only). */
 export type Pic = { every: number; roads: boolean; weather: boolean; time: boolean };
@@ -37,31 +36,87 @@ const shiftFacts = (s: Shift, now: number): [string, string][] => {
   ];
 };
 
-/** The height and the trailer number stand on every turn. Nothing to say, no turn. */
-export function Picture({ p, pic, turning, watch, wx, log, now, onQuick }: { p: Shown; pic: Pic; /** Only on the main page; elsewhere the height page stays. */ turning: boolean; watch: MapWatch | null; wx: Wx | null; log: Log; now: number; onQuick: () => void }) {
-  const [tick, setTick] = useState(0);
-  const on = turning && pic.every > 0;
+type Facts = { watch: MapWatch | null; /** How many routes are saved. */ saved: number; wx: Wx | null; /** Looking for the place. */ busy: boolean; log: Log; now: number };
+
+/** What the picture shows for a button. There is always something: with nothing to tell, what a tap on it does. */
+function turnFor(kind: Kind, { watch, saved, wx, busy, log, now }: Facts): Turn {
+  if (kind === "roads") {
+    if (!watch) return { kind, title: saved ? "NO ROUTE PICKED" : "NO ROUTE YET", sub: saved ? "Tap here to pick one" : "Tap here to draw one" };
+    if (watch.state.checking) return { kind, title: "CHECKING", sub: watch.route.name };
+    return { kind, rows: watch.rows, updated: watch.updated };
+  }
+  if (kind === "weather") {
+    if (busy && !wx) return { kind, title: "FINDING YOU", sub: "" };
+    return wx ? { kind, wx, busy, old: !fresh(wx, now) } : { kind, title: "NO WEATHER YET", sub: "Tap here to get it" };
+  }
+  if (kind === "time") {
+    const shift = currentShift(log);
+    if (shift) return { kind, next: nextUp(shift, now), facts: shiftFacts(shift, now) };
+    const last = allShifts(log).at(-1);
+    const full = (last?.end ?? 0) + 11 * HOUR;
+    return { kind, title: last?.end ? (now < full ? `11 H REST UNTIL ${clock(full)}` : "RESTED 11 H") : "NO SHIFT YET", sub: "Tap here for the working time" };
+  }
+  return { kind: "height" };
+}
+
+/** A page picked by hand stays this long, then the picture is on the height again. */
+const HOLD_MS = 60_000;
+/** The same when the pages do not change by themselves. */
+const HOLD_STILL_MS = 5 * 60_000;
+
+/** Which page the picture is on. A tap on a button turns it at once; left alone the pages take turns. */
+export function useTurns(pic: Pic, /** The main page is in front. */ active: boolean, facts: Facts): [Kind, (k: Kind) => void] {
+  const [at, setAt] = useState<{ kind: Kind; /** Counts the taps; 0: turned by itself. */ tap: number }>({ kind: "height", tap: 0 });
+  const auto: Kind[] = ["height"];
+  if (pic.roads && facts.watch && !facts.watch.state.checking) auto.push("roads");
+  if (pic.weather && fresh(facts.wx, facts.now)) auto.push("weather");
+  if (pic.time && currentShift(facts.log)) auto.push("time");
+  const list = useRef(auto);
+  list.current = auto;
+  const turning = pic.every > 0;
   useEffect(() => {
-    setTick(0);
-    if (!on) return;
-    const id = window.setInterval(() => setTick((n) => n + 1), pic.every * 1000);
-    return () => window.clearInterval(id);
-  }, [on, pic.every]);
-  const shift = currentShift(log);
-  const turns: Turn[] = [{ kind: "height" }];
-  if (pic.roads && watch && !watch.state.checking) turns.push({ kind: "roads", rows: watch.rows, updated: watch.updated });
-  if (pic.weather && fresh(wx, now)) turns.push({ kind: "weather", wx });
-  if (pic.time && shift) turns.push({ kind: "time", next: nextUp(shift, now), facts: shiftFacts(shift, now) });
+    if (!active) return;
+    if (at.tap) {
+      const id = window.setTimeout(() => setAt({ kind: "height", tap: 0 }), turning ? HOLD_MS : HOLD_STILL_MS);
+      return () => window.clearTimeout(id);
+    }
+    if (!turning) {
+      if (at.kind !== "height") setAt({ kind: "height", tap: 0 });
+      return;
+    }
+    const id = window.setTimeout(() => setAt({ kind: list.current[(list.current.indexOf(at.kind) + 1) % list.current.length], tap: 0 }), pic.every * 1000);
+    return () => window.clearTimeout(id);
+  }, [active, at, turning, pic.every]);
+  return [at.kind, (kind) => setAt((a) => ({ kind, tap: a.tap + 1 }))];
+}
+
+/** Lying flat there is more height for the picture, so its pages are drawn taller and larger. */
+function useFlat() {
+  const query = "(orientation: landscape) and (max-height: 600px)";
+  const [flat, setFlat] = useState(false);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const go = () => setFlat(m.matches);
+    go();
+    m.addEventListener("change", go);
+    return () => m.removeEventListener("change", go);
+  }, []);
+  return flat;
+}
+
+const TAP: Record<Kind, string> = { height: "Change trailer and height", roads: "Route settings", weather: "Refresh the place and the weather", time: "Working time" };
+export function Picture({ p, kind, facts, onTap }: { p: Shown; kind: Kind; facts: Facts; onTap: () => void }) {
   return (
     <div className="pic">
-      <Face38 p={p} turn={on ? turns[tick % turns.length] : turns[0]} onQuick={onQuick} />
+      <Face38 p={p} turn={turnFor(kind, facts)} tall={useFlat()} label={TAP[kind]} onTap={onTap} />
     </div>
   );
 }
 
-function Card({ name, head, sub, tone, sign, mark, onTap }: { name: string; head: ReactNode; sub: string; tone: string; sign?: ReactNode; mark: string; onTap: () => void }) {
+type Key = { /** The picture is on this page. */ on: boolean; onTap: () => void };
+function Card({ name, head, sub, tone, sign, on, onTap }: Key & { name: string; head: ReactNode; sub: string; tone: string; sign?: ReactNode }) {
   return (
-    <button type="button" className={`now-card ${tone}`} onClick={onTap}>
+    <button type="button" className={`now-card ${tone} ${on ? "on" : ""}`} aria-pressed={on} onClick={onTap}>
       <span className="now-card-text">
         <small>
           {name}
@@ -70,24 +125,27 @@ function Card({ name, head, sub, tone, sign, mark, onTap }: { name: string; head
         <b>{head}</b>
         <span className="now-card-sub">{sub}</span>
       </span>
-      <i aria-hidden="true">{mark}</i>
     </button>
   );
 }
 
+export function HeightCard({ p, ...key }: Key & { p: Shown }) {
+  return <Card name="Height" head={p.heightSet ? p.imperial : "Not set"} sub={p.heightSet ? p.trailer || "SOLO" : "Tap the picture to set it"} tone={p.heightSet ? "" : "idle"} {...key} />;
+}
+
 const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
-export function RoadsCard({ watch, saved, onTap }: { watch: MapWatch | null; /** How many routes are saved. */ saved: number; onTap: () => void }) {
-  if (!watch) return <Card name="Roads" head={saved ? "No route picked" : "No route yet"} sub={saved ? "Tap to pick one to watch" : "Tap to draw one on the map"} tone="idle" mark={"\u203a"} onTap={onTap} />;
+export function RoadsCard({ watch, saved, ...key }: Key & { watch: MapWatch | null; saved: number }) {
+  if (!watch) return <Card name="Roads" head={saved ? "No route picked" : "No route yet"} sub="" tone="idle" {...key} />;
   const { verdict, state, route } = watch;
   const gap = state.missing.planned || state.missing.live || state.missing.london;
   const when = state.checking ? "" : gap ? " \u00b7 not everything checked" : ` \u00b7 checked ${clock(state.at)}`;
   const own = watch.marks[watch.chosen.id]?.length ?? 0;
   const warned = own ? ` \u00b7 ${own} driver ${own === 1 ? "warning" : "warnings"}` : "";
-  return <Card name="Roads" head={verdict.tone === "hot" ? verdict.head : sentence(verdict.head)} sub={`${route.name}${when}${warned}`} tone={verdict.tone} mark={"\u203a"} onTap={onTap} />;
+  return <Card name="Roads" head={verdict.tone === "hot" ? verdict.head : sentence(verdict.head)} sub={`${route.name}${when}${warned}`} tone={verdict.tone} {...key} />;
 }
 
-export function TimeCard({ log, now, onTap }: { log: Log; now: number; onTap: () => void }) {
+export function TimeCard({ log, now, ...key }: Key & { log: Log; now: number }) {
   const service = serviceSign(log, now);
   const sign = service ? (
     <em className={service === "soon" ? "service-sign soon" : "service-sign"} role="img" aria-label="Unit service due">
@@ -95,13 +153,13 @@ export function TimeCard({ log, now, onTap }: { log: Log; now: number; onTap: ()
     </em>
   ) : null;
   const s = currentShift(log);
-  const card = (head: string, sub: string, tone: string) => <Card name="Time" head={head} sub={sub} tone={tone} sign={sign} mark={"\u203a"} onTap={onTap} />;
+  const card = (head: string, sub: string, tone: string) => <Card name="Time" head={head} sub={sub} tone={tone} sign={sign} {...key} />;
   if (s) {
     const next = nextUp(s, now);
     return card(`${next.label} ${clock(next.at)}`, `Shift from ${clock(s.start)}`, next.tone || "due");
   }
   const last = allShifts(log).at(-1);
-  if (!last?.end) return card("No shift yet", "Tap to start one", "idle");
+  if (!last?.end) return card("No shift yet", "", "idle");
   const full = last.end + 11 * HOUR;
   return card(now < full ? `11 h rest until ${clock(full)}` : "Rested 11 h", `Last shift ended ${clock(last.end)}`, now < full ? "due" : "ok");
 }
@@ -118,49 +176,9 @@ function Sky({ w }: { w: WxWindow }) {
   );
 }
 
-export function WeatherCard({ wx, place, busy, trouble, now, onTap }: { wx: Wx | null; place: string; busy: boolean; /** Why there is no position. */ trouble: string; now: number; onTap: () => void }) {
-  const name = place ? `Weather \u00b7 ${place}` : "Weather";
-  const mark = "\u203a";
-  if (!wx) return <Card name={name} head={busy ? "Finding you" : "No weather yet"} sub={trouble || "Tap to get it for where you are"} tone="idle" mark={mark} onTap={onTap} />;
-  const { now: w, next } = wxWindows(wx);
+export function WeatherCard({ wx, place, busy, trouble, now, ...key }: Key & { wx: Wx | null; place: string; busy: boolean; /** Why there is no position. */ trouble: string; now: number }) {
+  if (!wx) return <Card name="Weather" head={busy ? "Finding you" : "No weather yet"} sub={trouble ? "No location" : ""} tone="idle" {...key} />;
+  const { now: w } = wxWindows(wx);
   const old = now - wx.at >= WX_OLD_MS;
-  const later = next ? `${next.time}: ${next.temp ?? "-"}\u00b0 ${SKY[next.icon]} \u00b7 gusts ${next.gust ?? "-"} mph` : "";
-  const sub = trouble || (old ? `Old, from ${Math.round((now - wx.at) / HOUR) || 1} h ago. Tap to get it again` : later);
-  return <Card name={name} head={<Sky w={w} />} sub={sub} tone={old ? "idle" : (w.gust ?? 0) >= HOT_MPH ? "due" : ""} mark={mark} onTap={onTap} />;
-}
-
-/** The weather's own page, to read from the dashboard: now and the next hours, strong gusts in amber. */
-export function WeatherPage({ wx, place, busy, trouble, now, onRefresh }: { wx: Wx | null; place: string; busy: boolean; trouble: string; now: number; onRefresh: () => void }) {
-  const old = !!wx && now - wx.at >= WX_OLD_MS;
-  return (
-    <>
-      <div className="wx-head">
-        <strong>{place || "Weather"}</strong>
-        <span className={old ? "old" : ""}>{wx ? `${old ? "Old, " : ""}updated ${clock(wx.at)}` : ""}</span>
-        <button type="button" className="ghost" disabled={busy} onClick={onRefresh}>
-          {busy ? "Finding you" : "Refresh"}
-        </button>
-      </div>
-      {trouble ? <p className="link-msg warn">{trouble}</p> : null}
-      {wx ? (
-        <div className={old ? "wx-hours old" : "wx-hours"}>
-          {wxHours(wx).map((h) => (
-            <div key={h.time} className="wx-hour">
-              <small>{h.time}</small>
-              <svg viewBox="0 0 100 100" role="img" aria-label={SKY[h.icon]}>
-                <WxGlyph icon={h.icon} box={{ x: 10, y: 10, size: 80 }} />
-              </svg>
-              <b>{h.temp ?? "-"}{"\u00b0"}</b>
-              <span>{h.chance === null ? "-" : `${h.chance}%`} rain</span>
-              <span className={(h.gust ?? 0) >= HOT_MPH ? "gust hot" : "gust"}>
-                <em>{h.gust ?? "-"}</em> mph
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="step">{busy ? "Finding you" : "No weather yet"}</p>
-      )}
-    </>
-  );
+  return <Card name="Weather" head={<Sky w={w} />} sub={old ? `Old, from ${Math.round((now - wx.at) / HOUR) || 1} h ago` : place} tone={old ? "idle" : (w.gust ?? 0) >= HOT_MPH ? "due" : ""} {...key} />;
 }

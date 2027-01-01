@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, clampHeight } from "@/components/cab/sign";
-import { LightCard, LightKeys, LightSwitch, TimerPage, timerText } from "@/components/cab/light";
+import { LightButton, LightKeys, LightSwitch, TimerPage, timerText } from "@/components/cab/light";
 import { FW_TIMER, type LampTimer, NO_PLAN, TIMER_OFF, cleanTimer, planBody, timerSet } from "@/lib/cab/lamp-timer";
-import { PIC_DEFAULT, PIC_TIMES, Picture, type Pic, TimeCard, RoadsCard, WeatherCard, WeatherPage, cleanPic } from "@/components/cab/home";
+import { PIC_DEFAULT, PIC_TIMES, Picture, type Pic, TimeCard, RoadsCard, WeatherCard, HeightCard, useTurns, cleanPic } from "@/components/cab/home";
 import { type Wx, fetchWx } from "@/lib/cab/weather";
 import { type Loc, cleanLoc, currentPosition, mayLocate, metresBetween, placeName, SAME_PLACE_M } from "@/lib/cab/location";
 import { Keypad, closePad, pad } from "@/components/cab/keypad";
@@ -251,11 +251,10 @@ function loadSaved(): Saved {
 }
 
 /** The pages. Settings has pages of its own; Back goes one step up. */
-type Page = "home" | "roads" | "time" | "weather" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "timer" | "guide";
+type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "timer" | "guide";
 const TITLES: Record<Exclude<Page, "home">, string> = {
   roads: "Roads",
   time: "Time",
-  weather: "Weather",
   settings: "Settings",
   trailers: "Trailer list",
   panel: "Panel",
@@ -268,7 +267,7 @@ const TITLES: Record<Exclude<Page, "home">, string> = {
   guide: "Setup",
 };
 const picTime = (s: number) => (s === 0 ? "Off" : s === 60 ? "1 min" : `${s} s`);
-const above = (page: Page): Page => (["home", "roads", "time", "weather", "settings"].includes(page) ? "home" : page === "guide" ? "panel" : page === "timer" ? "light" : "settings");
+const above = (page: Page): Page => (["home", "roads", "time", "settings"].includes(page) ? "home" : page === "guide" ? "panel" : page === "timer" ? "light" : "settings");
 
 export function CabApp() {
   const [saved, setSaved] = useState<Saved>(DEFAULTS);
@@ -1219,18 +1218,16 @@ export function CabApp() {
   const timerLine = line("Timer", timerText(saved.timer), () => open("timer"));
   const count = Object.keys(saved.trailers).length;
   const shown: Shown = { imperial: height.imperial, trailer: sent?.trailer ?? "", fromList: sent?.fromList ?? false, heightSet: !!sent };
-  const picture = (
-    <Picture
-      p={shown}
-      pic={saved.pic}
-      turning={page === "home"}
-      watch={watch}
-      wx={wx}
-      log={shiftLog.log}
-      now={now.getTime()}
-      onQuick={() => setQuickOpen(true)}
-    />
-  );
+  const facts = { watch, saved: mapRoutes.length, wx, busy: locBusy, log: shiftLog.log, now: now.getTime() };
+  const [turn, setTurn] = useTurns(saved.pic, page === "home" && !anyOpen, facts);
+  const turnKey = (kind: typeof turn) => ({ on: turn === kind, onTap: () => setTurn(kind) });
+  /** A tap on the big picture opens what belongs to the page it shows. */
+  const tapPicture = () => {
+    if (turn === "height") return setQuickOpen(true);
+    setTurn(turn);
+    if (turn !== "weather") return open(turn);
+    if (!locBusy) void updateLocation();
+  };
   const mismatch =
     sent?.trailer && listed && (listed.feet !== sent.feet || listed.inches !== sent.inches) ? (
       <p className="link-msg warn" role="alert">
@@ -1295,28 +1292,28 @@ export function CabApp() {
               </button>
             </div>
           </div>
-          {picture}
+          <Picture p={shown} kind={turn} facts={facts} onTap={tapPicture} />
           {mismatch}
+          {turn === "weather" && locMsg ? <p className="link-msg warn">{locMsg}</p> : null}
           {saved.pair && needsTap && linkStatus !== "on" ? (
             <button type="button" className="ghost wide-key" onClick={tapLink}>
               Connect to the panel
             </button>
           ) : null}
           {everyPanel}
-          <button type="button" className="solid wide-key change-trailer" onClick={() => setQuickOpen(true)}>
-            {sent ? "Change trailer" : "Enter trailer"}
-          </button>
-          <div className={noPanel ? "now-cards" : "now-cards four"}>
-            <RoadsCard watch={watch} saved={mapRoutes.length} onTap={() => open("roads")} />
-            <TimeCard log={shiftLog.log} now={now.getTime()} onTap={() => open("time")} />
-            <WeatherCard wx={wx} place={wx?.place ?? saved.loc?.name ?? ""} busy={locBusy} trouble={locMsg} now={now.getTime()} onTap={() => (open("weather"), void updateLocation())} />
-            {noPanel ? null : <LightCard lamp={lamp} why={noLamp} timer={timerText(saved.timer)} change={changeLight} onOpen={() => open("light")} />}
+          <div className={noPanel ? "now-cards" : "now-cards lit"}>
+            <HeightCard p={shown} {...turnKey("height")} />
+            <RoadsCard watch={watch} saved={mapRoutes.length} {...turnKey("roads")} />
+            <WeatherCard wx={wx} place={wx?.place ?? saved.loc?.name ?? ""} busy={locBusy} trouble={locMsg} now={now.getTime()} {...turnKey("weather")} />
+            <TimeCard log={shiftLog.log} now={now.getTime()} {...turnKey("time")} />
+            {noPanel ? null : <LightButton lamp={lamp} onOpen={() => open("light")} />}
           </div>
+          <p className="fine tap-hint">Tap the picture to {turn === "height" ? (sent ? "change the trailer" : "enter a trailer") : turn === "roads" ? "set the route" : turn === "weather" ? "refresh the weather" : "open the working time"}.</p>
         </div>
       ) : (
         <div className="sub">
           <div className="side">
-            {picture}
+            <Picture p={shown} kind="height" facts={facts} onTap={() => setQuickOpen(true)} />
             <button type="button" className="mini" aria-label={`${sent ? heightText(sent) : "No height"}, change trailer`} onClick={() => setQuickOpen(true)}>
               <b>{sent ? heightText(sent) : "--"}</b>
               <span>{sent ? sent.trailer || "SOLO" : ""}</span>
@@ -1331,8 +1328,6 @@ export function CabApp() {
           <div className={`body ${page}`} key={page}>
             {mismatch}
             {page === "time" ? <TimeSheet data={shiftLog} shared={sharedCard} onSharedDone={() => setSharedCard(null)} /> : null}
-
-            {page === "weather" ? <WeatherPage wx={wx} place={wx?.place ?? saved.loc?.name ?? ""} busy={locBusy} trouble={locMsg} now={now.getTime()} onRefresh={() => void updateLocation()} /> : null}
 
             {page === "roads" ? (
               <>
@@ -1661,7 +1656,7 @@ export function CabApp() {
       ) : null}
       {quickOpen ? (
         <QuickEntry
-          face={<Face38 p={shown} turn={{ kind: "height" }} onQuick={() => {}} />}
+          face={<Face38 p={shown} turn={{ kind: "height" }} onTap={() => {}} />}
           start={sent?.trailer ?? ""}
           sending={!noPanel}
           trailers={saved.trailers}

@@ -8,12 +8,20 @@ import { HOT_MPH, type Wx, wxHours } from "@/lib/cab/weather";
 import { PAPER, WxGlyph } from "./wx-icons";
 
 const W = 792;
-const H = 272;
+/** The panel's own height, and the one the phone uses lying flat: more room, larger type. */
+const LOW = 272;
+const TALL = 314;
 const ANTON = "Anton, 'Panel Narrow', sans-serif";
 const FIRA = "'Fira Sans', 'Panel Sans', sans-serif";
 
 export type Shown = { imperial: string; trailer: string; /** The height came from the trailer list: a tick. */ fromList: boolean; /** False until a height was sent or the panel told its own. */ heightSet: boolean };
-export type Turn = { kind: "height" } | { kind: "roads"; rows: RoadRow[]; updated: string } | { kind: "weather"; wx: Wx } | { kind: "time"; next: Next; facts: [string, string][] };
+export type Kind = "height" | "roads" | "weather" | "time";
+export type Turn =
+  | { kind: "height" }
+  | { kind: Kind; title: string; sub: string }
+  | { kind: "roads"; rows: RoadRow[]; updated: string }
+  | { kind: "weather"; wx: Wx; busy: boolean; old: boolean }
+  | { kind: "time"; next: Next; facts: [string, string][] };
 
 type Font = "anton" | "fira";
 
@@ -95,12 +103,12 @@ function heightText(p: Shown) {
 
 /** Left of the turns: the height, the trailer number under it. The phone's own picture, so smaller than on the panel. */
 const SIDE = 196;
-function Corner({ p, upd }: { p: Shown; /** When it was read. */ upd?: string }) {
+function Corner({ p, H, upd }: { p: Shown; H: number; /** When it was read. */ upd?: string }) {
   return (
     <>
-      <T s={heightText(p)} x={SIDE / 2} y={124} cap={96} anchor="middle" maxW={SIDE - 18} />
-      {p.heightSet ? <Trailer id={p.trailer} x={SIDE / 2} y={174} cap={46} maxW={SIDE - 30} /> : null}
-      {upd ? <T s={upd} x={SIDE / 2} y={248} cap={18} font="fira" anchor="middle" maxW={SIDE - 20} /> : null}
+      <T s={heightText(p)} x={SIDE / 2} y={H * 0.456} cap={96} anchor="middle" maxW={SIDE - 18} />
+      {p.heightSet ? <Trailer id={p.trailer} x={SIDE / 2} y={H * 0.64} cap={46} maxW={SIDE - 30} /> : null}
+      {upd ? <T s={upd} x={SIDE / 2} y={H - 24} cap={18} font="fira" anchor="middle" maxW={SIDE - 20} /> : null}
       <rect x={SIDE} y={0} width={2} height={H} fill="#000" />
     </>
   );
@@ -148,33 +156,37 @@ function Trailer({ id, ...at }: Place) {
   return /^[\d-]*\d[\d-]*$/.test(s) ? <TrailerNumber id={s} {...at} /> : <TrailerText id={s} {...at} />;
 }
 
-function MainPage({ p }: { p: Shown }) {
+function MainPage({ p, H }: { p: Shown; H: number }) {
   return (
     <>
+      <g transform={`translate(0 ${(H - LOW) / 2})`}>
       <T s={heightText(p)} x={281} y={19 + 234} cap={234} anchor="middle" maxW={538} />
-      <rect x={559} y={0} width={2} height={H} fill="#000" />
       <T s="TRAILER" x={660} y={39.5} cap={29} anchor="middle" />
       {p.fromList ? <polyline points="717,27 727,36 746,13" fill="none" stroke="#000" strokeWidth={4} /> : null}
       <Trailer id={p.heightSet ? p.trailer : "-"} x={675} y={157} cap={TRAILER_CAP} maxW={TRAILER_W} />
+      </g>
+      <rect x={559} y={0} width={2} height={H} fill="#000" />
     </>
   );
 }
 
 /** What is on the way: road, what and when in the big line, the place under it. With only one there is room for the notice itself. */
-function RoadPage({ p, rows, updated }: { p: Shown; rows: RoadRow[]; updated: string }) {
+function RoadPage({ p, H, rows, updated }: { p: Shown; H: number; rows: RoadRow[]; updated: string }) {
   const shown = rows.length > 3 ? rows.slice(0, 3) : rows;
   const more = rows.length > 3;
   const one = shown.length === 1;
   // Cap heights: the big line, the place under it, and the gaps, so that the tails of the letters stay off the line.
-  const [rowH, top, big, small, pad, gap] = one ? [200, 30, 46, 30, 12, 15] : shown.length === 2 ? [132, 6, 44, 31, 15, 16] : more ? [79, 3, 30, 22, 9, 9] : [89, 3, 34, 24, 10, 11];
+  const k = H / LOW;
+  const [rowH, top, big, small, pad, gap] = (one ? [200, 30, 46, 30, 12, 15] : shown.length === 2 ? [132, 6, 44, 31, 15, 16] : more ? [79, 3, 30, 22, 9, 9] : [89, 3, 34, 24, 10, 11]).map((n) => n * k);
+  const note = 21 * k;
   const N = 0.88;
   return (
     <>
-      <Corner p={p} upd={`CHECKED ${updated}`} />
+      <Corner p={p} H={H} upd={`CHECKED ${updated}`} />
       {rows.length === 0 ? (
         <>
-          <T s="NO KNOWN CLOSURE" x={X0} y={138} cap={46} maxW={X1 - X0} />
-          <T s="Not an all-clear" x={X0} y={186} cap={25} font="fira" />
+          <T s="NO KNOWN CLOSURE" x={X0} y={H * 0.51} cap={52} maxW={X1 - X0} />
+          <T s="Not an all-clear" x={X0} y={H * 0.69} cap={28} font="fira" />
         </>
       ) : null}
       {shown.map((r, i) => {
@@ -190,7 +202,7 @@ function RoadPage({ p, rows, updated }: { p: Shown; rows: RoadRow[]; updated: st
             {r.when ? <T s={r.when} x={X1} y={y + pad + big} cap={big} narrow={N} anchor="end" /> : null}
             <T s={ellipsize("fira", r.where, small, (X1 - X0) / 0.9)} x={X0} y={y + pad + big + gap + small} cap={small} font="fira" maxW={X1 - X0} />
             {one && r.note
-              ? wrap("fira", r.note, 21, X1 - X0, 3).map((line, n) => <T key={n} s={line} x={X0} y={y + pad + big + gap + small + 36 + n * 31} cap={21} font="fira" maxW={X1 - X0} />)
+              ? wrap("fira", r.note, note, X1 - X0, 3).map((line, n) => <T key={n} s={line} x={X0} y={y + pad + big + gap + small + (36 + n * 31) * k} cap={note} font="fira" maxW={X1 - X0} />)
               : null}
           </g>
         );
@@ -201,33 +213,34 @@ function RoadPage({ p, rows, updated }: { p: Shown; rows: RoadRow[]; updated: st
 }
 
 /** Now and three later hours side by side: sky, temperature, chance of rain, gusts. */
-function WeatherPage({ p, wx }: { p: Shown; wx: Wx }) {
+function WeatherPage({ p, H, wx, busy, old }: { p: Shown; H: number; wx: Wx; busy: boolean; old: boolean }) {
   const hours = wxHours(wx);
+  const k = H / LOW;
   const w = (W - SIDE - 2) / 4;
   return (
     <>
-      <Corner p={p} upd={`UPDATED ${wx.upd}`} />
-      <rect x={SIDE} y={0} width={W - SIDE} height={42} fill="#000" />
+      <Corner p={p} H={H} upd={busy ? "UPDATING" : `${old ? "OLD, FROM" : "UPDATED"} ${wx.upd}`} />
+      <rect x={SIDE} y={0} width={W - SIDE} height={42 * k} fill="#000" />
       {hours.map((h, i) => {
         const x = SIDE + 2 + i * w;
         const mid = x + w / 2;
         const temp = h.temp === null ? "-" : `${h.temp}`;
-        const tw = textWidth("anton", temp, 50);
+        const tw = textWidth("anton", temp, 50 * k);
         const hot = h.gust !== null && h.gust >= HOT_MPH;
         const gust = h.gust === null ? "-" : `${h.gust}`;
-        const gw = textWidth("anton", gust, 38);
+        const gw = textWidth("anton", gust, 42 * k);
         const left = mid - (gw + 8 + textWidth("fira", "MPH", 18)) / 2;
         return (
           <g key={i}>
-            {i > 0 ? <rect x={x - 1} y={42} width={2} height={H - 42} fill="#000" /> : null}
-            <T s={h.time} x={mid} y={33} cap={25} font="fira" anchor="middle" fill={PAPER} />
-            <WxGlyph icon={h.icon} box={{ x: x + 8, y: 60, size: 66 }} />
-            <T s={temp} x={x + 84} y={118} cap={50} maxW={w - 100} />
-            {h.temp === null ? null : <circle cx={x + 84 + Math.min(tw, w - 100) + 8} cy={74} r={5} fill="none" stroke="#000" strokeWidth={3.5} />}
-            <T s={h.chance === null ? "" : `${h.chance}% rain`} x={mid} y={172} cap={22} font="fira" anchor="middle" maxW={w - 14} />
-            {hot ? <rect x={left - 7} y={199} width={gw + 14} height={52} rx={7} fill="#000" /> : null}
-            <T s={gust} x={left} y={244} cap={38} fill={hot ? PAPER : "#000"} />
-            <T s="MPH" x={left + gw + 10} y={244} cap={18} font="fira" />
+            {i > 0 ? <rect x={x - 1} y={42 * k} width={2} height={H - 42 * k} fill="#000" /> : null}
+            <T s={h.time} x={mid} y={34 * k} cap={26 * k} font="fira" anchor="middle" fill={PAPER} />
+            <WxGlyph icon={h.icon} box={{ x: x + 8, y: 60 * k, size: 70 }} />
+            <T s={temp} x={x + 84} y={118 * k} cap={50 * k} maxW={w - 100} />
+            {h.temp === null ? null : <circle cx={x + 84 + Math.min(tw, w - 100) + 8} cy={74 * k} r={5} fill="none" stroke="#000" strokeWidth={3.5} />}
+            <T s={h.chance === null ? "" : `${h.chance}% rain`} x={mid} y={174 * k} cap={24 * k} font="fira" anchor="middle" maxW={w - 14} />
+            {hot ? <rect x={left - 7} y={196 * k} width={gw + 14} height={56 * k} rx={7} fill="#000" /> : null}
+            <T s={gust} x={left} y={245 * k} cap={42 * k} fill={hot ? PAPER : "#000"} />
+            <T s="MPH" x={left + gw + 10} y={245 * k} cap={18} font="fira" />
           </g>
         );
       })}
@@ -236,7 +249,8 @@ function WeatherPage({ p, wx }: { p: Shown; wx: Wx }) {
 }
 
 /** The next break, and how the shift stands. */
-function TimePage({ p, next, facts }: { p: Shown; next: Next; facts: [string, string][] }) {
+function TimePage({ p, H, next, facts }: { p: Shown; H: number; next: Next; facts: [string, string][] }) {
+  const k = H / LOW;
   const label = next.label.toUpperCase();
   const hot = next.tone === "hot";
   const split = 532;
@@ -244,36 +258,55 @@ function TimePage({ p, next, facts }: { p: Shown; next: Next; facts: [string, st
   const cap = Math.min(40, Math.floor((split - SIDE - 24) / (textWidth("anton", label, 1) * 0.85)));
   return (
     <>
-      <Corner p={p} />
-      {hot ? <rect x={SIDE} y={0} width={split - SIDE} height={84} fill="#000" /> : null}
-      <T s={label} x={mid} y={44 + cap / 2} cap={cap} anchor="middle" maxW={split - SIDE - 24} fill={hot ? PAPER : "#000"} />
-      <T s={clock(next.at)} x={mid} y={216} cap={104} anchor="middle" />
+      <Corner p={p} H={H} />
+      {hot ? <rect x={SIDE} y={0} width={split - SIDE} height={84 * k} fill="#000" /> : null}
+      <T s={label} x={mid} y={44 * k + cap / 2} cap={cap} anchor="middle" maxW={split - SIDE - 24} fill={hot ? PAPER : "#000"} />
+      <T s={clock(next.at)} x={mid} y={216 * k} cap={108 * k} anchor="middle" />
       <rect x={split} y={0} width={2} height={H} fill="#000" />
       {facts.map(([name, value], i) => (
         <g key={name}>
-          {i > 0 ? <rect x={split + 14} y={i * 68} width={W - split - 28} height={1.5} fill="#000" /> : null}
-          <T s={name} x={split + 14} y={i * 68 + 46} cap={22} font="fira" maxW={122} />
-          <T s={value} x={X1} y={i * 68 + 52} cap={36} anchor="end" />
+          {i > 0 ? <rect x={split + 14} y={(i * H) / 4} width={W - split - 28} height={1.5} fill="#000" /> : null}
+          <T s={name} x={split + 14} y={(i * H) / 4 + 46 * k} cap={22 * k} font="fira" maxW={112} />
+          <T s={value} x={X1} y={(i * H) / 4 + 52 * k} cap={35 * k} anchor="end" />
         </g>
       ))}
     </>
   );
 }
 
-export function Face38({ p, turn, onQuick }: { p: Shown; turn: Turn; /** A tap anywhere: the trailer window. */ onQuick: () => void }) {
+/** Nothing to tell yet: what it is, and what a tap does. */
+function NotePage({ p, H, title, sub }: { p: Shown; H: number; title: string; sub: string }) {
   return (
-    <svg className="face38" style={{ borderRadius: "1.8% / 5.1%" }} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Panel">
-      <rect width={W} height={H} rx={14} fill={PAPER} />
-      {turn.kind === "height" ? (
-        <MainPage p={p} />
+    <>
+      <Corner p={p} H={H} />
+      <T s={title} x={X0} y={H * 0.51} cap={52} maxW={X1 - X0} />
+      <T s={sub} x={X0} y={H * 0.69} cap={28} font="fira" maxW={X1 - X0} />
+    </>
+  );
+}
+
+export function Face38({ p, turn, tall = false, label = "Change trailer and height", onTap }: { p: Shown; turn: Turn; tall?: boolean; /** What a tap does. */ label?: string; onTap: () => void }) {
+  const H = tall ? TALL : LOW;
+  return (
+    <svg className="face38" style={{ borderRadius: `1.8% / ${(1400 / H).toFixed(1)}%` }} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Panel">
+      <clipPath id={`face${H}`}>
+        <rect width={W} height={H} rx={14} />
+      </clipPath>
+      <g clipPath={`url(#face${H})`}>
+      <rect width={W} height={H} fill={PAPER} />
+      {"title" in turn ? (
+        <NotePage p={p} H={H} title={turn.title} sub={turn.sub} />
+      ) : turn.kind === "height" ? (
+        <MainPage p={p} H={H} />
       ) : turn.kind === "roads" ? (
-        <RoadPage p={p} rows={turn.rows} updated={turn.updated} />
+        <RoadPage p={p} H={H} rows={turn.rows} updated={turn.updated} />
       ) : turn.kind === "weather" ? (
-        <WeatherPage p={p} wx={turn.wx} />
+        <WeatherPage p={p} H={H} wx={turn.wx} busy={turn.busy} old={turn.old} />
       ) : (
-        <TimePage p={p} next={turn.next} facts={turn.facts} />
+        <TimePage p={p} H={H} next={turn.next} facts={turn.facts} />
       )}
-      <rect className="hit" width={W} height={H} onClick={onQuick} aria-label="Change trailer and height" role="button" />
+      </g>
+      <rect className="hit" width={W} height={H} onClick={onTap} aria-label={label} role="button" />
     </svg>
   );
 }
