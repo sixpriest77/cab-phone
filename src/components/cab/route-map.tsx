@@ -134,6 +134,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
   const [trouble, setTrouble] = useState("");
   const [permit, setPermit] = useState(() => localStorage.getItem(PERMIT) === "1");
   const [look, setLook] = useState(0);
+  const [lookVia, setLookVia] = useState(0);
   const [again, setAgain] = useState(0);
   const [naming, setNaming] = useState<string | null>(null);
   const [drop, setDrop] = useState("");
@@ -284,7 +285,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
       ) : (
         <div className="map-body">
           <Suspense fallback={<div className="map-box" />}>
-            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} onPlan={change} onTrouble={setTrouble} permit={permit} />
+            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} lookVia={lookVia} onPlan={change} onTrouble={setTrouble} permit={permit} />
           </Suspense>
           <div className="map-foot">
             {error ? (
@@ -332,6 +333,18 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
             )}
             {trouble ? <p className="map-note bad">{trouble}</p> : null}
 
+            {plan.vias.length ? (
+              <div className="map-keys">
+                <span>{plan.vias.length === 1 ? "1 pulled point" : `${plan.vias.length} pulled points`}</span>
+                <button type="button" className="ghost small" onClick={() => setLookVia((n) => n + 1)}>
+                  Show
+                </button>
+                <button type="button" className="ghost small" onClick={() => change({ ...plan, vias: [] })}>
+                  {plan.vias.length === 1 ? "Remove" : "Remove all"}
+                </button>
+              </div>
+            ) : null}
+
             {route && route.choices.length > 1 ? (
               <div className="chips">
                 {route.choices.map((c, i) => (
@@ -355,7 +368,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
                   Routes
                 </button>
                 {plans.length > 1 ? (
-                  <button type="button" className="ghost small" onClick={() => setPlans((all) => all.slice(0, -1))}>
+                  <button type="button" className="ghost small on" onClick={() => setPlans((all) => all.slice(0, -1))}>
                     Undo
                   </button>
                 ) : (

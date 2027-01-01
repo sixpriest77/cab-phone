@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type GeoJSONSource, LngLatBounds, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -11,6 +11,8 @@ const RED = "#d01f1a";
 const AMBER = "#e2a21a";
 /** A sign this close to the route counts as beside it. */
 const BESIDE_M = 150;
+/** Only this close can a finger change the route. Further out every touch just moves the map. */
+const PULL_ZOOM = 12;
 const FONT = ["Panel Narrow"];
 const xy = (p: Pt): [number, number] => [p[1], p[0]];
 
@@ -140,18 +142,21 @@ export type MapViewProps = {
   team: string;
   /** Goes up by one to show the next red part. */
   look: number;
+  /** The same for the pulled points. */
+  lookVia: number;
   onPlan: (next: Plan) => void;
   onTrouble: (message: string) => void;
   /** The company has a London night permit: that limit is amber, not red. */
   permit: boolean;
 };
 
-export default function MapView({ plan, drawn, old, height, team, look, onPlan, onTrouble, permit }: MapViewProps) {
+export default function MapView({ plan, drawn, old, height, team, look, lookVia, onPlan, onTrouble, permit }: MapViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
   const live = useRef({ plan, drawn, old, onPlan, onTrouble, permit });
   live.current = { plan, drawn, old, onPlan, onTrouble, permit };
   const framed = useRef("");
+  const [close, setClose] = useState(false);
 
   const paint = () => {
     const m = map.current;
@@ -197,6 +202,9 @@ export default function MapView({ plan, drawn, old, height, team, look, onPlan, 
       if (id === "low" || id === "near") m.addImage(id, sign(id === "low" ? RED : AMBER), { pixelRatio: 2 });
     });
     m.on("load", paint);
+    const zoomed = () => setClose(m.getZoom() >= PULL_ZOOM);
+    m.on("zoom", zoomed);
+    zoomed();
     m.on("error", (e) => {
       const status = (e.error as { status?: number }).status;
       if (status === 429) live.current.onTrouble("Map allowance used up. The map may have gaps.");
@@ -207,7 +215,7 @@ export default function MapView({ plan, drawn, old, height, team, look, onPlan, 
     // Pull the line on to another road.
     const grab = (e: MapMouseEvent | MapTouchEvent) => {
       const { drawn: d, old: o, plan: p } = live.current;
-      if (!d || o || ("points" in e && e.points.length > 1) || (e.originalEvent.target as HTMLElement).closest(".map-pin")) return;
+      if (m.getZoom() < PULL_ZOOM || !d || o || ("points" in e && e.points.length > 1) || (e.originalEvent.target as HTMLElement).closest(".map-pin")) return;
       e.preventDefault();
       const at = insertAt([e.lngLat.lat, e.lngLat.lng], d);
       const from = e.point;
@@ -279,14 +287,14 @@ export default function MapView({ plan, drawn, old, height, team, look, onPlan, 
     if (!m) return;
     const add = (at: LngLatLike, label: string, cls: string, put: (p: { lat: number; lng: number }) => Plan, tap?: () => Plan) => {
       const el = pin(label, cls);
-      const mark = new Marker({ element: el, draggable: true }).setLngLat(at).addTo(m);
+      const mark = new Marker({ element: el, draggable: close }).setLngLat(at).addTo(m);
       let moved = false;
       mark.on("dragstart", () => (moved = true));
       mark.on("dragend", () => {
         live.current.onPlan(put(mark.getLngLat()));
         setTimeout(() => (moved = false));
       });
-      if (tap) el.addEventListener("click", () => !moved && live.current.onPlan(tap()));
+      if (tap && close) el.addEventListener("click", () => !moved && live.current.onPlan(tap()));
       return mark;
     };
     const end = (which: "from" | "to", label: string) =>
@@ -299,7 +307,18 @@ export default function MapView({ plan, drawn, old, height, team, look, onPlan, 
       end("to", "B"),
     ];
     return () => marks.forEach((k) => k.remove());
-  }, [plan]);
+  }, [plan, close]);
 
-  return <div ref={box} className="map-box" />;
+  useEffect(() => {
+    const v = plan.vias[(lookVia - 1) % plan.vias.length];
+    if (lookVia && v) map.current?.easeTo({ center: xy(v), zoom: Math.max(map.current.getZoom(), 14) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookVia]);
+
+  return (
+    <div className="map-box">
+      <div ref={box} />
+      {close ? null : <p className="map-hint">Zoom in to pull the route</p>}
+    </div>
+  );
 }

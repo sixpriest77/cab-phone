@@ -1248,7 +1248,9 @@ span.chip {
 .map-open span { color: var(--color-muted); font-size: 0.85rem; }
 .ghost.small.danger { background: var(--color-alert); color: #fff; }
 .map-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.map-box { flex: 1; min-height: 0; min-width: 0; background: #efece3; color: #111; }
+.map-box { position: relative; flex: 1; min-height: 0; min-width: 0; background: #efece3; color: #111; }
+.map-box > div { position: absolute; inset: 0; }
+.map-hint { position: absolute; left: 0.5rem; bottom: 0.5rem; margin: 0; padding: 0.3rem 0.6rem; border-radius: 0.6rem; background: #111c; color: #fff; font-size: 0.85rem; pointer-events: none; }
 .map-foot { display: grid; gap: 0.5rem; padding: 0.6rem 0.8rem; align-content: start; overflow-y: auto; }
 .map-foot .chips { margin: 0; }
 .map-note { margin: 0; padding: 0.55rem 0.8rem; border-radius: 0.7rem; background: #3b4858; color: #fff; }
