@@ -203,7 +203,9 @@ export function RouteMap({
   const redText = `Red part: ${[...new Set(red.map((w) => [w.text || "a truck limit there", w.roads?.join(", ")].filter(Boolean).join(" on ")))].join("; ")}`;
   /** Another route or another limit is a new notice. */
   const redNote = drawn ? JSON.stringify([redText, drawn.plan.from.name, drawn.plan.to.name, drawn.answer.metres, drawn.answer.feet, drawn.answer.inches]) : "";
-  const night = [...new Set(reasons.filter((w) => w.night).map((w) => w.text))].join("; ");
+  const nights = (tap ? (tap.steps.length > 1 ? tap.steps[tap.steps.length - 1].answer.why : []) : reasons)?.filter((w) => w.night) ?? [];
+  const night = [...new Set(nights.map((w) => w.text))].join("; ");
+  const nightRoads = [...new Set(nights.flatMap((w) => w.roads ?? []))];
   const allow = (on: boolean) => {
     setPermit(on);
     try {
@@ -639,16 +641,16 @@ export function RouteMap({
                   </button>
                 ) : null}
                 {ways?.list.length === 1 && samePlan(ways.plan, plan) ? <div className="map-quiet">{ways.limited ? "No way without a truck limit was found. This one has the least." : "Only one way found that trucks may use at this height."}</div> : null}
-                {night ? (
-                  <div className="map-quiet">
-                    Amber part: London night limit ({night}). Your permit must cover it.
-                    <button type="button" onClick={() => allow(false)}>
-                      No permit
-                    </button>
-                  </div>
-                ) : null}
               </div>
             )}
+            {night && permit && (tap ? tapCount : usable) ? (
+              <p className="map-note map-quiet">
+                Amber part: London night limit ({night}){nightRoads.length ? ` on ${nightRoads.slice(0, 4).join(", ")}${nightRoads.length > 4 ? ` and ${nightRoads.length - 4} more` : ""}` : ""}. Only with your permit.
+                <button type="button" onClick={() => allow(false)}>
+                  No permit
+                </button>
+              </p>
+            ) : null}
             {note && !tap && !trace && !choosing && samePlan(note.plan, plan) ? <p className="map-note">{note.text}</p> : null}
             {trouble && !tap ? (
               <div className="map-note bad notice">
