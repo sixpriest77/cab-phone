@@ -202,7 +202,7 @@ export function ShiftPage({ log, change, now, s, writing, onWrite }: { log: Log;
               {r.act === undefined ? null : <Sign kind={r.act} />}
               <span>
                 {r.text}
-                {r.words ? <small>{r.words}</small> : null}
+                {r.words ? <small translate={OWN_WORDS.has(r.words) ? undefined : "no"}>{r.words}</small> : null}
               </span>
               {r.quiet ? <i>{r.quiet}</i> : null}
               {r.act === undefined ? null : <i className={`long act-${r.act}`}>{span(r.long ?? 0)}</i>}
@@ -271,6 +271,8 @@ function unitAt(uses: UnitUse[], t: number): string | null {
 }
 
 const sentText = (x: SentHeight) => ({ text: x.trailer ? `Trailer ${x.trailer}` : "No trailer", words: `${x.feet}'${x.inches}"` });
+/** Ours among the words beside a line; the rest is what the driver wrote, never translated. */
+const OWN_WORDS = new Set<string | undefined>(["card", "only on the card"]);
 const NAMES = ["Break", "Availability", "Other work", "Drive", "Not recorded"];
 /** The signs the tacho uses. */
 const SIGNS = [
@@ -340,7 +342,7 @@ export function CardPage({ log, c, onWrite }: { log: Log; c: CardShift; onWrite:
             {r.act === undefined ? null : <Sign kind={r.act} />}
             <span>
               {r.text}
-              {r.words ? <small>{r.words}</small> : null}
+              {r.words ? <small translate={OWN_WORDS.has(r.words) ? undefined : "no"}>{r.words}</small> : null}
             </span>
             {r.sent ? <i>sent</i> : null}
             {r.act === undefined ? null : <i className={`long act-${r.act}`}>{span(r.long ?? 0)}</i>}
@@ -349,7 +351,7 @@ export function CardPage({ log, c, onWrite }: { log: Log; c: CardShift; onWrite:
       </div>
       <p className="fine">From the driver card, read only. Nothing written by hand.{c.waits ? " The end can still change with the next file." : ""}</p>
       {acts.length ? null : <p className="fine">Open the card file again to see every line.</p>}
-      {c.note ? <p className="fine">Note: {c.note}</p> : null}
+      {c.note ? <p className="fine">Note: <span translate="no">{c.note}</span></p> : null}
       <div className="time-buttons small">
         <button type="button" className="ghost" onClick={onWrite}>
           Write my own

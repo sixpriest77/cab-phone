@@ -5,6 +5,7 @@ import type { RoadRow } from "@/lib/cab/watch";
 import { type Next, clock } from "@/lib/cab/shift-log";
 import { ANTON_CAP, ANTON_W, FIRA_CAP, FIRA_W } from "@/lib/cab/panel-metrics";
 import { HOT_MPH, type Wx, wxHours } from "@/lib/cab/weather";
+import { tr } from "@/i18n/lang";
 import { PAPER, WxGlyph } from "./wx-icons";
 
 const W = 792;
@@ -30,13 +31,15 @@ export function textWidth(font: Font, s: string, cap: number) {
   const table = font === "anton" ? ANTON_W : FIRA_W;
   const em = cap / (font === "anton" ? ANTON_CAP : FIRA_CAP);
   let sum = 0;
-  for (const ch of s) sum += table[ch] ?? 0.5;
+  // An accent does not make a letter wider.
+  for (const ch of s) sum += table[ch] ?? table[ch.normalize("NFD")[0]] ?? 0.5;
   return sum * em;
 }
 
-/** One line of text. With maxW it is squeezed (narrowed) to fit, never wrapped. */
+/** One line of text, translated before it is measured; `raw` leaves it alone. With maxW it is squeezed (narrowed) to fit, never wrapped. */
 function T({
-  s,
+  s: text,
+  raw,
   x,
   y,
   cap,
@@ -47,6 +50,7 @@ function T({
   fill = "#000",
 }: {
   s: string;
+  raw?: boolean;
   x: number;
   y: number;
   cap: number;
@@ -57,11 +61,13 @@ function T({
   narrow?: number;
   fill?: string;
 }) {
+  const s = raw ? text : tr(text);
   const size = cap / (font === "anton" ? ANTON_CAP : FIRA_CAP);
   const w = textWidth(font, s, cap) * (narrow ?? 1);
   const squeeze = (maxW != null && w > maxW) || narrow != null;
   return (
     <text
+      {...{ translate: "no" }}
       x={x}
       y={y}
       fontSize={size}
@@ -137,7 +143,7 @@ function TrailerNumber({ id, x: mid, y, cap: most, maxW }: Place) {
     return part === "-" ? (
       <rect key={i} x={at + w * 0.18} y={y - thick / 2} width={w * 0.64} height={thick} fill="#000" />
     ) : (
-      <T key={i} s={part} x={at} y={y + cap / 2} cap={cap} narrow={k} />
+      <T key={i} raw s={part} x={at} y={y + cap / 2} cap={cap} narrow={k} />
     );
   });
 }
@@ -191,18 +197,19 @@ function RoadPage({ p, H, rows, updated }: { p: Shown; H: number; rows: RoadRow[
       ) : null}
       {shown.map((r, i) => {
         const y = top + i * rowH;
-        const whenW = r.when ? textWidth("anton", r.when, big) * N : 0;
-        const head = [r.road, r.what].filter(Boolean).join("  ");
+        const when = tr(r.when);
+        const whenW = when ? textWidth("anton", when, big) * N : 0;
+        const head = [tr(r.road), tr(r.what)].filter(Boolean).join("  ");
         const headW = X1 - X0 - (whenW ? whenW + 18 : 0);
         return (
           <g key={i}>
             {i > 0 ? <rect x={X0} y={y - 1} width={X1 - X0} height={2} fill="#000" /> : null}
             {r.hot ? <rect x={X0 - 8} y={y + pad - 6} width={Math.min(headW, textWidth("anton", head, big) * N) + 16} height={big + 12} rx={6} fill="#000" /> : null}
-            <T s={head} x={X0} y={y + pad + big} cap={big} narrow={N} maxW={headW} fill={r.hot ? PAPER : "#000"} />
-            {r.when ? <T s={r.when} x={X1} y={y + pad + big} cap={big} narrow={N} anchor="end" /> : null}
-            <T s={ellipsize("fira", r.where, small, (X1 - X0) / 0.9)} x={X0} y={y + pad + big + gap + small} cap={small} font="fira" maxW={X1 - X0} />
+            <T raw s={head} x={X0} y={y + pad + big} cap={big} narrow={N} maxW={headW} fill={r.hot ? PAPER : "#000"} />
+            {when ? <T raw s={when} x={X1} y={y + pad + big} cap={big} narrow={N} anchor="end" /> : null}
+            <T raw s={ellipsize("fira", tr(r.where), small, (X1 - X0) / 0.9)} x={X0} y={y + pad + big + gap + small} cap={small} font="fira" maxW={X1 - X0} />
             {one && r.note
-              ? wrap("fira", r.note, note, X1 - X0, 3).map((line, n) => <T key={n} s={line} x={X0} y={y + pad + big + gap + small + (36 + n * 31) * k} cap={note} font="fira" maxW={X1 - X0} />)
+              ? wrap("fira", r.note, note, X1 - X0, 3).map((line, n) => <T key={n} raw s={line} x={X0} y={y + pad + big + gap + small + (36 + n * 31) * k} cap={note} font="fira" maxW={X1 - X0} />)
               : null}
           </g>
         );
@@ -251,7 +258,7 @@ function WeatherPage({ p, H, wx, busy, old }: { p: Shown; H: number; wx: Wx; bus
 /** The next break, and how the shift stands. */
 function TimePage({ p, H, next, facts }: { p: Shown; H: number; next: Next; facts: [string, string][] }) {
   const k = H / LOW;
-  const label = next.label.toUpperCase();
+  const label = tr(next.label).toUpperCase();
   const hot = next.tone === "hot";
   const split = 532;
   const mid = (SIDE + split) / 2;
@@ -260,7 +267,7 @@ function TimePage({ p, H, next, facts }: { p: Shown; H: number; next: Next; fact
     <>
       <Corner p={p} H={H} />
       {hot ? <rect x={SIDE} y={0} width={split - SIDE} height={84 * k} fill="#000" /> : null}
-      <T s={label} x={mid} y={44 * k + cap / 2} cap={cap} anchor="middle" maxW={split - SIDE - 24} fill={hot ? PAPER : "#000"} />
+      <T raw s={label} x={mid} y={44 * k + cap / 2} cap={cap} anchor="middle" maxW={split - SIDE - 24} fill={hot ? PAPER : "#000"} />
       <T s={clock(next.at)} x={mid} y={216 * k} cap={108 * k} anchor="middle" />
       <rect x={split} y={0} width={2} height={H} fill="#000" />
       {facts.map(([name, value], i) => (

@@ -118,6 +118,7 @@ function AddressField({ label, hint, team, place, onPlace }: { label: string; hi
             <button
               key={i}
               type="button"
+              translate="no"
               onClick={() => {
                 const name = [f.name, f.address].filter(Boolean).join(", ");
                 setText(name);
@@ -125,7 +126,7 @@ function AddressField({ label, hint, team, place, onPlace }: { label: string; hi
                 onPlace({ name, lat: f.lat, lon: f.lon });
               }}
             >
-              {f.name ? <strong>{f.name}</strong> : null}
+              {f.name ? <strong translate="no">{f.name}</strong> : null}
               {f.address}
             </button>
           ))}
@@ -586,7 +587,7 @@ export function RouteMap({
                 return (
                   <div key={r.id} className="map-saved">
                     <button type="button" className="map-open" onClick={() => show(r, c)}>
-                      <strong>{r.name}</strong>
+                      <strong translate="no">{r.name}</strong>
                       <span>
                         {miles(c.drawn.metres)}
                         {r.choices.length > 1 ? `, route ${r.choices.indexOf(c) + 1} of ${r.choices.length}` : ""}

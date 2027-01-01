@@ -1,3 +1,4 @@
+import { locale } from "../../i18n/lang.ts";
 import { type Pt, type RoadPart, flat, metresToSegment } from "./truck-map.ts";
 
 /** Warnings the drivers put on the map: an overhanging tree, a low cable. Shared by all who have the team code. Never part of the route planning. */
@@ -98,4 +99,4 @@ export function markText(m: Mark | MarkHit, roads?: RoadPart[]): string {
   const where = [road, "from" in m ? `after ${Math.round(m.from / 1609.344)} mi` : ""].filter(Boolean).join(", ");
   return `${m.kind}${m.text ? `: ${m.text}` : ""}${/[.!?]$/.test(m.text) ? "" : "."}${where ? ` ${where}.` : ""}`;
 }
-export const markDay = (m: Mark) => (m.made ? `Added ${new Date(m.made).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}.` : "");
+export const markDay = (m: Mark) => (m.made ? `Added ${new Date(m.made).toLocaleDateString(locale(), { day: "numeric", month: "short" })}.` : "");

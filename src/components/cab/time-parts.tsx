@@ -1,3 +1,4 @@
+import { locale } from "@/i18n/lang";
 import { useEffect, useState } from "react";
 import { pad } from "@/components/cab/keypad";
 import { type Drove, HOUR, type Log, type Shift, clock, dayDriveMax, driving, floorMin, readDrive, span } from "@/lib/cab/shift-log";
@@ -133,4 +134,4 @@ export function DriveFacts({ log, s, now }: { log: Log; s: Shift; now: number })
   );
 }
 
-export const dayName = (t: number) => new Date(t).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+export const dayName = (t: number) => new Date(t).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" });

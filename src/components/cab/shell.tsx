@@ -1,3 +1,5 @@
+import { LANGS, type Lang, lang, setLang } from "@/i18n/lang";
+import { CHAPTERS, Chapter } from "@/components/cab/user-guide";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { HeightChips, clampHeight } from "@/components/cab/sign";
 import { LightButton, LightKeys, LightSwitch, TimerPage, timerText } from "@/components/cab/light";
@@ -251,7 +253,7 @@ function loadSaved(): Saved {
 }
 
 /** The pages. Settings has pages of its own; Back goes one step up. */
-type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "timer" | "guide";
+type Page = "home" | "roads" | "time" | "settings" | "trailers" | "panel" | "team" | "picture" | "warnings" | "screen" | "light" | "timer" | "guide" | "language" | "manual" | "chapter";
 const TITLES: Record<Exclude<Page, "home">, string> = {
   roads: "Roads",
   time: "Time",
@@ -265,14 +267,35 @@ const TITLES: Record<Exclude<Page, "home">, string> = {
   light: "Panel light",
   timer: "Light timer",
   guide: "Setup",
+  language: "Language",
+  manual: "User guide",
+  chapter: "User guide",
 };
 const picTime = (s: number) => (s === 0 ? "Off" : s === 60 ? "1 min" : `${s} s`);
-const above = (page: Page): Page => (["home", "roads", "time", "settings"].includes(page) ? "home" : page === "guide" ? "panel" : page === "timer" ? "light" : "settings");
+const above = (page: Page): Page => (["home", "roads", "time", "settings"].includes(page) ? "home" : page === "guide" ? "panel" : page === "timer" ? "light" : page === "chapter" ? "manual" : "settings");
 
 export function CabApp() {
   const [saved, setSaved] = useState<Saved>(DEFAULTS);
   const [ready, setReady] = useState(false);
   const [page, setPage] = useState<Page>("home");
+  /** The open chapter of the user guide. */
+  const [chapter, setChapter] = useState(0);
+  /** Where the setup guide was opened. */
+  const guideFrom = useRef<Page>("panel");
+  const openSetup = () => {
+    setLinkMsg("");
+    guideFrom.current = page;
+    setSaved((s) => ({ ...s, guide: "ask" }));
+    open("guide");
+  };
+  /** Only draws the app again: the language itself is kept in src/i18n. */
+  const [, setShownLang] = useState(lang());
+  const [langMsg, setLangMsg] = useState("");
+  const pickLang = async (code: Lang) => {
+    setLangMsg("");
+    if (await setLang(code)) setShownLang(code);
+    else setLangMsg("The language could not be loaded. Check the signal and try again.");
+  };
   /** How many pages the phone's own Back can undo. */
   const depth = useRef(0);
   const open = (next: Page) => {
@@ -458,7 +481,7 @@ export function CabApp() {
     if (!depth.current) guard.current = false;
     depth.current = Math.max(0, depth.current - 1);
     // The light's page can be opened from the main page too.
-    setPage(page === "light" && !depth.current ? "home" : above(page));
+    setPage(page === "light" && !depth.current ? "home" : page === "guide" ? guideFrom.current : above(page));
   };
   // A window on the main page needs a step of its own in the history, else Back would leave the app.
   const guard = useRef(false);
@@ -1249,8 +1272,8 @@ export function CabApp() {
       {page === "home" ? (
         <div className="home">
           <div className="home-top">
-            <h1>
-              Cab <span>Card</span>
+            <h1 translate="no">
+              Cab <span translate="no">Card</span>
             </h1>
             <div className="icons">
               {searching ? (
@@ -1322,7 +1345,7 @@ export function CabApp() {
               <button type="button" className="ghost" onClick={back}>
                 {"\u2039"} Back
               </button>
-              <h2>{TITLES[page]}</h2>
+              <h2>{page === "chapter" ? CHAPTERS[chapter].title : TITLES[page]}</h2>
             </div>
           </div>
           <div className={`body ${page}`} key={page}>
@@ -1334,7 +1357,7 @@ export function CabApp() {
                 {watch ? (
                   <>
                     <div className="menu-line on">
-                      <b>{watch.route.name}</b>
+                      <b translate="no">{watch.route.name}</b>
                       <span>watching</span>
                     </div>
                     <MapWatchSheet watch={watch} now={sent} onPick={pickWay} onMap={() => openMap(watching)} onAlt={() => openMap(watching, true)} onDelete={() => removeMapRoute(watching)}>
@@ -1358,6 +1381,8 @@ export function CabApp() {
 
             {page === "settings" ? (
               <>
+                {line("Language", LANGS.find((l) => l.code === lang())!.name, () => open("language"))}
+                {line("User guide", "", () => open("manual"))}
                 {line("Trailer list", `${count} trailer${count === 1 ? "" : "s"}`, () => open("trailers"))}
                 {line("Panel", noPanel ? "none" : linkStatus === "on" ? "connected" : "not connected", () => open("panel"))}
                 {line("Invite a driver", "QR code", () => setQrOpen(true))}
@@ -1519,11 +1544,7 @@ export function CabApp() {
                 <button
                   type="button"
                   className="ghost"
-                  onClick={() => {
-                    setLinkMsg("");
-                    setSaved((s) => ({ ...s, guide: "ask" }));
-                    open("guide");
-                  }}
+                  onClick={openSetup}
                 >
                   Setup guide
                 </button>
@@ -1605,6 +1626,28 @@ export function CabApp() {
                 <p className="fine">Closures and accidents are always shown. Checked again every few minutes while the app is open.</p>
               </>
             ) : null}
+
+            {page === "language" ? (
+              <>
+                {LANGS.map((l) => (
+                  <button key={l.code} type="button" lang={l.code} className={l.code === lang() ? "menu-line on" : "menu-line"} aria-pressed={l.code === lang()} onClick={() => void pickLang(l.code)}>
+                    <b translate="no">{l.name}</b>
+                    <i aria-hidden="true">{l.code === lang() ? "\u2713" : ""}</i>
+                  </button>
+                ))}
+                {langMsg ? <p className="link-msg warn">{langMsg}</p> : null}
+              </>
+            ) : null}
+
+            {page === "manual"
+              ? CHAPTERS.map((c, i) =>
+                  line(c.title, "", () => {
+                    setChapter(i);
+                    open("chapter");
+                  }),
+                )
+              : null}
+            {page === "chapter" ? <Chapter n={chapter} onSetup={openSetup} /> : null}
 
             {page === "screen" ? toggle("Keep the screen on", saved.awake, (s) => ({ awake: !s.awake })) : null}
 

@@ -1,3 +1,4 @@
+import { locale } from "@/i18n/lang";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pad } from "@/components/cab/keypad";
 import { sharedId, type SharedChange, type SharedList } from "@/lib/cab/shared";
@@ -313,7 +314,7 @@ function ago(ms: number) {
   if (min < 1) return "just now";
   if (min < 60) return `${min} min ago`;
   const d = new Date(ms);
-  return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return `${d.toLocaleDateString(locale(), { day: "numeric", month: "short" })} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 const STATE_TEXT: Record<SyncState, string> = {

@@ -1,3 +1,4 @@
+import { locale } from "../../i18n/lang.ts";
 import { condensePlace } from "./national.ts";
 import { type Pt, flat, metresToSegment, points } from "./truck-map.ts";
 
@@ -268,7 +269,7 @@ export function forTrip(hits: Hit[], w: TripWindow, nowMs: number): Hit[] {
 }
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const day = (ms: number) => new Date(ms).toLocaleDateString(locale(), { day: "numeric", month: "short" });
 
 export function hoursText(h: Pick<Incident, "startMs" | "endMs">, nowMs: number): string {
   if (h.startMs !== undefined && h.endMs !== undefined && h.endMs - h.startMs < 86_400_000) return `${clock(h.startMs)} - ${clock(h.endMs)}`;

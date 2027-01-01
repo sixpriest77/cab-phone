@@ -1,3 +1,4 @@
+import { tr } from "@/i18n/lang";
 import type { Mark } from "@/lib/cab/marks";
 import { useEffect, useRef, useState } from "react";
 import { type GeoJSONSource, LngLatBounds, type LngLatLike, Map as GlMap, type MapMouseEvent, type MapTouchEvent, Marker, type StyleSpecification, setWorkerUrl } from "maplibre-gl";
@@ -331,11 +332,11 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
       const el = document.createElement("div");
       el.className = "map-sign";
       const big = document.createElement("strong");
-      big.textContent = limit.low !== undefined ? feetText(limit.low) : limit.text;
+      big.textContent = limit.low !== undefined ? feetText(limit.low) : tr(limit.text);
       if (limit.low === undefined) big.className = "text";
       else if (!isTooLow(limit.low, live.current.height)) big.className = "near";
       const road = document.createElement("span");
-      road.textContent = [f.properties.shield_icon_text_0, f.properties.name].filter(Boolean).join(", ") || "Road without a name";
+      road.textContent = [f.properties.shield_icon_text_0, f.properties.name].filter(Boolean).join(", ") || tr("Road without a name");
       const where = document.createElement("span");
       where.textContent = "…";
       el.append(big, road, where);
@@ -343,7 +344,7 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
       bubble = mine;
       const { drawn: d, old: o } = live.current;
       void isOnRoute(at, limit.text, d && !o ? d.line : null, live.current.height, team).then((on) => {
-        where.textContent = on === null ? "" : on ? "ON YOUR ROUTE" : "Not on your route";
+        where.textContent = on === null ? "" : tr(on ? "ON YOUR ROUTE" : "Not on your route");
         if (on) el.classList.add("on");
       });
     });
@@ -420,7 +421,7 @@ export default function MapView({ plan, drawn, old, height, team, look, spot, dr
       if (!w?.text || (permit && w.night)) return [];
       const el = document.createElement("div");
       el.className = "map-limit";
-      el.textContent = w.text;
+      el.textContent = tr(w.text);
       return [new Marker({ element: el, anchor: "bottom", offset: [0, -8] }).setLngLat(xy(drawn.line[(a + b) >> 1])).addTo(m)];
     });
     return () => marks.forEach((k) => k.remove());

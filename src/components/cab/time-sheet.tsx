@@ -1,3 +1,4 @@
+import { locale } from "@/i18n/lang";
 import { useEffect, useRef, useState } from "react";
 import { TimeField } from "@/components/cab/keypad";
 import {
@@ -492,13 +493,13 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
         <button type="button" className="ghost" aria-label="Previous month" onClick={() => go(-1)}>
           {"\u2039"}
         </button>
-        <b>{m.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</b>
+        <b>{m.toLocaleDateString(locale(), { month: "long", year: "numeric" })}</b>
         <button type="button" className="ghost" aria-label="Next month" disabled={nextMonth > now} onClick={() => go(1)}>
           {"\u203a"}
         </button>
       </div>
       <div className="calendar">
-        {["M", "T", "W", "T", "F", "S", "S", "Week"].map((d, i) => (
+        {[...[0, 1, 2, 3, 4, 5, 6].map((i) => new Date(dayStart(weekStart(now), i)).toLocaleDateString(locale(), { weekday: "narrow" })), "Week"].map((d, i) => (
           <span key={i} className="fine">
             {d}
           </span>
@@ -554,7 +555,7 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
       {Object.keys(log.km).length ? (
         <div className="facts">
           <Fact label="Miles, this week" value={mi(kmBetween(log, weekStart(now), weekStart(now, 1)))} />
-          <Fact label={`Miles, ${m.toLocaleDateString("en-GB", { month: "long" })}`} value={mi(kmBetween(log, month, nextMonth))} />
+          <Fact label={`Miles, ${m.toLocaleDateString(locale(), { month: "long" })}`} value={mi(kmBetween(log, month, nextMonth))} />
           <Fact label="Miles, all" value={mi(kmBetween(log, -Infinity, Infinity))} />
         </div>
       ) : null}
@@ -601,7 +602,7 @@ function CalendarView({ log, change, now, onDay, onCard }: { log: Log; change: C
 /* ---------- Card file ---------- */
 
 const mi = (km: number | null) => (km === null ? "--" : miles(km).toLocaleString("en-GB"));
-const shortDay = (t: number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" });
+const shortDay = (t: number) => new Date(t).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "2-digit" });
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** What is in the card file, before anything is saved. */
