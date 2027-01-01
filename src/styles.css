@@ -991,3 +991,10 @@ input[aria-invalid="true"] { border-color: var(--color-alert); color: #ff8a73; }
   .first-notice .important li::before { top: 0.6rem; }
   .first-notice > .solid { min-height: 2.9rem; }
 }
+
+/* Lying flat there is no room for the heights, the text and the buttons under each other: the headings go. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .quick-box { gap: 0.45rem; padding: 0.6rem 0.8rem; }
+  .quick-box .field label { display: none; }
+  .quick-box .field { margin: 0; }
+}

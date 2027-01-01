@@ -49,7 +49,7 @@ test("a route is asked for with an inch more than the trailer height, and the ke
 
 test("a missing or impossible height, or a place abroad, is refused", async () => {
   globalThis.fetch = () => assert.fail("asked TomTom");
-  for (const body of [{ points: ends }, { points: ends, feet: 12, inches: 0 }, { points: [[52, -1], [48.8, 2.3]], feet: 16, inches: 0 }, { points: [[52, -1]], feet: 16, inches: 0 }])
+  for (const body of [{ points: ends }, { points: ends, feet: 9, inches: 0 }, { points: [[52, -1], [48.8, 2.3]], feet: 16, inches: 0 }, { points: [[52, -1]], feet: 16, inches: 0 }])
     assert.equal((await draw(body)).status, 400);
 });
 

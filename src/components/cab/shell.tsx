@@ -1884,16 +1884,16 @@ function QuickEntry({
             }}
           />
         ) : null}
-        {!id && bare && !truck ? (
-          <button type="button" className="ghost" disabled={busy} onClick={onTruck}>
-            Add the registration
-          </button>
-        ) : null}
         {msg ? <p className="fine">{msg}</p> : null}
         <div className="shift-row">
           <button type="button" className="ghost" disabled={busy} onClick={onClose}>
             Cancel
           </button>
+          {!id && bare && !truck ? (
+            <button type="button" className="ghost" disabled={busy} onClick={onTruck}>
+              Add the registration
+            </button>
+          ) : null}
           <button type="button" className="solid" disabled={busy || !shown} onClick={() => void ok()}>
             OK {id} {shown ? `\u2192 ${heightText(shown)}` : ""}
           </button>
