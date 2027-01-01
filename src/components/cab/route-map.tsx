@@ -1,6 +1,11 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { TripHours } from "./route-editor";
+import { useClosures } from "./use-closures";
+import { type Hit, avoidPoints, isSerious, windowText } from "@/lib/cab/closures";
+import { type TripTime, tripWindowOn } from "@/lib/cab/route";
 import {
   type Choice,
+  MAX_AVOID,
   MAX_CHOICES,
   MAX_ROUTES,
   type Place,
@@ -25,6 +30,8 @@ type Found = { name: string; address: string; lat: number; lon: number };
 
 /** On this phone: the company has a London Lorry Control permit. */
 const PERMIT = "cab-map-permit-v1";
+
+const NONE: Hit[] = [];
 
 const TROUBLE: Record<string, string> = {
   "bad-code": "Wrong team code. Check it in Settings.",
@@ -114,6 +121,10 @@ function AddressField({ label, hint, team, place, onPlace }: { label: string; hi
 }
 
 const town = (p: Place) => p.name.replace(/,?\s*[A-Z]{1,2}\d[A-Z\d]?( \d[A-Z]{2})?$/, "").split(",").pop()!.trim() || p.name;
+const today = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 const newId = () => Math.random().toString(36).slice(2, 10);
 const miles = (m: number) => `${Math.round(m / 1609.344)} mi`;
 function hours(s: number) {
@@ -122,7 +133,7 @@ function hours(s: number) {
 }
 
 /** Full screen truck map: two addresses, a route for this trailer's height, and the regular routes saved on this phone. */
-export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: string; onClose: () => void }) {
+export function RouteMap({ now, team, trip, onTrip, onClose }: { now: Trailer | null; team: string; trip: TripTime; onTrip: (trip: TripTime) => void; onClose: () => void }) {
   const [routes, setRoutes] = useState<SavedRoute[]>(loadRoutes);
   const [from, setFrom] = useState<Place | null>(null);
   const [to, setTo] = useState<Place | null>(null);
@@ -135,6 +146,10 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
   const [permit, setPermit] = useState(() => localStorage.getItem(PERMIT) === "1");
   const [look, setLook] = useState(0);
   const [lookVia, setLookVia] = useState(0);
+  const [lookHit, setLookHit] = useState(0);
+  const [date, setDate] = useState("");
+  const [timing, setTiming] = useState(false);
+  const [clock, setClock] = useState(() => Date.now());
   const [again, setAgain] = useState(0);
   const [naming, setNaming] = useState<string | null>(null);
   const [drop, setDrop] = useState("");
@@ -159,6 +174,22 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
   };
   const saved = !!choice && !!plan && samePlan(choice.plan, plan);
 
+  useEffect(() => {
+    const t = setInterval(() => setClock(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  // The open route, and with it the other ways saved for the same run.
+  const lines = useMemo(() => {
+    const others = (route?.choices ?? []).filter((c) => c.id !== choice?.id).map((c) => ({ id: c.id, drawn: c.drawn }));
+    return drawn && plan ? [{ id: "open", drawn: drawn.answer }, ...others] : [];
+  }, [drawn, plan === null, route, choice?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const when = tripWindowOn(trip, date, clock);
+  const closures = useClosures(team, lines, when, clock);
+  const hits = usable ? (closures.hits.open ?? NONE) : NONE;
+  const shut = hits.filter(isSerious);
+  const minor = hits.length - shut.length;
+  const closedOn = (id: string) => (closures.hits[id === choice?.id && saved ? "open" : id] ?? NONE).some(isSerious);
+
   const keep = (next: SavedRoute[]) => {
     setRoutes(next);
     if (!storeRoutes(next)) setTrouble("This phone has no room to keep the route.");
@@ -175,7 +206,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
     const stop = new AbortController();
     setError("");
     const points = [[plan.from.lat, plan.from.lon], ...plan.vias, [plan.to.lat, plan.to.lon]];
-    call<RouteAnswer>("route", team, { points, feet, inches: inch }, stop.signal)
+    call<RouteAnswer>("route", team, { points, feet, inches: inch, ...(plan.avoid?.length ? { avoid: plan.avoid } : {}) }, stop.signal)
       .then((r) => {
         if (mine !== turn.current) return;
         const answer = thin(r);
@@ -208,6 +239,11 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
     setNaming(null);
     setTrouble("");
     setPlans((all) => [...all.slice(-19), p]);
+  };
+  const goRound = () => {
+    if (!plan || !drawn) return;
+    const had = plan.avoid ?? [];
+    change({ ...plan, avoid: [...had, ...avoidPoints(drawn.answer, shut, MAX_AVOID - had.length)] });
   };
   const back = () => {
     setPlans([]);
@@ -276,6 +312,12 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
             <>
               <AddressField label="From" hint="Start address or postcode" team={team} place={from} onPlace={setFrom} />
               <AddressField label="To" hint="Delivery address or postcode" team={team} place={to} onPlace={setTo} />
+              <TripHours trip={trip} onChange={onTrip} />
+              {trip.on ? (
+                <label className="map-day">
+                  Day <input type="date" value={date || today(when.startMs)} min={today(clock)} onChange={(e) => setDate(e.target.value)} />
+                </label>
+              ) : null}
               <button type="button" className="solid map-go" disabled={!from || !to} onClick={() => from && to && start({ from, to, vias: [] })}>
                 Draw route
               </button>
@@ -285,7 +327,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
       ) : (
         <div className="map-body">
           <Suspense fallback={<div className="map-box" />}>
-            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} look={look} lookVia={lookVia} onPlan={change} onTrouble={setTrouble} permit={permit} />
+            <MapView plan={plan} drawn={drawn?.answer ?? null} old={!usable} height={height} team={team} hits={hits} lookHit={lookHit} look={look} lookVia={lookVia} onPlan={change} onTrouble={setTrouble} permit={permit} />
           </Suspense>
           <div className="map-foot">
             {error ? (
@@ -331,6 +373,62 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
                 ) : null}
               </div>
             )}
+            {usable && !error ? (
+              <div className={shut.length || closures.state === "failed" || closures.state === "limit" ? "map-note bad" : "map-note"}>
+                {shut.length ? `${shut.length} ${shut.every((h) => h.kind === "CLOSED") ? (shut.length > 1 ? "closures" : "closure") : "closed or accident"} on your route. ` : ""}
+                {closures.state === "checking"
+                  ? "Checking closures… "
+                  : closures.state === "failed"
+                    ? "Closures NOT checked: no answer. "
+                    : closures.state === "limit"
+                      ? "Closures NOT checked: this month's free allowance is used up. Use Check roads. "
+                      : shut.length
+                        ? ""
+                        : "No known closure on your route. "}
+                {minor ? `${minor} ${minor > 1 ? "places" : "place"} with works or delay (amber). ` : ""}
+                {closures.state === "ok" && closures.liveFailed ? "Fresh accidents not checked. " : ""}
+                <button type="button" className="map-when" onClick={() => setTiming((v) => !v)}>
+                  For {windowText(when)}
+                </button>
+                {shut.length || closures.state === "failed" ? (
+                  <div className="map-keys">
+                    {shut.length ? (
+                      <>
+                        <button type="button" className="ghost small" onClick={() => setLookHit((n) => n + 1)}>
+                          Show
+                        </button>
+                        <button type="button" className="ghost small" disabled={(plan.avoid?.length ?? 0) >= MAX_AVOID} onClick={goRound}>
+                          Go round it
+                        </button>
+                      </>
+                    ) : null}
+                    {closures.state === "failed" ? (
+                      <button type="button" className="ghost small" onClick={closures.again}>
+                        Try again
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {timing ? (
+              <div>
+              <TripHours trip={trip} onChange={onTrip} />
+              {trip.on ? (
+                <label className="map-day">
+                  Day <input type="date" value={date || today(when.startMs)} min={today(clock)} onChange={(e) => setDate(e.target.value)} />
+                </label>
+              ) : null}
+              </div>
+            ) : null}
+            {plan.avoid?.length ? (
+              <div className="map-keys">
+                <span>Drawn round a closure</span>
+                <button type="button" className="ghost small" onClick={() => change({ ...plan, avoid: undefined })}>
+                  Remove
+                </button>
+              </div>
+            ) : null}
             {trouble ? <p className="map-note bad">{trouble}</p> : null}
 
             {plan.vias.length ? (
@@ -350,6 +448,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
                 {route.choices.map((c, i) => (
                   <button key={c.id} type="button" className={c.id === choice?.id ? "chip on" : "chip"} onClick={() => show(route, c)}>
                     Route {i + 1}
+                    {closedOn(c.id) ? " \u2715" : ""}
                   </button>
                 ))}
               </div>
@@ -413,7 +512,7 @@ export function RouteMap({ now, team, onClose }: { now: Trailer | null; team: st
                 )}
               </div>
             )}
-            <p className="map-warn">Signs are roads beside your route, unless a part is red. Not every bridge is on this map. The road sign decides. Closures are not shown here.</p>
+            <p className="map-warn">Signs are roads beside your route, unless a part is red. Not every bridge or closure is on this map. The road sign decides.</p>
           </div>
         </div>
       )}

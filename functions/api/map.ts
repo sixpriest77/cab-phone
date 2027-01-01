@@ -1,6 +1,6 @@
 import { sameCode } from "./trailers.ts";
 import { validHeight } from "../../src/lib/cab/shared.ts";
-import { type Limit, type Pt, type RouteAnswer, feetText, whyBad } from "../../src/lib/cab/truck-map.ts";
+import { MAX_AVOID, type Limit, type Pt, type RouteAnswer, feetText, whyBad } from "../../src/lib/cab/truck-map.ts";
 import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 
@@ -8,7 +8,9 @@ import { PbfReader } from "pbf";
  * The truck map, from TomTom. The key stays here; phones never see it.
  *   GET  /api/map/tile/{z}/{x}/{y}                    -> vector tile with truck restrictions
  *   GET  /api/map/search?q=                           -> { places }
- *   POST /api/map/route { points, feet, inches }      -> RouteAnswer
+ *   POST /api/map/route { points, feet, inches, avoid } -> RouteAnswer
+ *   GET  /api/map/closures/{lat},{lon}                -> TomTom incidents in that one degree box, now and planned
+ *   GET  /api/map/live/{z}/{x}/{y}                    -> vector tile with the incidents of now
  * All need the X-Team-Code header, so a stranger cannot use up the free monthly allowance.
  */
 type Env = { TEAM_CODE?: string; TOMTOM_KEY?: string };
@@ -25,9 +27,9 @@ const RETRY_MS = 1200;
 
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-async function ask(url: string): Promise<Response> {
+async function ask(url: string, init?: RequestInit): Promise<Response> {
   for (let n = 0; ; n++) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(12_000) });
     if (res.status !== 429 || n === 2) return res;
     await new Promise((r) => setTimeout(r, RETRY_MS * (n + 1)));
   }
@@ -40,13 +42,18 @@ async function tile(path: string, key: string, waitUntil: Ctx["waitUntil"]) {
   const url =
     `${HOST}/map/2/tile/basic/${z}/${x}/${y}.pbf?include=%5Broad_restrictions%5D&travelMode=Truck` +
     `&vehicleHeight=${TILE_HEIGHT_M}&${TRUCK}&commercialVehicle=true`;
+  return shared(url, key, waitUntil, "application/x-protobuf");
+}
+
+/** One answer for all drivers: kept at Cloudflare for `seconds`, or as long as TomTom says. */
+async function shared(url: string, key: string, waitUntil: Ctx["waitUntil"], type: string, seconds?: number) {
   const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
   const kept = await cache?.match(url);
   if (kept) return kept;
   const res = await ask(`${url}&key=${encodeURIComponent(key)}`);
   if (!res.ok) return reply({ error: res.status === 429 ? "limit" : "tile" }, res.status === 429 ? 429 : 502);
   const out = new Response(await res.arrayBuffer(), {
-    headers: { "Content-Type": "application/x-protobuf", "Cache-Control": res.headers.get("cache-control") ?? "max-age=3600" },
+    headers: { "Content-Type": type, "Cache-Control": seconds ? `max-age=${seconds}` : (res.headers.get("cache-control") ?? "max-age=3600") },
   });
   if (cache) {
     const put = cache.put(url, out.clone()).catch(() => undefined);
@@ -54,6 +61,25 @@ async function tile(path: string, key: string, waitUntil: Ctx["waitUntil"]) {
     else await put;
   }
   return out;
+}
+
+const FIELDS = "{incidents{geometry{type,coordinates},properties{iconCategory,startTime,endTime,roadNumbers}}}";
+
+/** TomTom allows only 2,500 of these a month, so the boxes are fixed and every answer is kept most of an hour. */
+function closures(path: string, key: string, waitUntil: Ctx["waitUntil"]) {
+  const m = /^(\d{2}),(-?\d)$/.exec(path);
+  const [lat, lon] = m ? [Number(m[1]), Number(m[2])] : [0, 0];
+  if (lat < 49 || lat > 60 || lon < -9 || lon > 2) return reply({ error: "bad-box" }, 400);
+  const url =
+    `${HOST}/traffic/services/5/incidentDetails?bbox=${lon},${lat},${lon + 1},${lat + 1}&fields=${encodeURIComponent(FIELDS)}` +
+    `&language=en-GB&timeValidityFilter=present,future&categoryFilter=1,7,8,9,14`;
+  return shared(url, key, waitUntil, "application/json", 55 * 60);
+}
+
+function live(path: string, key: string, waitUntil: Ctx["waitUntil"]) {
+  const m = /^11\/(\d{1,4})\/(\d{1,4})$/.exec(path);
+  if (!m || Number(m[1]) > 2047 || Number(m[2]) > 2047) return reply({ error: "bad-tile" }, 400);
+  return shared(`${HOST}/traffic/map/4/tile/incidents/${path}.pbf?t=-1&tags=%5Bicon_category,delay%5D`, key, waitUntil, "application/x-protobuf", 14 * 60);
 }
 
 /** More than this many tiles for the reasons of one route: left unexplained, and red. */
@@ -92,6 +118,8 @@ async function limitsAlong(part: Pt[], key: string, waitUntil: Ctx["waitUntil"])
     const [z, x, y] = name.split("/").map(Number);
     for (let i = 0; i < (roads?.length ?? 0); i++) {
       const f = roads.feature(i);
+      // Drawing the shape is the slow part, and most roads have no limit.
+      if (!limitFrom(f.properties, [])) continue;
       const g = f.toGeoJSON(x, y, z).geometry;
       const lines = g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : [];
       for (const l of lines) {
@@ -123,23 +151,31 @@ type TomTomRoute = {
   sections?: { startPointIndex: number; endPointIndex: number; travelMode?: string }[];
 };
 
-function pointsFrom(value: unknown): Pt[] | null {
-  if (!Array.isArray(value) || value.length < 2 || value.length > MAX_POINTS) return null;
+function inBritain(value: unknown, least: number, most: number): Pt[] | null {
+  if (!Array.isArray(value) || value.length < least || value.length > most) return null;
   const out = value.map((p): Pt => [Number(p?.[0]), Number(p?.[1])]);
   // Great Britain and Northern Ireland, roughly.
   return out.every(([lat, lon]) => lat > 49 && lat < 61 && lon > -9 && lon < 2.5) ? out : null;
 }
 
+/** About 80 m across: enough to shut the road there, small enough to leave its neighbours open. */
+const square = ([lat, lon]: Pt) => ({
+  southWestCorner: { latitude: lat - 0.00036, longitude: lon - 0.00058 },
+  northEastCorner: { latitude: lat + 0.00036, longitude: lon + 0.00058 },
+});
+
 async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"]) {
-  const body = (await request.json().catch(() => null)) as { points?: unknown; feet?: unknown; inches?: unknown } | null;
-  const points = pointsFrom(body?.points);
+  const body = (await request.json().catch(() => null)) as { points?: unknown; feet?: unknown; inches?: unknown; avoid?: unknown } | null;
+  const points = inBritain(body?.points, 2, MAX_POINTS);
   const height = validHeight(body?.feet, body?.inches);
-  if (!points || !height) return reply({ error: "bad-request" }, 400);
+  const avoid = body?.avoid === undefined ? [] : inBritain(body.avoid, 0, MAX_AVOID);
+  if (!points || !height || !avoid) return reply({ error: "bad-request" }, 400);
   // Rounded up, never down.
   const metres = Math.ceil((height.feet * 12 + height.inches) * 2.54) / 100;
   const res = await ask(
     `${HOST}/routing/1/calculateRoute/${points.map((p) => p.map((n) => n.toFixed(5)).join(",")).join(":")}/json?key=${encodeURIComponent(key)}` +
       `&travelMode=truck&vehicleHeight=${metres}&${TRUCK}&vehicleLength=16.5&vehicleCommercial=true&traffic=false&sectionType=travelMode`,
+    avoid.length ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ avoidAreas: { rectangles: avoid.map(square) } }) } : undefined,
   );
   const answer = (await res.json().catch(() => ({}))) as { routes?: TomTomRoute[]; detailedError?: { code?: string } };
   const best = answer.routes?.[0];
@@ -183,6 +219,8 @@ export const onRequest = async ({ request, env, waitUntil }: Ctx) => {
   const path = url.pathname.replace(/^\/api\/map\//, "");
   try {
     if (request.method === "GET" && path.startsWith("tile/")) return await tile(path.slice(5), key, waitUntil);
+    if (request.method === "GET" && path.startsWith("closures/")) return await closures(decodeURIComponent(path.slice(9)), key, waitUntil);
+    if (request.method === "GET" && path.startsWith("live/")) return await live(path.slice(5), key, waitUntil);
     if (request.method === "GET" && path === "search") return await search(url.searchParams.get("q") ?? "", key);
     if (request.method === "POST" && path === "route") return await route(request, key, waitUntil);
   } catch {

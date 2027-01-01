@@ -1749,7 +1749,7 @@ export function CabApp() {
         </section>
 
         {qrOpen ? <InviteQr team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setQrOpen(false)} /> : null}
-        {mapOpen ? <RouteMap now={sent} team={shared.state === "bad-code" ? "" : shared.view.code} onClose={() => setMapOpen(false)} /> : null}
+        {mapOpen ? <RouteMap now={sent} team={shared.state === "bad-code" ? "" : shared.view.code} trip={saved.trip} onTrip={(trip) => setSaved((s) => ({ ...s, trip }))} onClose={() => setMapOpen(false)} /> : null}
         {quickOpen ? (
           <QuickEntry
             start={sent?.trailer ?? ""}

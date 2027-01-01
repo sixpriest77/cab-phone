@@ -452,6 +452,18 @@ export function tripWindow(trip: TripTime, nowMs: number): TripWindow {
   return { startMs: nowMs, endMs: nowMs + NOW_HOURS * 3_600_000, planned: false };
 }
 
+/** The same hours on a chosen day ("2027-01-07"); without one, or once that trip is over, the next time they come. */
+export function tripWindowOn(trip: TripTime, date: string, nowMs: number): TripWindow {
+  const [y, m, d] = date.split("-").map(Number);
+  if (trip.on && y && m && d) {
+    const day = new Date(y, m - 1, d);
+    const startMs = clockOn(day, trip.from, 0);
+    const endMs = clockOn(day, trip.to, trip.to <= trip.from ? 1 : 0);
+    if (endMs > nowMs) return { startMs: Math.max(nowMs, startMs), endMs, planned: true };
+  }
+  return tripWindow(trip, nowMs);
+}
+
 function inWindow(event: RoadEvent, w: TripWindow, nowMs: number): boolean {
   if (event.startMs !== undefined && event.startMs > w.endMs) return false;
   if (event.endMs !== undefined) return event.endMs > w.startMs;

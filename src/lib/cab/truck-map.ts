@@ -5,7 +5,14 @@ export type Place = { name: string; lat: number; lon: number };
 type Height = { feet: number; inches: number };
 
 /** What the driver chose: two ends, and the points the route was pulled through. */
-export type Plan = { from: Place; to: Place; vias: Pt[] };
+export type Plan = {
+  from: Place;
+  to: Place;
+  vias: Pt[];
+  /** Places the route must keep off, to go round a closure. */
+  avoid?: Pt[];
+};
+export const MAX_AVOID = 10;
 
 /** `night`: only the London night limit, which a permit can allow. Nothing else may ever set it. */
 export type Why = { text: string; night: boolean };
@@ -39,19 +46,21 @@ export const feetText = (inches: number) => `${Math.floor(inches / 12)}'${inches
 export const tooLowFor = (drawn: Height, now: Height) => inchesOf(drawn) < inchesOf(now);
 
 export function samePlan(a: Plan, b: Plan) {
-  return JSON.stringify([a.from, a.to, a.vias]) === JSON.stringify([b.from, b.to, b.vias]);
+  const key = (p: Plan) => JSON.stringify([p.from, p.to, p.vias, p.avoid ?? []]);
+  return key(a) === key(b);
 }
 
+/** Without the places to keep off: a closure is on one side of the road. */
 export function backwards(plan: Plan): Plan {
   return { from: plan.to, to: plan.from, vias: [...plan.vias].reverse() };
 }
 
-const flat = (origin: Pt) => {
+export const flat = (origin: Pt) => {
   const k = Math.cos((origin[0] * Math.PI) / 180) * 111_320;
   return (p: Pt): [number, number] => [(p[1] - origin[1]) * k, (p[0] - origin[0]) * 111_320];
 };
 
-function metresToSegment(p: Pt, a: Pt, b: Pt): number {
+export function metresToSegment(p: Pt, a: Pt, b: Pt): number {
   const at = flat(p);
   const [ax, ay] = at(a);
   const [bx, by] = at(b);
@@ -70,7 +79,7 @@ export function metresToLine(p: Pt, line: Pt[]): number {
 export type Limit = { text: string; low?: number; night?: boolean; line: Pt[] };
 
 /** Points along a line, every `step` metres. */
-function points(line: Pt[], step: number): Pt[] {
+export function points(line: Pt[], step: number): Pt[] {
   return line.slice(1).flatMap((b, i) => {
     const a = line[i];
     const n = Math.ceil(Math.hypot(...flat(a)(b)) / step);
@@ -172,7 +181,7 @@ const isPlace = (p: Place | undefined) => !!p && typeof p.name === "string" && i
 function goodChoice(c: Choice | undefined): boolean {
   const { plan, drawn } = c ?? {};
   return (
-    typeof c?.id === "string" && !!plan && isPlace(plan.from) && isPlace(plan.to) && Array.isArray(plan.vias) && plan.vias.every(isPt) &&
+    typeof c?.id === "string" && !!plan && isPlace(plan.from) && isPlace(plan.to) && Array.isArray(plan.vias) && plan.vias.every(isPt) && (plan.avoid === undefined || (Array.isArray(plan.avoid) && plan.avoid.every(isPt))) &&
     !!drawn && Array.isArray(drawn.line) && drawn.line.length > 1 && drawn.line.every(isPt) && Array.isArray(drawn.cuts) && Array.isArray(drawn.bad) &&
     [drawn.feet, drawn.inches, drawn.metres, drawn.seconds].every((n) => Number.isFinite(n))
   );
