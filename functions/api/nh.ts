@@ -1,3 +1,4 @@
+import { fromNh } from "../../src/lib/cab/closures.ts";
 import { sameCode } from "./trailers.ts";
 
 /**
@@ -63,3 +64,32 @@ export const onRequest = async ({ request, env, waitUntil }: Ctx) => {
   }
   return out;
 };
+
+/** Setup check, open to anyone: does National Highways answer, and in the shape the app reads? Gives counts only. A
+ *  failure is remembered for a minute, so this cannot use up the requests the drivers need. */
+export async function check(env: Env, waitUntil: Ctx["waitUntil"], planned: boolean) {
+  const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+  const name = nameOf(planned ? "check-planned" : "check", "");
+  const kept = await cache?.match(name);
+  if (kept) return kept;
+  const path = planned ? `planned/${new Date().toISOString().slice(0, 10)}` : "unplanned";
+  const res = await onRequest({ request: new Request(`https://cab-card.internal/api/nh/${path}`, { headers: { "x-team-code": (env.TEAM_CODE || "").trim() } }), env, waitUntil });
+  const text = await res.text();
+  const out: Record<string, unknown> = { status: res.status, size: text.length, morePages: res.headers.has("x-next-page") };
+  if (!res.ok) out.error = text.slice(0, 60);
+  // The planned list is too long to take apart here.
+  else if (planned) out.notices = text.split('"situationRecord"').length - 1;
+  else
+    try {
+      const items = fromNh(JSON.parse(text));
+      out.pieces = items.length;
+      out.closed = items.filter((i) => i.kind === "CLOSED").length;
+      out.roads = [...new Set(items.map((i) => i.road))].slice(0, 12);
+    } catch {
+      out.error = "other shape";
+      out.start = text.slice(0, 300);
+    }
+  const answer = Response.json(out, { headers: { "Cache-Control": "max-age=60" } });
+  if (cache) waitUntil?.(cache.put(name, answer.clone()).catch(() => undefined));
+  return answer;
+}

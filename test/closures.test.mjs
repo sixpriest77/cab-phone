@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { roadsFrom } from "../functions/api/map.ts";
-import { onRequest } from "../functions/api/nh.ts";
+import { check, onRequest } from "../functions/api/nh.ts";
 import { daysOf, forTrip, fromNh, fromTfl, hoursText, nextTime, onRoute, tripFrom } from "../src/lib/cab/closures.ts";
 import { roadNames, watchLines, watchReport, watchVerdict } from "../src/lib/cab/watch.ts";
 
@@ -197,4 +197,16 @@ test("National Highways is asked by the server, with the key kept there", async 
   assert.equal((await send("unplanned")).status, 429);
   answer = () => new Response("no", { status: 401 });
   assert.deepEqual(await (await send("unplanned")).json(), { error: "bad-key" });
+});
+
+test("the setup check gives counts, never a key", async () => {
+  globalThis.fetch = async () => Response.json({ D2Payload: { situation: [{ situationRecord: [nhRecord()] }] } });
+  const env = { TEAM_CODE: "team", NH_KEY: "secret-key" };
+  const live = await (await check(env, undefined, false)).json();
+  assert.deepEqual([live.status, live.pieces, live.closed, live.roads], [200, 1, 1, ["M9"]]);
+  assert.equal((await (await check(env, undefined, true)).json()).notices, 1);
+  globalThis.fetch = async () => new Response("secret-key", { status: 401 });
+  const bad = JSON.stringify(await (await check(env, undefined, false)).json());
+  assert.match(bad, /bad-key/);
+  assert.ok(!bad.includes("secret-key") && !bad.includes("team"));
 });

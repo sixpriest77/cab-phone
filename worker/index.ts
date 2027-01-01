@@ -4,7 +4,7 @@
  */
 import { onRequest as map } from "../functions/api/map.ts";
 import { onRequestPost as national } from "../functions/api/national.ts";
-import { onRequest as nh } from "../functions/api/nh.ts";
+import { check, onRequest as nh } from "../functions/api/nh.ts";
 import { onRequest as trailers } from "../functions/api/trailers.ts";
 
 type Env = {
@@ -22,6 +22,7 @@ export default {
     if (path === "/api/trailers") return trailers({ request, env });
     if (path.startsWith("/api/map/")) return map({ request, env, waitUntil: (p) => ctx.waitUntil(p) });
     if (path.startsWith("/api/nh/")) return nh({ request, env, waitUntil: (p) => ctx.waitUntil(p) });
+    if (path === "/api/health/closures" || path === "/api/health/planned") return check(env, (p) => ctx.waitUntil(p), path.endsWith("planned"));
     // Setup check without showing any value: is the team code set, is the storage bound?
     if (path === "/api/health") return Response.json({ v: 2, teamCode: !!(env.TEAM_CODE || "").trim(), storage: !!env.TRAILERS, map: !!(env.TOMTOM_KEY || "").trim(), closures: !!(env.NH_KEY || "").trim() });
     if (path.startsWith("/api/")) return new Response("Not found", { status: 404 });
