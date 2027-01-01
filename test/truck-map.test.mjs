@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { onRequest } from "../functions/api/map.ts";
 import { limitFrom } from "../src/lib/cab/road-tiles.ts";
-import { limitsOn, lowOn, onRoads, pointsFor, withLimits, withTrace } from "../src/lib/cab/trace.ts";
+import { limitedMetres, withAll, limitsOn, lowOn, onRoads, pointsFor, withLimits, withTrace } from "../src/lib/cab/trace.ts";
 import { findWays, holdWay } from "../src/lib/cab/ways.ts";
 import { backwards, heightFault, isTooLow, loadRoutes, roundLondon, storeRoutes, thin, tooLowFor, turnsBack, whyBad } from "../src/lib/cab/truck-map.ts";
 
@@ -286,4 +286,27 @@ test("a chosen way is held by points in its own line", async () => {
   const at = await holdWay(line, async (vias) => (vias.length < 2 ? [line[0], ...vias, line[40]] : line));
   assert.equal(at.length, 2);
   assert.ok(at[0] < at[1] && at[0] > 0 && at[1] < 40);
+});
+
+test("a truck limit in the middle of a way counts, at its ends or for a few metres it does not", () => {
+  // 11 km north, a point every 111 m.
+  const line = Array.from({ length: 101 }, (_, i) => [52 + i / 1000, -1]);
+  const a = { line, cuts: [], bad: [], why: [], metres: 1, seconds: 1, feet: 16, inches: 0 };
+  const t = (text, night = false) => ({ text, night, roads: ["High Street"] });
+  const of = (bad, why) => limitedMetres(withAll(a, { bad, why }));
+  assert.equal(of([[0, 10], [95, 100]], [t("18 t, 12-7am", true), t("7.5 t")]), 0);
+  const mid = of([[40, 50]], [t("18 t, 12-7am", true)]);
+  assert.ok(mid > 1100 && mid < 1120);
+  // Cut in two by a tile edge: one part. A height is told elsewhere.
+  const r = withAll(a, { bad: [[45, 50], [40, 45], [60, 62]], why: [t("7.5 t"), t("7.5 t"), { ...t("15'0\" bridge"), low: 180 }] });
+  assert.deepEqual(r.bad, [[40, 50]]);
+  // The planner's own unexplained part gets the reason that was found there.
+  assert.deepEqual(withAll({ ...a, bad: [[42, 48]], why: [{ text: "", night: false }] }, { bad: [[40, 50]], why: [t("7.5 t")] }).why.map((w) => w.text), ["7.5 t"]);
+});
+
+test("the planner is asked for a night, where drawn parts are not", async () => {
+  const asked = [];
+  globalThis.fetch = async (u) => (asked.push(String(u)), Response.json(answer));
+  await draw({ points: [ends[0], [52.03, -1], [52.06, -1], ends[1]], free: [1], feet: 16, inches: 0 });
+  assert.deepEqual(asked.filter((u) => u.includes("calculateRoute")).map((u) => /departAt=\d{4}-\d\d-\d\dT02:00:00/.test(u)), [true, false, true]);
 });

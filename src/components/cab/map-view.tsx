@@ -18,6 +18,8 @@ const DRAW_ZOOM = 12.5;
 const FONT = ["Panel Narrow"];
 const xy = (p: Pt): [number, number] => [p[1], p[0]];
 
+/** Truck limits that only count at set hours. */
+const HOURS = "#7b3fb5";
 type Expr = never;
 const by = (stops: [number, number][]) => ["interpolate", ["exponential", 1.5], ["zoom"], ...stops.flat()] as unknown as Expr;
 const isRoad = (...names: string[]) => ["in", ["get", "category"], ["literal", names]] as unknown as Expr;
@@ -75,7 +77,7 @@ function style(height: number): StyleSpecification {
       ...road("a", ["primary", "trunk"], "#f8dd8a", [[6, 0.8], [10, 2], [14, 7], [18, 24]]),
       ...road("m", ["motorway"], "#f0a45c", [[6, 1.4], [10, 3], [14, 9], [18, 28]]),
 ...([["no-lorry", always, 12], ["no-lorry-night", sometimes, 14.5]] as const).map(([id, filter, minzoom]): StyleSpecification["layers"][number] => ({
-        id, type: "line", source: "t", "source-layer": "roads", minzoom, filter, paint: { "line-color": RED, "line-opacity": 0.65, "line-dasharray": [2, 2], "line-width": by([[12, 1], [15, 3]]) },
+        id, type: "line", source: "t", "source-layer": "roads", minzoom, filter, paint: { "line-color": id === "no-lorry" ? RED : HOURS, "line-opacity": 0.65, "line-dasharray": [2, 2], "line-width": by([[12, 1], [15, 3]]) },
       })),
       { id: "ways-edge", type: "line", source: "ways", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#fff", "line-width": by([[6, 6], [12, 9], [16, 14]]) } },
       { id: "ways", type: "line", source: "ways", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#7d8591", "line-width": by([[6, 3.6], [12, 5.6], [16, 10]]) } },

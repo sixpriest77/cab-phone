@@ -1265,6 +1265,9 @@ span.chip {
 .map-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .map-keys .solid { flex: 1; white-space: nowrap; }
 .map-keys input { flex: 2; min-width: 0; min-height: 2.75rem; border-radius: 0.8rem; border: 1px solid var(--color-line); background: var(--color-surface-2); padding: 0 0.8rem; }
+.map-key { margin: 0; font-size: 0.82rem; color: var(--color-muted); }
+.map-key i { display: inline-block; width: 1.9rem; margin-right: 0.3rem; vertical-align: middle; border-top: 4px dashed #ff6a62; }
+.map-key i.hours { margin-left: 0.6rem; border-color: #b583ea; }
 .map-warn { margin: 0; font-size: 0.85rem; font-weight: 600; color: var(--color-amber); }
 .map-pin { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; border: 3px solid #fff; background: #111; color: #fff; font: 700 1rem var(--font-panel-num); box-shadow: 0 1px 4px #0008; cursor: grab; }
 .map-pin.way { background: #6b7380; cursor: pointer; }

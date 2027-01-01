@@ -17,7 +17,6 @@ import {
   samePlan,
   storeRoutes,
   thin,
-  throughLondon,
   turnsBack,
 } from "@/lib/cab/truck-map";
 
@@ -473,7 +472,7 @@ export function RouteMap({
                     Draw for {feetText(height)}
                   </button>
                 ) : null}
-                {ways?.list.length === 1 && samePlan(ways.plan, plan) ? <div className="map-quiet">Only one good way found for this height.</div> : null}
+                {ways?.list.length === 1 && samePlan(ways.plan, plan) ? <div className="map-quiet">{ways.limited ? "No way without a truck limit was found. This one has the least." : "Only one way found that trucks may use at this height."}</div> : null}
                 {night ? (
                   <div className="map-quiet">
                     Amber part: London night limit ({night}). Your permit must cover it.
@@ -501,7 +500,6 @@ export function RouteMap({
                     <span>
                       <strong>{roadNames(w.roads, w.metres).map((r) => r.split(" ")[0]).join(", ") || "Local roads"}</strong>
                       {miles(w.metres)}, about {hours(w.seconds)}
-                      {throughLondon(w.line) ? ", through inner London" : ""}
                     </span>
                   </button>
                 ))}
@@ -614,6 +612,10 @@ export function RouteMap({
                 )}
               </div>
             )}
+            <p className="map-key">
+              <i className="always" /> No trucks, weight or width limit
+              <i className="hours" /> Limit at set hours, such as London at night. Tap a road to read it.
+            </p>
             <p className="map-warn">Small height signs are limits near your route. Tap one to see which road it is on. Not every bridge is on this map. The road sign decides. Closures are not shown here.</p>
           </div>
         </div>

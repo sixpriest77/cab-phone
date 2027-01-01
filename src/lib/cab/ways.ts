@@ -1,8 +1,9 @@
 import { checkRoute } from "./draw-way.ts";
-import type { Low } from "./trace.ts";
-import { type Pt, type RouteAnswer, metresToLine, points, thin, throughLondon } from "./truck-map.ts";
+import { type Low, limitedMetres } from "./trace.ts";
+import { type Pt, type RouteAnswer, metresToLine, points, roundLondon, thin, throughLondon } from "./truck-map.ts";
 
-/** Two or more ways to choose from. Each one has had its heights looked up; one with a low bridge is never in the list. */
+/** Two or more ways to choose from. Each one has had its heights looked up; one with a low bridge is
+ * never in the list, nor one with a road on the way that trucks may not use, unless there is no other. */
 
 const MOST = 3;
 /** Two ways are the same when neither leaves the other by more than this. */
@@ -11,6 +12,8 @@ const off = (a: Pt[], b: Pt[], step = 200) => points(a, step).filter((p) => metr
 const alike = (a: RouteAnswer, b: RouteAnswer) => !off(a.line, b.line) && !off(b.line, a.line);
 
 export type Ways = {
+  /** No way without a truck limit was found: the list is the one with the least of it. */
+  limited: boolean;
   list: RouteAnswer[];
   /** The one the planner gives by itself. The others need points to hold them. */
   own: RouteAnswer | null;
@@ -19,10 +22,12 @@ export type Ways = {
 };
 
 export async function findWays(ask: (ways: "more" | "round") => Promise<RouteAnswer[]>, height: number, team: string): Promise<Ways> {
+  const limits = new Map<RouteAnswer, number>();
   const list: RouteAnswer[] = [];
   let own: RouteAnswer | null = null;
   let blocked: Low | null = null;
   let failed: Error | null = null;
+  let across = false;
   const add = async (found: RouteAnswer[], first: boolean) => {
     for (const [i, one] of found.entries()) {
       const r = await checkRoute(one, height, team, null).catch((e: Error) => void (failed = e));
@@ -32,20 +37,31 @@ export async function findWays(ask: (ways: "more" | "round") => Promise<RouteAns
         continue;
       }
       const answer = thin(r.answer);
+      // Only where the trip has business in the middle of London may it go through there.
+      if (passing && throughLondon(answer.line)) {
+        across = true;
+        continue;
+      }
       if (list.some((x) => alike(x, answer))) continue;
+      limits.set(answer, limitedMetres(r.answer));
       list.push(answer);
       if (first && !i) own = answer;
     }
   };
   const more = await ask("more");
+  const ends = more[0] ? [more[0].line[0], more[0].line[more[0].line.length - 1]] : [];
+  const passing = roundLondon(ends).length > 0;
   await add(more, true);
   const inner = more.some((r) => throughLondon(r.line));
   // The way round is a bonus: without an answer the others still count.
-  if (inner || list.length < 2) await add(await ask("round").catch(() => []), false);
+  const good = () => list.filter((a) => !limits.get(a));
+  if (inner || good().length < 2) await add(await ask("round").catch(() => []), false);
   if (!list.length && failed) throw failed;
-  // Ways through the middle of London last.
-  list.sort((a, b) => Number(throughLondon(a.line)) - Number(throughLondon(b.line)));
-  return { list: list.slice(0, MOST), own, blocked };
+  if (!list.length && across) throw new Error("No way found that trucks may use. The only one goes through the middle of London.");
+  const clean = good();
+  if (clean.length) return { list: clean.slice(0, MOST), own, blocked, limited: false };
+  const least = [...list].sort((a, b) => limits.get(a)! - limits.get(b)!).slice(0, 1);
+  return { list: least, own, blocked, limited: least.length > 0 };
 }
 
 /**

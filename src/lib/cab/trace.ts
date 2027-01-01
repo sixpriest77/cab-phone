@@ -460,5 +460,53 @@ export function withLimits(answer: RouteAnswer, roads: Road[] | null, height: nu
   return { answer: { ...rest, bad, why }, blocked: own.why.find((w) => w.low !== undefined && isTooLow(w.low, height)) ?? null };
 }
 
+const lengthOf = (line: Pt[], a: number, b: number) => line.slice(a + 1, b + 1).reduce((m, p, i) => m + Math.hypot(...flat(line[a + i])(p)), 0);
+
+/**
+ * The answer with every weight, width and no-trucks limit on its line told, also where the route planner saw no fault:
+ * it looks at one moment, a saved route is driven on any night. `found` comes from limitsOn, tile by tile.
+ */
+export function withAll(answer: RouteAnswer, found: { bad: [number, number][]; why: Why[] }): RouteAnswer {
+  const drawn = answer.free ?? [];
+  const parts = found.bad
+    .map((part, i) => ({ part: [...part] as [number, number], why: found.why[i] }))
+    .filter(({ part: [a, b], why }) => why.low === undefined && !drawn.some(([s, e]) => a < e && b > s))
+    .sort((x, y) => x.part[0] - y.part[0]);
+  const all: typeof parts = [];
+  for (const p of parts) {
+    const last = all[all.length - 1];
+    // The same limit again after a crossing is the same part.
+    if (last && last.why.text === p.why.text && lengthOf(answer.line, last.part[1], p.part[0]) < 60) {
+      last.part[1] = Math.max(last.part[1], p.part[1]);
+      last.why = { ...last.why, roads: [...new Set([...(last.why.roads ?? []), ...(p.why.roads ?? [])])] };
+    } else all.push({ part: p.part, why: { text: p.why.text, night: p.why.night, roads: p.why.roads } });
+  }
+  // A few metres are a crossing, not a road that is driven.
+  const told = all.filter(({ part: [a, b] }) => lengthOf(answer.line, a, b) >= 60);
+  const bad = told.map((t) => t.part);
+  const why = told.map((t) => t.why);
+  answer.bad.forEach((part, i) => {
+    const w = answer.why?.[i] ?? { text: "", night: false };
+    if (!w.text && told.some(({ part: [a, b] }) => a < part[1] && b > part[0])) return;
+    if (told.some(({ part: [a, b], why: t }) => t.text === w.text && a <= part[0] + 1 && b >= part[1] - 1)) return;
+    bad.push(part);
+    why.push(w);
+  });
+  return { ...answer, bad, why };
+}
+
+/** How near the start or the end a limit may be: the last streets to a depot often have one, for all but access. */
+const ACCESS_M = 3000;
+/** Metres under a truck limit that are not just the way in or out. 0: trucks may go all of it. */
+export function limitedMetres(answer: RouteAnswer): number {
+  const n = answer.line.length - 1;
+  const whole = lengthOf(answer.line, 0, n);
+  return answer.bad.reduce((m, [a, b]) => {
+    const [s, e] = [lengthOf(answer.line, 0, a), lengthOf(answer.line, 0, b)];
+    const inside = Math.min(e, whole - ACCESS_M) - Math.max(s, ACCESS_M);
+    return m + Math.max(0, inside);
+  }, 0);
+}
+
 /** The furthest the route is from the way that was drawn, in metres. */
 export const farthest = (path: Pt[], line: Pt[]) => Math.max(0, ...points(path, 40).map((p) => metresToLine(p, line)));

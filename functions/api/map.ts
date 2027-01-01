@@ -122,14 +122,21 @@ function pointsFrom(value: unknown): Pt[] | null {
 
 type Answer = { routes?: TomTomRoute[]; detailedError?: { code?: string } };
 
+/**
+ * Two at night, UK time, at least a day ahead. TomTom keeps to the limits of the hour it plans for, and a saved route is
+ * driven at night too, when more roads are shut to trucks.
+ */
+const nextNight = () => `${new Date(Date.now() + 36 * 3_600_000).toISOString().slice(0, 10)}T02:00:00`;
+
 type More = { others?: number; avoid?: Box[] };
 
 /** One request. `free`: a part the driver drew, where only the height counts. */
-async function oneRoute(points: Pt[], metres: number, free: boolean, heading: number | null, key: string, more: More = {}): Promise<TomTomRoute[] | Response> {
+export async function oneRoute(points: Pt[], metres: number, free: boolean, heading: number | null, key: string, more: More = {}): Promise<TomTomRoute[] | Response> {
   const url =
     `${HOST}/routing/1/calculateRoute/${points.map((p) => p.map((n) => n.toFixed(5)).join(",")).join(":")}/json?key=${encodeURIComponent(key)}` +
     `&travelMode=truck&vehicleHeight=${metres}${free ? "" : `&${TRUCK}&vehicleLength=16.5&vehicleCommercial=true`}&traffic=false&sectionType=travelMode` +
     (heading === null ? "" : `&vehicleHeading=${heading}`) +
+    (free ? "" : `&departAt=${nextNight()}`) +
     (more.others ? `&maxAlternatives=${more.others}` : "");
   const corner = (latitude: number, longitude: number) => ({ latitude, longitude });
   const init = more.avoid?.length
@@ -160,16 +167,17 @@ function headingAt(line: Pt[]): number | null {
   return null;
 }
 
+/** TomTom lets a trailer through under a sign of just its own height, so it is asked for an inch more. */
+export const metresFor = (h: Height, raise: number) => Math.floor((h.feet * 12 + h.inches + MARGIN_IN + 1 + raise) * 2.54) / 100;
+
 async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"]) {
   const body = (await request.json().catch(() => null)) as { points?: unknown; free?: unknown; feet?: unknown; inches?: unknown; raise?: unknown; ways?: unknown } | null;
   const points = pointsFrom(body?.points);
   const height = validHeight(body?.feet, body?.inches);
   const drawn = body?.free ?? [];
   if (!points || !height || !Array.isArray(drawn) || !drawn.every((n) => Number.isInteger(n) && n >= 0 && n < points.length - 1)) return reply({ error: "bad-request" }, 400);
-  // TomTom lets a trailer through under a sign of just its own height, so it is asked for an inch more. `raise`: the
-  // phone still found a sign that is too low on the way.
-  const raise = body?.raise === 2 ? 2 : 0;
-  const metres = Math.floor((height.feet * 12 + height.inches + MARGIN_IN + 1 + raise) * 2.54) / 100;
+  // `raise`: the phone still found a sign that is too low on the way.
+  const metres = metresFor(height, body?.raise === 2 ? 2 : 0);
   const isFree = new Set(drawn as number[]);
 
   // Ways to choose from: TomTom's best and two others, or one that stays out of London.
@@ -202,7 +210,7 @@ async function route(request: Request, key: string, waitUntil: Ctx["waitUntil"])
 type Part = { part: TomTomRoute; own: boolean };
 
 /** TomTom's answer, in one or more parts, as the phone wants it. */
-async function answerOf(parts: Part[], height: Height, key: string, waitUntil: Ctx["waitUntil"]): Promise<RouteAnswer> {
+export async function answerOf(parts: Part[], height: Height, key: string, waitUntil: Ctx["waitUntil"], reasons = true): Promise<RouteAnswer> {
   const line: Pt[] = [];
   const cuts: number[] = [];
   const bad: [number, number][] = [];
@@ -223,7 +231,7 @@ async function answerOf(parts: Part[], height: Height, key: string, waitUntil: C
       if (s.travelMode === "truck") continue;
       bad.push([from + s.startPointIndex, from + s.endPointIndex]);
       const piece = line.slice(from + s.startPointIndex, from + s.endPointIndex + 1);
-      const limits = await limitsAlong(piece, key, waitUntil).catch(() => null);
+      const limits = reasons ? await limitsAlong(piece, key, waitUntil).catch(() => null) : null;
       why.push(limits ? whyBad(piece, limits, height.feet * 12 + height.inches) : { text: "", night: false });
     }
     for (const i of part.guidance?.instructions ?? []) instructions.push({ ...i, routeOffsetInMeters: (i.routeOffsetInMeters ?? 0) + length });
